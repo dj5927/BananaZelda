@@ -9,7 +9,7 @@ import time
 import traceback
 
 from . import emu as emu_mod
-from . import battery, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, qr, rom, sync, ui, where
+from . import battery, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, qr, rom, summary, sync, ui, where
 from .ui import BLACK, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RED, W, ZELDA
 
 NEWS = 3.0                  # seconds an item found shows on the status line
@@ -987,6 +987,24 @@ class Ask(Screen):
         self.fn()
 
 
+class End(Screen):
+    """The numbers of a finished game: by itself when the credits start, or asked for later"""
+    def __init__(self, app, room):
+        super().__init__(app)
+        self.pages, self.live = summary.Pages(app, room, room.g["end"]), room.credits
+
+    def draw(self, c):
+        self.pages.draw(c, self.back)
+
+    def tab(self, step):
+        self.pages.go(self.pages.page + step)
+
+    def idle(self):
+        r = self.pages.room
+        if self.live and r.where and not r.credits:     # (a state from before: the game goes on)
+            self.app.pop()
+
+
 class Pin(Screen):
     """What a spot on the map waits for. row: [the map, x, y, what], new or one there is"""
     def __init__(self, app, pins, row, changed):
@@ -1270,9 +1288,14 @@ class RoomScreen(Screen):
         self.code = None
         self.map = mapview.MapView(app, room)
         self.map.treasure = self.treasure
+        self.playing = self.map.view == "s"
         self.treasures = None       # what lies where in this player's world: location id -> (item, whose)
         self.peeking = False        # being fetched
         self.gear = False
+        self.ended = None           # the credits whose summary was shown
+
+    def show_end(self):
+        self.app.push(End(self.app, self.room))
 
     def back(self):
         a = self.app
@@ -1306,6 +1329,10 @@ class RoomScreen(Screen):
 
     def idle(self):
         r = self.room
+        if r.credits is not self.ended and not self.app.touch:      # (not under a finger)
+            self.ended = r.credits
+            if r.credits:
+                return self.show_end()
         if self.map.update() and self.page == 0:
             self.app.dirty = True
         # (on every page, so that Play has the right colours at once)
@@ -1314,6 +1341,8 @@ class RoomScreen(Screen):
         g = r.side or {"z3": "z", "sm": "s"}.get((r.items or {}).get("game"))
         if g and (g == "s") != self.playing:
             self.playing = g == "s"
+            r.g["side"] = "s" if self.playing else "z"
+            self.app.store.save()
             if self.page == 1 and self.view < 2:        # (who looks at another list goes on doing so)
                 self.set_view(int(self.playing))
                 self.app.dirty = True
@@ -1425,8 +1454,9 @@ class RoomScreen(Screen):
             self.header(c, r.name(r.world) if r.multiworld else "One-player seed", "Seed " + str(r.seed["number"]))
             c.frame(12, 60, W - 24, 78)
             c.rect(20, 72, 5, 54, color)
-            c.text(36, 72, r.seed["hash"], 20, INK, 1, "l", W - 80)
-            c.text(36, 102, a.news_text or text, 16, color, 0, "l", W - 80)
+            wide = W - 200 if r.g.get("end") else W - 80
+            c.text(36, 72, r.seed["hash"], 20, INK, 1, "l", wide)
+            c.text(36, 102, a.news_text or text, 16, color, 0, "l", wide)
             miss = a.missing()
             if miss:
                 c.frame(12, 146, W - 24, 100)
@@ -1439,6 +1469,8 @@ class RoomScreen(Screen):
                          sub="" if self.busy else "Builds your ROM and starts it on the top screen"
                          if not r.g.get("rom") else "Goes on where you left off" if a.settings["resume"] else
                          "Starts on the top screen")
+            if r.g.get("end"):
+                c.button("end", W - 152, 72, 128, 54, "Summary", self.show_end)
             for i, (k, name, fn, sub) in enumerate((
                     ("look", "Look and sound", lambda: a.enter(METROID, Look(a)), "Sprites, hearts, beeps"),
                     ("keys", "Hotkeys", lambda: a.enter(ZELDA, Keys(a)), "States, rewind, speed"),
@@ -1458,6 +1490,9 @@ class RoomScreen(Screen):
             x = 100
         c.plate(x, 8, 512 - x, 36, c.th.panel)
         c.rect(x + 12, 20, 12, 12, color, 4)
+        if r.credits:
+            c.hit("end", x, 8, 512 - x, 36, self.show_end)
+            say = say or "Game complete. Tap for the summary"
         lines = (say or news or text).split("\n")
         size = 16 if len(lines) == 1 else 14
         if len(lines) == 1 and ui.width(lines[0], 16, 1) > SAY:

@@ -10,7 +10,7 @@ import struct
 import threading
 import time
 
-from . import game, logic, net, where
+from . import ending, game, logic, net, where
 
 POLL = 3.0          # seconds between looks at the session
 TICK = 0.25         # and at the game's memory
@@ -42,13 +42,14 @@ class Room:
         self.rules = None                   # logic.read_seed()'s answer, for the running game
         self.reach = None                   # logic.reach()'s: what they can get now, and after a boss
         self.counted = None
+        self.credits = None                 # while they roll: this game's g["end"]
         self.mail = None
         self.trouble_at = 0.0               # since when the game hasn't answered
         self.moved = self.changed           # called when only the player did
         self.where_at, self.asking = 0, 0.0     # when they were seen there; the seconds an answer takes
         self.where = None                   # where.read()'s answer; the last one while there is none
         self.outdoors = None                # the last one on the world's map
-        self._side = None
+        self._side = None                   # (not known yet: g["side"] is the one they were in when last seen)
         self.watched = False                # the map shows
         self.news = collections.deque(maxlen=200)       # items found, said once each on the panel
         self.told = set()
@@ -309,6 +310,7 @@ class Room:
         self.game_error = ""
         self.trouble_at = 0.0
         self.linked = False
+        self.credits = None
         self.emu = emu
 
     def _game_loop(self):
@@ -354,6 +356,11 @@ class Room:
     def _look(self, emu):
         """at what the player has"""
         if self.linked or not self.multiworld:
+            if ending.running(emu.memory(), game.GAME_FLAG):        # (no game's items are in the memory then)
+                if not self.credits:
+                    self._end(emu.memory())
+                return
+            self.credits = None
             items = game.read_items(emu.memory(), self.checks)
             sent = self.owed[:self.mail["rptr"]] if self.multiworld and self.mail else []
             count = items, [o[2] for o in sent]
@@ -363,6 +370,16 @@ class Room:
             if items != self.items:
                 self.items = items
                 self.changed()
+
+    def _end(self, mem):
+        old, now = self.g.get("end") or {}, ending.read(mem)
+        items = self.items or game.read_items(mem, self.checks, True)
+        same = all(old.get(k) == v for k, v in now.items())         # (a state from the credits: not another end)
+        self.g["end"] = dict(now, at=old["at"] if same else time.time(), mail=items["have"]["mail"],
+                             places=ending.places(items["done"]))
+        self.where, self.credits = None, self.g["end"]
+        self.store.save()
+        self.changed()
 
     def _trouble(self, text):
         if not self.game_error:

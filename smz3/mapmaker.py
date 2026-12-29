@@ -359,6 +359,14 @@ def main(where, z3_path, z3_member, sm_path, sm_member):
         say("menus")
     except (OSError, RuntimeError, IndexError, ValueError, KeyError, struct.error) as e:
         say("no menus", e)
+    from . import ending
+    path = os.path.join(where, ending.FILE)
+    try:
+        if not os.path.exists(path):
+            _keep(path, ending.make(z3))
+        say("ending")
+    except (OSError, RuntimeError, IndexError, ValueError, KeyError, struct.error) as e:
+        say("no ending", e)
     rooms, todo, first, buf = Rooms(z3), order(), [], b""
     failed = set()
     while True:

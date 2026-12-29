@@ -1,6 +1,7 @@
 """Where the player is, out of the running game's memory, and which map that is on."""
 import struct
 
+from . import ending
 from .mapmaker import PLACES, is_out, mask
 
 SPECIAL = {0x80: (0, 10, 12)}       # the grove of the Master Sword; the others lie by the waterfall
@@ -16,7 +17,8 @@ def ask(emu, flag):
     """read() with one question to the emulator; flag: where the save RAM says which game it is"""
     parts = list(emu.sram_parts(flag, 2))
     got = emu.read_all(parts + list(ASKS))
-    return read(lambda at, n: got[at, n], b"".join(got[p] for p in parts) == b"\0\0")
+    game = b"".join(got[p] for p in parts)
+    return None if game[0] == ending.CREDITS else read(lambda at, n: got[at, n], game == b"\0\0")
 
 
 def read(ram, in_z3):

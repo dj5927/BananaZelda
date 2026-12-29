@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from . import game, icons, mapmaker, players, ui, where
+from . import ending, game, icons, mapmaker, players, ui, where
 from .mapmaker import MARKS, PLACES
 from .ui import BG, BLACK, DIM, GOLD, INK, PANEL, RAISED
 
@@ -81,7 +81,7 @@ class Atlas:
         self.app = app
         self.folder = mapmaker.folder(app.store.folder)
         self.proc = None
-        self.ready = self.world = self.menus = False
+        self.ready = self.world = self.menus = self.ending = False
         self.error = ""
         self.asked, self.bad = set(), set()
         self.loading = set()
@@ -116,6 +116,8 @@ class Atlas:
                     self.jobs.put(None)
             elif word[:1] == [b"menus"] and not self.menus:
                 self.jobs.put("menus")
+            elif word[:1] == [b"ending"] and not self.ending:
+                self.jobs.put("ending")
             elif word[:1] == [b"failed"] and len(word) > 1:
                 self.bad.add(int(word[1], 16))
             self.app.changed()
@@ -183,6 +185,10 @@ class Atlas:
                     d = mapmaker.unpack(self._read(os.path.join(self.folder, mapmaker.MENUS)))
                     self.app.post(lambda d=d: self._menus(d))
                     continue
+                if job == "ending":
+                    d = mapmaker.unpack(self._read(os.path.join(self.folder, ending.FILE)))
+                    self.app.post(lambda d=d: self._ending(d))
+                    continue
                 name, path, size, cave = job
                 w, h, px = mapmaker.unpack(self._read(path))[str(size)]
                 if cave:
@@ -193,7 +199,8 @@ class Atlas:
 
     def _broken(self, job):
         try:
-            path = job[1] if isinstance(job, tuple) else os.path.join(self.folder, mapmaker.MENUS if job else "world")
+            path = job[1] if isinstance(job, tuple) else os.path.join(
+                self.folder, {"menus": mapmaker.MENUS, "ending": ending.FILE}.get(job, "world"))
             os.unlink(path)
         except OSError:
             pass
@@ -217,6 +224,11 @@ class Atlas:
         for n in ("z", "s", "bits"):
             self.app.backend.image("menu." + n, *d[n], bottom=True)
         self.menus = True
+
+    def _ending(self, d):
+        for n in ("room", "dark", "triforce"):
+            self.app.backend.image("end." + n, *d[n], bottom=True)
+        self.ending = True
 
     def _have(self, name, w, h, px):
         self.app.backend.image(name, w, h, px, bottom=True)
@@ -252,7 +264,8 @@ def only(px, size, tiles):
 class MapView:
     def __init__(self, app, room):
         self.app, self.room = app, room
-        self.view, self.world, self.area = "z", 0, 0
+        # until the player is seen: the game they were in last, and Super Metroid in a new one, which starts there
+        self.view, self.world, self.area = room.g.get("side", "z" if room.g.get("played") else "s"), 0, 0
         self.inside, self.floor = None, 0           # a place of where.floors, and which of them
         self.follow = True
         self.cam = None                             # what is in the middle, once dragged there

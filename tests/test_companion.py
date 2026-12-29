@@ -13,15 +13,17 @@ import threading
 import time
 import unittest
 import zipfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, emu, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, rom, store, sync, ui, where)
+    app, battery, emu, ending, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, rom, store, sync, ui, where)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
 SEED = json.load(open(HERE + "/seed.json"))
 GUID = SEED["guid"].replace("-", "")
+ROOM = 376748311             # the checksum of ending.make()'s picture
 
 
 class Net(unittest.TestCase):
@@ -152,7 +154,7 @@ def screen(**settings):
     a.settings.update(settings)
     room = sync.Room(a.store, GUID)
     room.seed, room.world = {"mode": "multiworld", "number": 1, "hash": "x", "version": "1"}, 0
-    room.g["client"] = "c"
+    room.g.update(client="c", side="z")
     room.worlds = [{"world": i, "name": n, "state": 6, "settings": ""} for i, n in enumerate(("Me", "Mia", "Boss"))]
     room.linked = room.online = True
     room.mail = {"rptr": 0, "wptr": 0, "sent_rptr": 0, "sent_wptr": 0}
@@ -716,6 +718,107 @@ class Play(unittest.TestCase):
         finally:
             battery.FOLDER = was
 
+    def test_a_new_game_starts_in_metroid(self):
+        a, _, room = screen()
+        del room.g["side"]
+        a.stack[-1] = r = app.RoomScreen(a, room)
+        a.dirty = True
+        a.tick(0)
+        self.assertEqual((r.map.view, r.map.area), ("s", 0))            # Crateria, and in its colours
+        self.assertIs(a.theme(), ui.METROID)
+        r.go(1)
+        self.assertEqual(r.view, 1)                                     # its items too
+        r.go(0)
+        room.where = {"g": "z", "w": 0, "x": 100, "y": 100}
+        a.tick(0)
+        self.assertEqual((r.map.view, room.g["side"]), ("z", "z"))
+        self.assertIs(a.theme(), ui.ZELDA)
+        for side, played, view in (("z", 1, "z"), ("s", 1, "s"), (None, 1, "z"), (None, None, "s")):
+            room.g.update(side=side, played=played)
+            for k in ("side", "played"):
+                if room.g[k] is None:
+                    del room.g[k]
+            self.assertEqual(app.RoomScreen(a, room).map.view, view)    # going on: where they were
+
+    def test_the_end(self):
+        """the credits: their numbers, on a page that comes by itself, once"""
+        a, r, room = screen()
+        sram = bytearray(0x8000)
+        put = lambda at, kind, *v: struct.pack_into("<" + kind, sram, at, *v)
+        put(0x43E, "I", 60 * 15245)
+        put(0x3A00, "I", 60 * 12493 + 59)
+        put(0x425, "BB", 0x34, 0x52)
+        put(0x42A, "B", 0xF1)
+        put(0x3A00 + 2 * 22, "H", 214)
+        flag = game.GAME_FLAG
+        put(flag, "H", 0xFFFF)
+        # (nothing but the save RAM is a game's while they roll)
+        mem = game.Memory(lambda at, n: b"\xff" * n, lambda at, n: bytes(sram[at:at + n]))
+        room.checks = {}
+        room.items = have = {"game": "z3", "have": {"mail": 1}, "done": {1, 2, 300}}
+        room.where = {"g": "z", "w": 0, "x": 100, "y": 100}
+        e = type("E", (), {"memory": lambda s: mem, "loads": 0, "sram_parts": lambda s, o, n: [(0x1000000 + o, n)],
+                           "read_all": lambda s, p: {q: bytes(sram[q[0] - 0x1000000:][:2]) if q[0] >= 0x1000000 else
+                                                     bytes(q[1]) for q in p}})()
+        self.assertFalse(ending.running(mem, flag))
+        sram[flag] = ending.CREDITS                 # (one byte only: the other is what the last game left)
+        self.assertIsNone(where.ask(e, flag))
+        room._look(e)
+        self.assertIs(room.items, have)
+        end = room.g["end"]
+        self.assertEqual([end[k] for k in ("boss1", "boss2", "boss3", "boss4", "gtkey", "missiles", "mail", "places")],
+                         [3, 4, 5, 2, 17, 214, 1, ["1/216", "2/100"]])
+        a.on_touch("down", 300, 200)                # (a finger on the map, for a pin say: not under it)
+        a.touch["at"] -= 5
+        a.tick(0)
+        self.assertNotIsInstance(a.screen, app.End)
+        while a.screen is not r:
+            a.pop()
+        a.on_touch("up", 300, 200)
+        a.tick(0)
+        a.tick(0)
+        self.assertIsInstance(a.screen, app.End)
+        self.assertTrue({"Game complete", "7:42:18", "4:14:05", "3:28:13", "1/216", "214"} <= set(words(a)))
+        for i, w in ((1, "Bosses beaten with"), (2, "Lining up doors"), (3, "Finished in 7:42:18")):
+            tap(a, "end:%d" % i)
+            a.tick(0)
+            self.assertIn(w, words(a))
+        a.screen.tab(1)
+        self.assertEqual(a.screen.pages.page, 0)
+        room._look(e)
+        self.assertIs(room.g["end"], end)
+        a.tick(0)
+        tap(a, "done")
+        a.tick(0)
+        a.tick(0)
+        self.assertIs(a.screen, r)                  # put away, and back with a tap
+        self.assertIn("Game complete. Tap for the summary", words(a))
+        tap(a, "end")
+        self.assertIsInstance(a.screen, app.End)
+        put(flag, "H", 0)                           # a state from before: on with the game
+        room.multiworld and setattr(room, "rules", None)
+        mem.ram = lambda at, n: bytes(n)
+        room._look(e)
+        self.assertIsNone(room.credits)
+        room.where = {"g": "z", "w": 0, "x": 100, "y": 100}
+        a.tick(0)
+        a.tick(0)
+        self.assertIs(a.screen, r)
+        at = end["at"]
+        sram[flag] = ending.CREDITS
+        room._look(e)
+        self.assertEqual(room.g["end"]["at"], at)   # the same end, not another
+        a.tick(0)
+        self.assertIsInstance(a.screen, app.End)
+        a.back() if hasattr(a, "back") else a.screen.back()
+        a.game_up = False
+        a.dirty = True
+        a.tick(0)
+        tap(a, "end")                               # later, from the game's page
+        self.assertIsInstance(a.screen, app.End)
+        room.seed["mode"] = "singleplayer"
+        self.assertEqual(len(a.screen.pages.names), 3)
+
     def test_either_world(self):
         a, r, room = screen(map_zoom=False)
         room.where = {"g": "z", "w": 0, "x": 60, "y": 90}
@@ -1199,7 +1302,7 @@ class Maps(unittest.TestCase):
             self.assertEqual(len(px), w * h * 4)
             self.assertGreater(len({px[i:i + 4] for i in range(0, len(px), 4)}), 3)
         path = os.path.join(tempfile.mkdtemp(), "x.sfc")
-        for data, names in ((bytes(rom.merge(sm, z3)), {"me.z", "me.s", "me.s-"}), (bytes(6 << 20), set())):
+        for data, names in ((bytes(rom.merge(sm, z3)), {"me.end", "me.z", "me.s", "me.s-"}), (bytes(6 << 20), set())):
             with open(path, "wb") as f:
                 f.write(data)
             d = players.make(path)
@@ -1207,6 +1310,11 @@ class Maps(unittest.TestCase):
             for w, h, px in d.values():
                 self.assertEqual(len(px), w * h * 4)
                 self.assertGreater(len({px[i:i + 4] for i in range(0, len(px), 4)}), 20)
+        d = ending.make(z3)
+        self.assertEqual([d[n][:2] for n in ("room", "dark", "triforce")], [(256, 192), (256, 192), (28, 28)])
+        self.assertEqual(zlib.crc32(d["room"][2]), ROOM)    # (as the game shows it: compared once with an emulator)
+        with self.assertRaises((RuntimeError, ValueError, IndexError)):
+            ending.make(bytes(1 << 20))
         d = menus.make(z3, sm)
         for k in ("z", "s"):
             w, h, px = d[k]
@@ -1355,7 +1463,7 @@ class Icons(unittest.TestCase):
 class Spoiler(unittest.TestCase):
     def test_hide_and_show(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
-        room = type("Room", (), {"worlds": [], "guid": GUID, "name": lambda self, w: "P%d" % w})()
+        room = type("Room", (), {"worlds": [], "guid": GUID, "g": {}, "name": lambda self, w: "P%d" % w})()
         r = app.RoomScreen(a, room)
         asked = []
         a.work = lambda fn, done=None, fail=None: asked.append(done)
@@ -1445,6 +1553,12 @@ class Soak(unittest.TestCase):
             while time.monotonic() < end:
                 hits = a.canvas.hits
                 room = a.screen if isinstance(a.screen, app.RoomScreen) else None
+                if room and room.room.joined and a.game_up and rnd.random() < 0.01:         # the credits, or on again
+                    q = room.room
+                    q.g["end"] = dict(ending.read(game.Memory(None, lambda at, n: rnd.randbytes(n) if hasattr(
+                        rnd, "randbytes") else bytes(rnd.randrange(256) for _ in range(n)))), at=time.time(), mail=2,
+                        places=["0/216", "100/100"])
+                    q.credits = None if q.credits else q.g["end"]
                 if room and room.room.joined and room.room.seed and not a.game_up and rnd.random() < 0.3:
                     room.page = 0               # start the game and give it a moment
                     room.play()

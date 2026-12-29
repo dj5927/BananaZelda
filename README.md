@@ -37,6 +37,8 @@ Store's installed, take the port's two out of `roms/ports`.
 - **Play** fetches your patch, builds the ROM from your two games and starts it. Later starts work offline.
 - While you play, the **Play** tab shows how the item exchange is doing and each item found, a save slot (up and down),
   and buttons to save, load, rewind, speed up, pause and take a screenshot. The gear has everything else.
+- When the credits start, a **summary** opens on the touch screen: the time in both games, what you found when, bosses,
+  shots, doors and who found what for whom. Done puts it away; a finished game's page has it again.
 - The battery is at the top left, with a bolt while it charges; it turns orange at 20% and red at 10%.
 - The colours are those of the game you are in: green in A Link to the Past, purple in Super Metroid.
 - Its **map** follows you, in both games, into dungeons and caves too: Link or Samus stands where you are, as they look

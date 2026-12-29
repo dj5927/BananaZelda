@@ -132,12 +132,13 @@ DUNGEONS = (("EP", 13), ("DP", 12), ("TH", 5), ("PD", 9), ("SP", 10), ("SW", 7),
 CARDS = [ITEMS[i].replace(" Keycard", "") for i in range(0xD0, 0xE0)]
 
 
-def read_items(mem, checks=None):
-    """-> {'game': 'z3' or 'sm', 'have': {...}, 'done': set of location ids}, or None at the start-up screens"""
-    in_z3 = mem.sram(GAME_FLAG, 2) == b"\0\0"
+def read_items(mem, checks=None, saved=False):
+    """-> {'game': 'z3' or 'sm', 'have': {...}, 'done': set of location ids}, or None at the start-up screens.
+    saved: neither game runs, both are read as they were saved"""
+    in_z3 = not saved and mem.sram(GAME_FLAG, 2) == b"\0\0"
     have = {}
     # Super Metroid: live in work RAM while it plays, else its copy in the save RAM
-    if in_z3:
+    if in_z3 or saved:
         sm = mem.sram(0x3900, 0x34)
         cards, tokens = struct.unpack("<HH", mem.sram(0x3970, 4))
         locs = mem.sram(0x20C0, 0x20)

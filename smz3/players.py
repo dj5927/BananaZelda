@@ -6,6 +6,7 @@ LINK, SAMUS = (18, 26), (40, 50)        # a cell of each picture; Samus's is mad
 SMALLER = (28, 35)                      # a cell once it is
 SMALL = 2 / 3
 _HEAD, _BODY = (1, 0), (3, 1)           # Link from the front: (column, row) of 16x16 on his sheet
+_END = ((1, 2), 9), ((2, 0), 1)         # and with the Triforce, from behind: these, and how far down
 _MAILS, _SUITS = 0x1BD308, (0x9B9400, 0x9B9520, 0x9B9800)
 WHITE, CLEAR = b"\xff\xff\xff\xff", bytes(4)
 
@@ -37,12 +38,12 @@ def _tile(d, at):
              for k in range(7, -1, -1)] for y in range(0, 16, 2)]
 
 
-def _link(rom):
+def _link(rom, parts=((_BODY, 9), (_HEAD, 1))):
     """him as {(x, y): colour's number}, in a cell with one pixel to spare all round"""
     sheet = rom.z3(0x108000, 0x7000)
 
     out = {}
-    for (col, row), y0 in ((_BODY, 9), (_HEAD, 1)):
+    for (col, row), y0 in parts:
         for ty in (0, 1):
             for tx in (0, 1):
                 for y, line in enumerate(_tile(sheet, ((row * 2 + ty) * 16 + col * 2 + tx) * 32)):
@@ -101,13 +102,13 @@ def _smaller(px, k):
     return out
 
 
-def _sheet(rows, w, h):
+def _sheet(rows, w, h, line=True):
     """pictures {(x, y): RGBA}, each with a white line around it, so that it stands out on any map"""
     out = []
     for px in rows:
         lines = [[CLEAR] * w for _ in range(h)]
         edge = {(x + i, y + j) for x, y in px for i, j in ((0, 1), (1, 0), (0, -1), (-1, 0))}
-        for spots in (dict.fromkeys(edge, WHITE), px):
+        for spots in (dict.fromkeys(edge if line else (), WHITE), px):
             for (x, y), c in spots.items():
                 if 0 <= x < w and 0 <= y < h:
                     lines[y][x] = c
@@ -116,7 +117,7 @@ def _sheet(rows, w, h):
 
 
 def make(path):
-    """-> {name: (w, h, RGBA)}: me.z, me.s and, smaller, me.s-; nothing if the ROM isn't as expected"""
+    """-> {name: (w, h, RGBA)}: me.z, me.s and, smaller, me.s-, and me.end for the last scene; nothing if the ROM isn't as expected"""
     try:
         return _make(path)
     except (ValueError, IndexError, struct.error):
@@ -126,17 +127,18 @@ def make(path):
 def _make(path):
     with open(path, "rb") as f:
         rom = _Rom(f)
-        link = _link(rom)
+        link, end = _link(rom), _link(rom, _END)
         mails = [_colors(rom.z3(_MAILS + 30 * i, 30)) for i in range(3)]
         samus = [_pose(rom, 0, 0)] + [_pose(rom, 0x9B, 0)] * 2      # (in the first suit, and with the wider shoulders)
         suits = [_colors(rom.sm(a + 2, 30)) for a in _SUITS]
     if not link or not all(samus):
         raise ValueError("no pictures of the players")
+    end = [{(x - 1, y): ink[v] for (x, y), v in end.items()} for ink in mails]
     link = [{p: ink[v] for p, v in link.items()} for ink in mails]
     samus = [{p: ink[v] for p, v in s.items()} for s, ink in zip(samus, suits)]
     w, h = SAMUS
     move = lambda px, x, y: {(a + x, b + y): c for (a, b), c in px.items()}
     a, b = SMALLER
-    return {"me.z": _sheet(link, *LINK),
+    return {"me.end": _sheet(end, 16, 26, False), "me.z": _sheet(link, *LINK),
             "me.s": _sheet([move(p, w // 2, 18) for p in samus], w, h),
             "me.s-": _sheet([move(_smaller(p, SMALL), a // 2, 13) for p in samus], a, b)}
