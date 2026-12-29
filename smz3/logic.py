@@ -410,6 +410,15 @@ class Seed:
         self.tower, self.tourian = 7, 4     # crystals for Ganon's Tower, bosses for Tourian
         self.prizes = {}                    # region -> "PendantGreen", "Pendant", "CrystalRed", "Crystal", "Token"
         self.keys = {}                      # location -> the key of this world's that lies there
+        self.own = {}                       # location -> what lies there for this player: an item's number
+
+
+# what lies in Super Metroid's places in a one-player seed: the game's own objects, from $EED7 on, each of them bare,
+# in an orb and hidden
+_NUMBERS = {name: n for n, name in game.ITEM_KEYS.items()}
+_OBJECTS = [_NUMBERS[k] for k in (
+    "ETank Missile Super PowerBomb Bombs Charge Ice HiJump SpeedBooster Wave Spazer SpringBall Varia Gravity XRay "
+    "Plasma Grapple SpaceJump ScrewAttack Morph ReserveTank").split()]
 
 
 def _at(addr):
@@ -450,12 +459,16 @@ def read_seed(f):
         elif i >= 256:
             item = byte(game.LOCATIONS[i][3])
         else:
-            item = byte(game.LOCATIONS[i][3] + 5) if byte(game.LOCATIONS[i][3], 2) >= 0xEFE0 else 0
+            what = byte(game.LOCATIONS[i][3], 2)
+            item = byte(game.LOCATIONS[i][3] + 5) if what >= 0xEFE0 else \
+                _OBJECTS[(what - 0xEED7) // 4 % 21] if what >= 0xEED7 else 0
         name = game.ITEM_KEYS.get(item, "")
         if name in ("Key", "BigKey"):           # (one of the dungeon it lies in)
             name += KEYS.get(home, "")
         if name.startswith(("Key", "BigKey")):
             s.keys[i] = name
+        if item in game.ITEMS and item:
+            s.own[i] = _NUMBERS.get(name, item)
     return s
 
 

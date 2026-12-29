@@ -1,5 +1,4 @@
 """BananaSMZ3: what is on screen, what a touch or a button does, and starting the game."""
-import calendar
 import hashlib
 import json
 import os
@@ -10,7 +9,7 @@ import traceback
 
 from . import emu as emu_mod
 from . import battery, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, qr, rom, summary, sync, ui, where
-from .ui import BLACK, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RED, W, ZELDA
+from .ui import BLACK, BLUE, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RED, W, ZELDA
 
 NEWS = 3.0                  # seconds an item found shows on the status line
 HOLD = 0.5                  # seconds a finger rests on the map to pin a spot
@@ -30,9 +29,8 @@ def ago(t):
 
 def clock(stamp):
     """The service's UTC time -> this device's"""
-    try:
-        t = calendar.timegm(time.strptime(stamp[:19], "%m/%d/%Y %H:%M:%S"))
-    except ValueError:
+    t = sync.moment(stamp)
+    if t is None:
         return ""
     l, n = time.localtime(t), time.localtime()
     return time.strftime("%H:%M" if l[:3] == n[:3] else "%b %d, %H:%M", l)
@@ -1277,7 +1275,7 @@ class RoomScreen(Screen):
         self.view = 0               # Items: Zelda's, Metroid's, summary, checks, keys
         self.playing = None         # which of the first two the player is in, when last looked
         self.area = None
-        self.everyone = 0
+        self.scope = 0              # the activity's: this player's, only what was traded, everyone's
         self.others_at = 0
         self.spoiler = self.spheres = self.state = None
         self.spoiler_view, self.spoiler_busy, self.spoiler_error = 0, False, ""
@@ -1349,7 +1347,7 @@ class RoomScreen(Screen):
         if self.page == 2:
             if r.new_chat:
                 r.new_chat, self.app.dirty = 0, True
-            if self.everyone and r.online and time.monotonic() - self.others_at > 12:
+            if self.scope == 2 and r.online and time.monotonic() - self.others_at > 12:
                 self.others_at = time.monotonic()
                 self.app.work(r.poll_others, None, lambda t: None)
 
@@ -1477,10 +1475,11 @@ class RoomScreen(Screen):
                     ("emu", "Emulator", lambda: a.enter(METROID, Emu(a)), "Shader, speed, rewind"),
                     ("share", "Share the code", self.share, "Invite the other players"),
                     ("players", "Players", lambda: self.go(4), "Who is here, or leave"),
-                    ("activity", "Activity", lambda: self.go(2), "Items and messages"))):
+                    ("activity", "Activity", lambda: self.go(2),
+                     "Items and messages" if r.multiworld else "What you found"))):
                 c.th = ZELDA if i % 2 else METROID
                 c.button(k, 12 + i % 2 * 312, 254 + i // 2 * 75, 304, 69, name, fn, sub=sub, menu=True,
-                         off=k in ("share", "activity") and not r.multiworld)
+                         off=k == "share" and not r.multiworld)
             c.th = BOTH
             return
         say, news = a.note_text, a.news_text
@@ -1877,6 +1876,8 @@ class RoomScreen(Screen):
             loc = game.index_location(e["location"])
             place = game.LOCATIONS[loc][0] if loc is not None else "Sent again" if e["location"] == -1 else ""
             sub = [clock(e["time"]), place, "" if e["confirmed"] else "on its way"]
+            if e["id"] < 0:
+                return "You found " + item, sub, BLUE
             if e["to"] == r.world:
                 return "%s from %s" % (item, me(e["from"], "yourself")), sub, GREEN
             return "%s found %s for %s" % (me(e["from"], "You"), item, me(e["to"], "you")), sub, \
@@ -1891,20 +1892,21 @@ class RoomScreen(Screen):
 
     def draw_activity(self, c):
         a, r = self.app, self.room
+        x = 12
         if not r.multiworld:
             self.header(c, "Activity")
-            c.para(16, 70, W - 32, "A one-player seed has nobody to trade items with.", 17)
-            return
-        x = 12
-        if not a.game_up:
-            c.button("back", 8, 6, 72, 42, "Back", self.back, size=16)
-            x = 88
-        c.segments("scope", x, 6, 342 - x, 42, ("Mine", "Everyone"), self.everyone, self.set_scope)
-        c.button("say", 354, 6, 274, 42, "Send a message", self.say, size=16)
-        ev = [e for e in r.activity(self.everyone) if e["type"] != net.STATUS]
+        else:
+            if not a.game_up:
+                c.button("back", 8, 6, 72, 42, "Back", self.back, size=16)
+                x = 88
+            c.segments("scope", x, 6, 428 - x, 42, ("Mine", "Traded", "Everyone"), self.scope, self.set_scope)
+            c.button("say", 436, 6, 192, 42, "Send a message", self.say, size=16)
+        ev = [e for e in r.activity(self.scope == 2, self.scope == 0) if e["type"] != net.STATUS]
         if not ev:
-            c.para(16, 76, W - 32, "Nothing yet. Items you find for others and get from them show up here." if r.online
-                   else r.error or "Connecting to samus.link", 17)
+            c.para(16, 76, W - 32, "Nothing yet. What you find shows up here." if not r.multiworld else
+                   r.error or "Connecting to samus.link" if not r.online else
+                   "Nothing yet. What you find and what others find for you shows up here." if not self.scope else
+                   "Nothing yet. Items found for another player show up here.", 17)
 
         def draw(i, x, y, w):
             e = ev[i]
@@ -1918,7 +1920,7 @@ class RoomScreen(Screen):
         self.list(c, "activity", 56, 366, len(ev), 60, draw)
 
     def set_scope(self, i):
-        self.everyone, self.others_at = i, 0
+        self.scope, self.others_at = i, 0
         self.app.scroll["activity"] = 0
 
     def say(self):

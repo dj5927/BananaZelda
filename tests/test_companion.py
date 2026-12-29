@@ -399,6 +399,62 @@ class Play(unittest.TestCase):
             tap(a, "back")
             self.assertEqual((r.page, a.screen), (0, r))
 
+    def test_what_i_found_myself(self):
+        """is kept with its time, once, and stands among the session's events"""
+        a, r, room = screen()
+        room.checks = {}
+        rules = room.rules = logic.Seed()
+        rules.own = {256: 0x0B, 0: 0xC2, 257: 0x24, 300: 0x49}
+        done, real = set(), (game.read_items, ending.running, logic.reach)
+        game.read_items = lambda mem, checks=None: {"game": "z3", "have": {}, "done": set(done)}
+        ending.running, logic.reach = lambda *a: False, lambda *a: None
+        e = type("E", (), {"memory": lambda s: None})()
+        try:
+            done |= {256}
+            room._look(e)
+            self.assertNotIn("own", room.g)
+            room._look(e)
+            self.assertEqual(room.g["own"], [[0, 256, 0x0B]])           # from before the app kept count
+            done |= {0, 1}                                              # (1 is another player's)
+            room._look(e)
+            done -= {0}
+            room._look(e)
+            self.assertEqual(len(room.g["own"]), 1)                     # seen only once
+            done |= {0}
+            room._look(e)
+            room._look(e)
+            at = room.g["own"][1][0]
+            self.assertEqual(room.g["own"][1:], [[at, 0, 0xC2]])
+            self.assertLess(abs(time.time() - at), 5)
+            done -= {0}
+            for _ in range(3):
+                room._look(e)
+            done |= {0}
+            for _ in range(3):                                          # an older state, and found again
+                room._look(e)
+            self.assertEqual(len(room.g["own"]), 2)
+        finally:
+            game.read_items, ending.running, logic.reach = real
+        self.assertEqual(store.Store(a.store.folder).games[GUID]["own"], room.g["own"])
+        ev = lambda i, t, **k: dict({"id": i, "from": 1, "to": 0, "type": net.ITEM_FOUND, "item": 0x0B, "location": 0,
+                                     "message": "", "confirmed": True,
+                                     "time": time.strftime(sync.STAMP, time.gmtime(t))}, **k)
+        room.events = {1: ev(1, at - 60), 2: ev(2, at + 60), 3: ev(3, at - 90), 4: ev(4, 0, time="?")}
+        self.assertEqual([e["id"] for e in room.activity(own=True)], [4, 3, 2, -2, 1, -1])
+        self.assertEqual([e["id"] for e in room.activity()], [4, 3, 2, 1])
+        r.go(2)
+        a.tick(0)
+        self.assertIn("You found Missile", words(a))
+        self.assertIn(game.LOCATIONS[256][0], words(a))                 # (no time to show)
+        tap(a, "scope:1")
+        self.assertNotIn("You found Missile", words(a))
+        self.assertIn("Bow from Mia", words(a))
+        room.events, room.seed["mode"] = {}, "singleplayer"
+        r.scope = 0
+        a.dirty = True
+        a.tick(0)
+        self.assertIn("You found Missile", words(a))
+
     def test_the_top_rows_line_up(self):
         a, r, room = screen()
         at = {h["key"]: h for h in a.canvas.hits}
@@ -991,7 +1047,13 @@ class Play(unittest.TestCase):
             to, n = struct.unpack_from("<IH", patch, at)
             rom_[to:to + n] = patch[at + 6:at + 6 + n]
             at += 6 + n
-        self.assertEqual(vars(logic.read_seed(io.BytesIO(rom_))), vars(seeds[0]))
+        got = logic.read_seed(io.BytesIO(rom_))
+        own = {l["locationId"]: l["itemName"] for l in spoiler["locations"] if l["worldId"] == l["itemWorldId"] == 0}
+        self.assertEqual(set(got.own), set(own))
+        for i, n in got.own.items():                # (its maps and compasses go without their dungeon's name)
+            self.assertTrue(own[i].endswith(game.item_name(n)), (own[i], n))
+        got.own = {}
+        self.assertEqual(vars(got), vars(seeds[0]))
 
     def test_reach_goes_by_what_is_won(self):
         s = logic.Seed()

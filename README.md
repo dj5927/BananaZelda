@@ -62,7 +62,8 @@ Store's installed, take the port's two out of `roms/ports`.
 - **Items** opens on the game you are in and changes with it. Each game has its own menu there, drawn from your ROMs
   (gray until you have a thing; tap for its name). **Summary** counts what is
   found in all, by game and by area (tap an area for its list). Checks lists the 316 places by area.
-- **Activity** has every item and the chat. **Spoiler** stays shut until you open it, and Hide shuts it again.
+- **Activity** has every item, those you found for yourself too, and the chat. **Spoiler** stays shut until you
+  open it, and Hide shuts it again.
   **Players** shows who is connected.
 - The bin beside a game on the main menu deletes its ROM and takes it off the list; saves and save states stay.
   **History** has every game you played, and rebuilds the ROM of a deleted one.

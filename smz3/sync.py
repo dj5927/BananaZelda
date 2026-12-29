@@ -4,7 +4,9 @@ The rule that keeps save states and rewind safe: the game's own save RAM says ho
 it has been given (RECV_WPTR), and the session's list says how many it is owed. Going back to
 an older state lowers the first, and the missing items are simply written again. The other way
 round, an item sent twice after a rewind is refused by the server, which knows its place."""
+import calendar
 import collections
+import functools
 import json
 import struct
 import threading
@@ -15,6 +17,18 @@ from . import ending, game, logic, net, where
 POLL = 3.0          # seconds between looks at the session
 TICK = 0.25         # and at the game's memory
 WALK = 0.06         # and at where the player is, while the map shows
+
+
+STAMP = "%m/%d/%Y %H:%M:%S"     # the service's times, in UTC
+
+
+@functools.lru_cache(4096)
+def moment(stamp):
+    """one of them in seconds; None: it isn't one"""
+    try:
+        return calendar.timegm(time.strptime(stamp[:19], STAMP))
+    except ValueError:
+        return None
 
 
 def whose(name):
@@ -278,12 +292,22 @@ class Room:
             self.others[w["world"]] = got
         self.changed()
 
-    def activity(self, everyone=False):
+    def activity(self, everyone=False, own=False):
+        """the session's events, the latest first; own: with what this player found for themselves"""
         ev = dict(self.events)
         if everyone:
             for got in list(self.others.values()):
                 ev.update(got)
-        return [ev[i] for i in sorted(ev, reverse=True)]
+        rows, last = [], 0
+        for i in sorted(ev):                    # (in the server's order, whatever their times say)
+            last = max(last, moment(ev[i]["time"]) or 0)
+            rows.append((last, ev[i]))
+        if own:
+            rows += [(int(at), {"id": -1 - n, "type": net.ITEM_FOUND, "from": self.world, "to": self.world,
+                                "item": item, "location": game.location_index(loc), "message": "", "confirmed": True,
+                                "time": time.strftime(STAMP, time.gmtime(at)) if at else ""})
+                     for n, (at, loc, item) in enumerate(self.g.get("own", ()))]
+        return [e for _, e in sorted(rows, key=lambda r: r[0])][::-1]
 
     def chat(self, text):
         e = self.ask(net.send_event, net.CHAT, self.world, -1, 0, 0, -1, text, True)
@@ -367,9 +391,22 @@ class Room:
             if self.rules and items and count != self.counted:
                 self.reach, self.counted = logic.reach(self.rules, *count), count
                 self.changed()
+            if self.rules and items and self.items:
+                self._found(items["done"] & self.items["done"])     # (seen twice: not a slip while a room changes)
             if items != self.items:
                 self.items = items
                 self.changed()
+
+    def _found(self, done):
+        """what this player found for themselves, which samus.link is never told: [when, location, item]; when 0:
+        before the app kept count"""
+        own, at = self.g.get("own"), time.time() if "own" in self.g else 0
+        known = {o[1] for o in own or ()}
+        new = [[at, i, self.rules.own[i]] for i in sorted(done - known) if i in self.rules.own]
+        if new or own is None:
+            self.g["own"] = (own or []) + new
+            self.store.save()
+            self.changed()
 
     def _end(self, mem):
         old, now = self.g.get("end") or {}, ending.read(mem)
