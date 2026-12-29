@@ -17,7 +17,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, emu, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, rom, store, sync, ui, where)
+    app, battery, emu, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, rom, store, sync, ui, where)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
 SEED = json.load(open(HERE + "/seed.json"))
@@ -659,6 +659,62 @@ class Play(unittest.TestCase):
                     n = max(g[1] for g in got)
                     nums = [ops[n + 2][3]] if n + 2 < len(ops) and ops[n + 1][0] == "r" else []
                     self.assertEqual(nums, [] if done else [str(len(z[4]))], z)
+
+    def test_battery(self):
+        d, was = tempfile.mkdtemp(), battery.FOLDER
+
+        def put(name, **files):
+            os.makedirs(os.path.join(d, name), exist_ok=True)
+            for k, v in files.items():
+                with open(os.path.join(d, name, k), "w") as f:
+                    f.write(v + "\n")
+        try:
+            battery.FOLDER = d + "/none"
+            self.assertIsNone(battery.read())
+            a, r, room = screen()
+            self.assertFalse([w for w in words(a) if w.endswith("%")])      # nothing to say: the line is as wide as ever
+            self.assertIn(12, [o[1] for o in a.canvas.ops if o[0] == "r" and o[2:4] == (8, 500)])
+            battery.FOLDER = d
+            self.assertIsNone(battery.read())
+            put("usb", type="USB", online="0")
+            put("battery", type="Battery", capacity="", status="Discharging")
+            self.assertIsNone(battery.read())
+            put("battery", capacity="57")
+            self.assertEqual(battery.read(), (57, False))
+            a.tick(0)
+            self.assertFalse(a.power)                           # (not asked at every turn)
+            for percent, online, color in ((57, "0", app.GREEN), (100, "0", app.GREEN), (20, "0", app.ORANGE),
+                                           (10, "0", app.RED), (0, "0", app.RED), (5, "1", app.GREEN)):
+                put("battery", capacity=str(percent))
+                put("usb", online=online)
+                a.power_at = 0
+                a.tick(0)
+                self.assertIn("%d%%" % percent, words(a))
+                ops = a.canvas.ops
+                body = next(i for i, o in enumerate(ops) if o[0] == "r" and o[1:5] == (22, 21, 20, 10))
+                self.assertEqual(ops[body + 1][5], color)
+                self.assertTrue(2 <= ops[body + 1][3] <= 20)
+                bolt = ui.glyph("bolt", ui.BLACK)
+                self.assertEqual(any(o[0] == "i" and o[2:6] == bolt for o in ops), online == "1")
+            a.dirty, a.power_at = False, 0                      # the same again: nothing is drawn anew
+            c = a.canvas
+            a.tick(0)
+            self.assertIs(a.canvas, c)
+            room.online = room.linked = False                   # every word of the line has room beside it
+            r.app.emu.paused = False
+            for text in ("Mia found your Wrecked Ship Level 1 Keycard", "You found Wwwwwwwwwwwwwwww's Wrecked Ship Level 1 Keycard",
+                         "Start the game: then this shows what is reachable"):
+                a.note_text, a.note_until, a.dirty = text, time.monotonic() + 9, True
+                a.tick(0)
+                said = [o for o in a.canvas.ops if o[0] == "t" and o[1] == 134 and o[2] < 40]
+                self.assertEqual(" ".join(o[3] for o in said), text)        # (all of it, on two lines if need be)
+                self.assertTrue(all(ui.width(o[3], o[4], 1) <= app.SAY for o in said))
+            a.note_text = ""
+            for online, linked, mail in ((0, 0, {}), (1, 0, {}), (1, 1, {"wptr": 128, "rptr": 0}), (1, 1, {"sent_wptr": 99})):
+                room.online, room.linked, room.mail = bool(online), bool(linked), mail
+                self.assertLess(ui.width(r.status()[0], 16, 1), app.SAY)
+        finally:
+            battery.FOLDER = was
 
     def test_either_world(self):
         a, r, room = screen(map_zoom=False)

@@ -78,6 +78,7 @@ ICONS = {                   # drawn in a 32x32 box: name: (size, shape)
     "zoom_in": (24, any_of(rect(11.8, 9, 2.4, 8), *lens)), "zoom_out": (24, any_of(*lens)),
     "sun": (26, any_of(circle(16, 16, 6.5), *[turned(rect(-1.6, -15, 3.2, 6), i * math.pi / 4) for i in range(8)])),
     "moon": (26, less(circle(15, 16, 12), circle(21, 12, 10.5))),
+    "bolt": (16, poly((19, 1), (7, 18), (15, 18), (12, 31), (25, 13), (17, 13))),
     "trash": (26, any_of(rect(5, 7, 22, 3), rect(12, 3, 8, 3), less(rect(7, 12, 18, 17), rect(11, 14, 2, 12),
                                                                    rect(15, 14, 2, 12), rect(19, 14, 2, 12)))),
     "eye": (32, eye), "eye_off": (32, any_of(less(eye, stroke(7, (6, 27), (26, 5))), stroke(2.6, (6, 27), (26, 5))))}

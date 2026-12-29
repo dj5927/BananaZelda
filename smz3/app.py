@@ -9,7 +9,7 @@ import time
 import traceback
 
 from . import emu as emu_mod
-from . import game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, qr, rom, sync, ui, where
+from . import battery, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, qr, rom, sync, ui, where
 from .ui import BLACK, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RED, W, ZELDA
 
 NEWS = 3.0                  # seconds an item found shows on the status line
@@ -19,7 +19,7 @@ STATES = {net.DISCONNECTED: ("Away", FAINT), net.REGISTERING: ("Joining", DIM), 
           net.IDENTIFYING: ("Connecting", DIM), net.PATCHING: ("Connecting", DIM), net.READY: ("Ready", GOLD),
           net.PLAYING: ("Playing", GREEN), net.COMPLETED: ("Released", ORANGE)}
 
-SAY = 456                   # the status line's room for words
+SAY = 368                   # the status line's room for words, beside the battery
 
 
 def ago(t):
@@ -45,6 +45,7 @@ class App:
         self.dirty = True
         self.scroll = {}
         self.focus = self.pressed = self.touch = None
+        self.power, self.power_at = None, 0.0       # battery.read()'s answer, and when to ask again
         self.tapped = None          # where a finger was let go last; None: a button did it
         self.pad = False                    # the d-pad was used last: the focus ring shows
         self.canvas = ui.Canvas()
@@ -180,6 +181,10 @@ class App:
 
     def _clock(self, now):
         """what ends or changes by itself"""
+        if now >= self.power_at:
+            power, self.power_at = battery.read(), now + 5
+            if power != self.power:
+                self.power, self.dirty = power, True
         for k in [k for k, t in self.flashes.items() if now >= t]:
             del self.flashes[k]
             self.dirty = True
@@ -1447,11 +1452,18 @@ class RoomScreen(Screen):
             c.th = BOTH
             return
         say, news = a.note_text, a.news_text
-        c.plate(12, 8, 500, 36, c.th.panel)         # (in line with the map's buttons beneath)
-        c.rect(24, 20, 12, 12, color, 4)
+        x = 12                                      # (in line with the map's buttons beneath)
+        if a.power:
+            self.draw_battery(c, x, 8, *a.power)
+            x = 100
+        c.plate(x, 8, 512 - x, 36, c.th.panel)
+        c.rect(x + 12, 20, 12, 12, color, 4)
         lines = (say or news or text).split("\n")
+        size = 16 if len(lines) == 1 else 14
+        if len(lines) == 1 and ui.width(lines[0], 16, 1) > SAY:
+            lines, size = ui.wrap(lines[0], 14, 1, SAY)[:2], 14
         for i, line in enumerate(lines):        # (two for a spot with two treasures)
-            c.mid(46, 8 + i * 16, 36 if len(lines) == 1 else 20, line, 16 if len(lines) == 1 else 14,
+            c.mid(x + 34, 8 + i * 16, 36 if len(lines) == 1 else 20, line, size,
                   INK if say else color, 1, "l", SAY)
         peek = bool(r.g.get("peek"))
         c.tool("eye", 518, 8, 52, 36, "eye" if peek else "eye_off", self.turn_eye, on=peek)
@@ -1485,6 +1497,17 @@ class RoomScreen(Screen):
                hold=(lambda d: a.act("fast", d)) if hold else None, on=e.fast)
         c.tool("pause", x + 284, 362, 67, 60, "play" if e.paused else "pause", lambda: a.act("pause"), on=e.paused)
         c.tool("shot", x + 355, 362, 67, 60, "shot", lambda: a.act("screenshot"), lit=lit("screenshot"))
+
+    def draw_battery(self, c, x, y, percent, charging):
+        color = GREEN if charging or percent > 20 else ORANGE if percent > 10 else RED
+        c.plate(x, y, 84, 36, c.th.panel)
+        c.rect(x + 8, y + 11, 24, 14, DIM, 3)
+        c.rect(x + 32, y + 15, 2, 6, DIM)
+        c.rect(x + 10, y + 13, 20, 10, BLACK, 1)
+        c.rect(x + 10, y + 13, 20 if charging else max(2, round(percent / 5)), 10, color, 1)
+        if charging:
+            c.glyph("bolt", x + 8, y + 10, 24, 16, BLACK)
+        c.mid(x + 78, y, 36, "%d%%" % percent, 13, INK if color == GREEN else color, 1, "r")
 
     def draw_map(self, c):
         a, m = self.app, self.map
