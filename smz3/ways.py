@@ -1,0 +1,196 @@
+"""What it takes to get through Super Metroid's rooms, in the words of logic.py: (Normal, Hard) or both in one."""
+
+# a room's parts: its doors by number and its treasures (i and the number), from part to part what it takes, and
+# nothing where there is no way. Within a part, and in a room that isn't here, one just walks
+_BLAST, _SWIM = "Passages", ("Gravity", "Gravity or HiJump and (SpringJump or Ice)")
+_WALL = "BombWalls or SpeedBooster"
+_CLIMB = "Gravity and (Fly or SpeedBooster or Grapple)", "Gravity or HiJump and (Ice or SpringJump) and Grapple"
+_CHUTE = "Morph and (Fly or SpeedBooster and UsePB)", "SpeedBooster or Morph and (Fly or Grapple)"
+_SEA = tuple("Super and (%s)" % k for k in ("Gravity", _CLIMB[1]))
+_DIVE = "Gravity and SpaceJump", "Gravity or HiJump"
+_SPIKES = "(Grapple or SpaceJump or Varia and Energy >= 2 or Energy >= 3)", "(Varia or Energy >= 1)"
+_WORST = "Fly and UsePB", "WorstRoom"
+WAYS = {
+    # Crateria
+    0x91F8: ("0 1 | 3 | 2", {"01": "SpeedBooster or Fly", "10": "True", "02": ("(SpeedBooster or Fly) and BombWalls", _WALL),
+                             "20": _WALL}),
+    0x92B3: ("0 | 1", {"01": ("Gauntlet and Energy >= 1", "Gauntlet"), "10": "BombWalls"}),
+    0x92FD: ("0 | 1 2 4 6 | 3 | 5", {"01": _WALL, "10": _WALL, "12": "Morph", "21": "Morph", "13": "Morph", "31": "Morph"}),
+    0x93FE: ("0 1 2 5 | 3 i2 | 4 | i1 | i3", {
+        "03": "Morph", "30": "True", "12": "True", "10": "Morph or Super", "14": "Morph and Super",
+        "40": "True"}),
+    0x957D: ("0 | 1", {"01": "Morph", "10": "Morph"}),
+    0x94FD: ("0 | 1", {"01": _SEA, "10": _SEA}),
+    0x95FF: ("0 i4 | 1", {"01": ("SpeedBooster or Grapple or SpaceJump or Gravity and (Ibj or HiJump)", "True"),
+                          "10": "True"}),
+    0x965B: ("0 i5 | 1", {"01": ("Passages and Energy >= 2", _BLAST), "10": _BLAST}),
+    0x96BA: ("0 3 | 1 | 2 | 4", {"02": _BLAST, "20": _BLAST, "10": _BLAST, "40": _BLAST}),
+    0x975C: ("0 1 | i6", {"01": "BombWalls", "10": "True"}),
+    0x9804: ("0 | i7", {"01": (_BLAST, "Morph"), "10": "True"}),
+    0x99BD: ("0 1 2 | 3 i9 i10", {"10": "Morph"}),
+    0x99F9: ("0 | 1 | i11", {"12": "UsePB and SpeedBooster and Energy >= 2", "20": "Morph", "10": "SpeedBooster"}),
+    0x9A44: ("0 | 1", {"01": "Morph", "10": _BLAST}),
+    0x968F: ("0 | 1", {"01": tuple("Super and Ship and " + k for k in _SPIKES), "10": "True"}),
+    # Brinstar
+    0x9AD9: ("0 1 3 4 5 9 10 | 2 6 | 7 8 i13", {"01": "UsePB", "10": "UsePB", "21": _BLAST}),
+    0x9B5B: ("0 | 1 | i14", {"12": "Passages and Super", "02": "Passages and Super", "20": "True", "10": "True"}),
+    0x9B9D: ("0 | 1", {"01": _BLAST, "10": _BLAST}),
+    0x9BC8: ("0 | 1 i16 | i15", {"01": ("SpeedBooster", "Morph or SpeedBooster"), "10": "True", "02": _BLAST,
+                                 "20": "True"}),
+    0x9C07: ("0 i17 | i18 | i19", {"01": (_BLAST, "Passages or Morph and ScrewAttack"), "02": "Morph", "10": "True",
+                                   "20": "Morph"}),
+    0x9CB3: ("0 | 1 2", {"01": _WALL, "10": "SpeedBooster or Fly"}),
+    0x9D19: ("0 1 2 7 i21 i22 | 3 | 4 | 5 | 6 | 8 | i23", {
+        "01": "Morph", "10": "Morph", "02": _BLAST, "20": _BLAST, "03": "Morph", "30": "Morph", "04": "UsePB",
+        "40": "UsePB", "05": ("False", "Passages and Super"), "50": "Passages and Super", "06": _BLAST, "60": _BLAST}),
+    0x9DC7: ("0 | 1", {"10": "True"}),
+    0x9E11: ("0 | 1 | i24", {"02": ("UsePB and Super and Energy >= 1", "UsePB and Super"),
+                             "12": ("UsePB and Super and Energy >= 1", "UsePB and Super"), "21": _BLAST}),
+    0x9E52: ("0 1 i25 | 2", {"01": "True", "10": (
+        "Morph and Wave and (Ice or HiJump or SpaceJump)", "Morph and BlueGate and (Ice or HiJump or SpringJump or Fly)")}),
+    0x9E9F: ("0 | 1 2 3 i26 | i27", {"01": "UsePB", "10": "UsePB", "12": "UsePB", "21": "UsePB", "02": _BLAST,
+                                     "20": _BLAST}),
+    0x9F11: ("0 1 | 2", {"01": "Morph", "10": "Morph"}),
+    0x9F64: ("0 | 1 | i28 | i29", {"01": "UsePB", "10": "UsePB", "02": "Morph", "20": "Morph",
+                                   "03": ("Fly or HiJump or SpeedBooster or Ice", "True"), "30": "True"}),
+    0xA0D2: ("0 | 1 | i33", {"02": "SpeedBooster and (Energy >= 1 or Gravity)", "20": "True"}),
+    0xA130: ("0 | 1", {"01": ("UsePB and Wave and Energy >= 1", "UsePB and (Wave or Super)"), "10": "True"}),
+    0xA253: ("0 | 1 | 2 | 3 4", {"10": ("UsePB or Ice", "True"), "01": "True", "12": "UsePB", "21": "UsePB",
+                                 "31": ("Ice or HiJump or SpaceJump", "Ice or SpringJump or HiJump or Fly"),
+                                 "13": "True"}),
+    0xA293: ("0 | 1", {"10": ("Grapple or SpaceJump", "Grapple or SpaceJump or (Ibj or HiJump and SpeedBooster or "
+                                                      "SpringJump) and (Varia and Energy >= 3 or Energy >= 5)"),
+                       "01": "True"}),
+    0xA2CE: ("0 | i38", {"01": "Morph", "10": "Morph"}),
+    0xA322: ("0 1 2 3 5 6 | 4", {"10": "Morph and Super"}),
+    0xA37C: ("0 | i39", {"01": "UsePB", "10": "True"}),
+    0xA3AE: ("0 i40 | i41", {"01": "UsePB", "10": "True"}),
+    0xA408: ("0 1 | 2", {"01": _BLAST, "10": _BLAST}),
+    0xA471: ("0 1 | 2", {"01": _BLAST, "10": _BLAST}),
+    0xA4DA: ("0 1 | 2 i44", {"01": "UsePB", "10": _BLAST}),
+    0xA6A1: ("0 2 3 | 1", {"01": "Super", "10": "Super"}),
+    # Norfair
+    0xA788: ("0 1 | i49", {"01": "Morph", "10": "Morph"}),
+    0xA7B3: ("0 | 1", {"01": ("Super and (Fly or HiJump or SpeedBooster)",
+                              "Fly or HiJump or SpeedBooster or SpringJump or Varia and Ice"), "10": "True"}),
+    0xA815: ("0 | 1 | 2 | 3", {"20": ("Passages and SpeedBooster", _BLAST), "21": ("Passages and SpeedBooster", "Morph"),
+                               "23": ("UsePB and SpeedBooster", "UsePB"), "02": _BLAST, "12": "True", "32": "UsePB"}),
+    0xA8B9: ("0 1 | 2", {"01": "Morph", "10": "Morph"}),
+    0xA8F8: ("0 i51 | 1", {"01": "True", "10": ("False", "Varia and SpeedBooster")}),
+    0xA923: ("0 | 1 2 3 4", {"01": "SpeedBooster", "10": ("False", "Varia and SpeedBooster and BlueGate and DoorNorfairBoss")}),
+    0xA98D: ("0 1 | i52", {"01": ("Energy >= 1 or SpaceJump or Grapple", "True"), "10": "True"}),
+    0xA9E5: ("0 | i53", {"01": _BLAST, "10": "True"}),
+    0xAA0E: ("0 | 1 | i54", {"20": "True", "10": "Super and (Fly or Grapple or HiJump and SpeedBooster)", "12": ("Fly or Grapple or HiJump and SpeedBooster",
+                                  "Fly or Grapple or HiJump and (SpeedBooster or SpringJump or Varia and Ice)")}),
+    0xAA41: ("0 i56 | 1 | i55", {"01": "Morph", "10": "Morph", "02": "Morph", "20": "Morph"}),
+    0xAA82: ("0 2 3 | 1", {"01": ("Fly or HiJump or Grapple", "True"), "10": "True"}),
+    0xAB3B: ("0 | i58", {"01": "Morph", "10": "Morph"}),
+    0xAB64: ("0 | 1", {"01": "Super"}),
+    0xAB8F: ("0 | 1 | i59", {"01": (_CHUTE[0], "SpaceJump or Morph or Grapple or HiJump and SpeedBooster"),
+                             "02": _CHUTE, "10": "True", "20": "True"}),
+    0xAC83: ("0 i63 | 1", {"01": "Morph", "10": "Morph"}),
+    0xACB3: ("1 i64 | 0 | 2 3 | 4 | 5 6", {
+        "01": ("Fly or Grapple and Morph and (SpeedBooster or Passages) or HiJump or Ice", "Super"), "10": "True", "02": _BLAST, "20": _BLAST, "03": ("Bubble", "True"),
+        "30": "True", "04": ("Bubble", "Super"), "40": "True"}),
+    0xAD5E: ("0 1 2 3 | 4", {"10": _BLAST}),
+    0xADAD: ("0 1 i67 | 2", {"01": ("Morph", "Morph or Grapple or HiJump and Varia or SpaceJump"), "10": "True"}),
+    0xAE32: ("0 | 1", {"01": ("Morph and Gravity", "Morph and Varia"), "10": "Morph"}),
+    0xAE74: ("0 1 2 | 3", {"01": ("Morph and Wave", "Morph and BlueGate"), "10": ("UsePB and Super", "UsePB")}),
+    0xAF14: ("0 | 1", {"01": _DIVE, "10": (_DIVE[0], "SpaceJump")}),
+    0xAF72: ("0 | 1 | 2", {"01": ("UsePB and Super", "UsePB and HellRun"), "10": "True", "02": ("Wave", "BlueGate"),
+                            "12": ("Wave", "BlueGate"), "20": "True", "21": ("UsePB and Super", "UsePB and HellRun")}),
+    0xB106: ("0 | 1", {"01": "SpeedBooster", "10": "SpeedBooster"}),
+    0xB1E5: ("0 | 1", {"10": "UsePB and SpaceJump"}),
+    0xB283: ("0 | 1 | i70 | i71", {
+        "01": "Super or Charge", "02": "True", "03": "BombWalls and (Super or Charge)",
+        "12": ("False", "UsePB and SpaceJump and (HiJump or Gravity or (Fly or SpringJump or SpeedBooster) and Super)"),
+        "13": "BombWalls and (Super or Charge)", "20": "True", "21": "True", "31": _BLAST}),
+    0xB2DA: ("0 | 1", {"01": "Super", "10": ("False", "Super")}),
+    0xB3A5: ("0 1 2 | 3 4", {"01": "UsePB", "10": "UsePB"}),
+    0xB40A: ("0 | 1 | i73", {"01": ("UsePB and SpaceJump", "Morph and WorstRoom"), "02": (
+        "UsePB and SpaceJump and Super", "Morph and WorstRoom and Super"), "10": _BLAST, "12": "Morph and BombWalls", "20": "Morph",
+        "21": "Morph and BombWalls"}),
+    0xB457: ("0 | 1", {"01": "BombWalls", "10": "BombWalls"}),
+    0xB4AD: ("0 1 | 2", {"10": _WORST, "01": "BombWalls"}),
+    0xB4E5: ("0 | 1", {"01": "Exit", "10": "True"}),
+    0xB510: ("0 1 i74 | 2", {"01": _BLAST, "10": _BLAST}),
+    0xB55A: ("0 1 | i75", {"01": ("True", _BLAST), "10": "True"}),
+    0xB585: ("0 | 1 2 3", {"01": _BLAST, "10": _BLAST}),
+    0xB5D5: ("0 | 1 | i76", {"01": "UsePB", "10": "UsePB", "12": "UsePB", "21": "UsePB"}),
+    0xB656: ("0 | 1 | i77", {"01": "Morph", "10": "Morph", "12": ("True", "Morph and BombWalls"), "21": "Morph",
+                             "02": "Morph and BombWalls"}),
+    0xB6C1: ("0 | 1 | 2 i79", {k: "BombWalls" for k in ("01", "10", "02", "20", "12", "21")}),
+    # the Wrecked Ship
+    0xC98E: ("0 | 1 2 | i129 | i130", {
+        "01": tuple("Morph and " + k for k in _SPIKES),
+        "12": ("UsePB and SpeedBooster", "UsePB and SpeedBooster and (Varia or Energy >= 2)"), "13": _BLAST,
+        "21": "UsePB", "31": _BLAST}),
+    0xCAF6: ("0 1 2 4 6 | 3 | 5 | i128", {"01": "Morph", "10": "Morph", "02": "Ship", "20": _BLAST, "03": _BLAST,
+                                          "30": _BLAST}),
+    0xCC27: ("0 | i132", {"01": ("Ship and (HiJump or SpaceJump or SpeedBooster or Gravity)", "Ship"),
+                          "10": "True"}),
+    0xCC6F: ("0 1 | 2", {"01": _BLAST, "10": _BLAST}),
+    0xCDF1: ("0 | i134", {"01": _BLAST, "10": _BLAST}),
+    # Maridia
+    0xCEFB: ("0 | 1 2 | 3", {"10": "UsePB", "01": "UsePB", "02": "True", "20": "True"}),
+    0xCF80: ("0 1 | 2", {"10": "Super"}),
+    0xCFC9: ("0 1 2 | 3 | 4 i137 | i136", {"01": _SWIM, "10": "True", "03": ("SpeedBooster",
+                                                                             "Gravity and SpeedBooster"), "30": "True"}),
+    0xD017: ("0 1 | 2 3", {"01": _SWIM, "10": "True"}),
+    0xD055: ("0 i139 | i138", {"01": ("Fly or SpeedBooster or Grapple",
+                                      "Fly or SpeedBooster or Grapple or SpringJump and (Gravity or HiJump)"),
+                               "10": "True"}),
+    0xD08A: ("0 | 1", {"01": "Super"}),
+    0xD0B9: ("1 2 3 | 4 | 0 5", {"01": "Morph", "10": "Morph", "02": _CLIMB, "20": "True"}),
+    0xD104: ("0 | 1", {"01": "Morph", "10": "Morph"}),
+    0xD16D: ("0 | 1", {"01": "Morph", "10": "Morph"}),
+    0xD1A3: ("0 2 | 1", {"01": "Super and Passages and (Gravity or Ice or HiJump and SpringBall)", "10": "True"}),
+    0xD1DD: ("0 1 i142 | 2", {}),
+    0xD21C: ("0 1 | 2 3", {"01": "Morph", "10": "Morph"}),
+    0xD2AA: ("0 | i143", {"01": ("ScrewAttack or Plasma",
+                                 "Charge and Energy >= 3 or ScrewAttack or Plasma or SpeedBooster"), "10": "True"}),
+    0xD387: ("0 | 1", {"01": ("HiJump or Fly", "HiJump or SpringJump or Fly or SpeedBooster"), "10": "True"}),
+    0xD461: ("0 1 | 2", {"10": "True"}),
+    0xD4C2: ("0 1 | 2", {"10": "True"}),
+    0xD48E: ("0 1 | 2", {"01": _BLAST, "10": _BLAST}),
+    0xD4EF: ("0 | i144 i145 | 1", {"01": (_BLAST, "Gravity or HiJump and (SpaceJump or SpringJump)"), "02": "True",
+                                   "12": "True"}),
+    0xD51E: ("0 | i146 | i147 | 1", {"01": ("True", "HiJump or Gravity"),
+                                     "02": ("True", "Gravity or HiJump and SpringJump"), "03": "True", "13": "True",
+                                     "23": "True"}),
+    0xD54D: ("0 | 1", {"01": "True"}),
+    0xD57A: ("0 | 1", {"01": "True"}),
+    0xD5A7: ("0 | 1 2 3 4 5 | i148 i149", {"01": _BLAST, "10": _BLAST, "12": ("SpeedBooster", "Gravity"), "21": "True"}),
+    0xD617: ("0 | 1", {"01": ("SpeedBooster", "Ice or SpeedBooster and Gravity"), "10": "True"}),
+    0xD646: ("0 | 1 | 2 | 3", {
+        "01": ("Super and Grapple and (SpaceJump or HiJump)", "Super and Grapple and (Gravity and (Fly or HiJump) or "
+                                                              "Ice and HiJump and SpringJump and SpaceJump)"),
+        "10": "True", "32": "True"}),
+    0xD6D0: ("0 | i150", {"01": "Morph", "10": "Morph"}),
+    0xD72A: ("0 | 1 2", {"01": ("True", "Gravity"), "10": "True"}),
+    0xD78F: ("0 | 1 | i151", {"01": ("Gravity and (SpeedBooster and HiJump or Fly)", "Gravity"), "02": "Morph",
+                              "20": "Morph", "10": "True"}),
+    0xD7E4: ("0 1 2 i152 | 3", {"01": "True", "10": "True"}),
+    0xD8C5: ("0 | 1", {"01": "UsePB", "10": "UsePB"}),
+    0xD913: ("0 1 3 | 2", {"01": "Morph", "10": "Morph"}),
+    0xDA2B: ("0 | 1", {"01": "Morph", "10": "Morph"}),
+    0xA66A: ("0 | 1 2", {"01": "Tokens >= TourianTokens", "10": "True"}),
+}
+# what a hot room takes, and those that let one through with less
+HOT = "Varia", "HellRun"
+WARM = {r: ("Varia", "Varia or Energy >= %d" % n) for n, rooms in (
+    (3, (0xA75D, 0xA865, 0xA8B9, 0xA8F8)), (2, (0xA923, 0xAF72, 0xB139, 0xAFCE, 0xAADE))) for r in rooms}
+WARM.update({r: "Varia" for r in (
+    0xB1E5, 0xB236, 0xB283, 0xB2DA, 0xB32E, 0xB37A, 0xB3A5, 0xB40A, 0xB457, 0xB482, 0xB4AD, 0xB4E5, 0xB510, 0xB55A,
+    0xB585, 0xB5D5, 0xB62B, 0xB656, 0xB698)})
+WARM[0xB6C1] = "Varia", "Varia or LowerPortal"
+WET = {r: _SWIM for r in (0xCFC9, 0xD017, 0xD0B9, 0xD08A, 0xD21C, 0xD252, 0xD461, 0xD4C2, 0xD1A3)}
+# the four places a warp comes out at, by their numbers in mapview.WARPS, and what it takes to be there from Zelda's
+# side
+ENDS = {0x9994: "True", 0xB0B4: "UpperPortal", 0xD845: "MaridiaPortal", 0xB305: "LowerPortal"}
+# doors that open once a boss is dead: room -> what beating it takes, the flag's place and its name
+KRAID = "Get(48)", (1, 1), "Kraid"
+PHANTOON = "Enter('WreckedShip') and Ship", (3, 1), "Phantoon"
+DRAYGON = "Get(154)", (4, 1), "Draygon"
+AFTER = {0xA471: KRAID, 0xCA52: PHANTOON, 0xCAF6: PHANTOON, 0xD340: DRAYGON, 0xD5EC: DRAYGON, 0xD913: DRAYGON}
+SHUT = {(0xC98E, 1), (0x93FE, 5), (0x9AD9, 6), (0x96BA, 1), (0x96BA, 4)}       # doors that never open from this side

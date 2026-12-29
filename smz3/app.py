@@ -9,9 +9,10 @@ import traceback
 
 from . import emu as emu_mod
 from . import (
-    battery, fanfare, game, hotkeys, icons, logic, mapmaker, mapview, menus, names, net, players, qr, rom, summary, sync,
+    battery, fanfare, game, hints, hotkeys, icons, logic, mapmaker, mapview, menus, names, net, players, qr, rom, summary, sync,
     ui, where)
-from .ui import BLACK, BLUE, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RED, W, ZELDA
+from .ui import (BLACK, BLUE, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED, W,
+                 ZELDA)
 
 NEWS = 3.0                  # seconds an item found shows on the status line
 HOLD = 0.5                  # seconds a finger rests on the map to pin a spot
@@ -1298,6 +1299,8 @@ class RoomScreen(Screen):
         self.spoiler_view, self.spoiler_busy, self.spoiler_error = 0, False, ""
         self.told, self.told_until = "", 0      # the name of the icon tapped last
         self.told_key = ""
+        self.steps = []             # samus.link's playthrough as it came
+        self.hint, self.hinted, self.hint_of = "", [], (0, 0)      # the one that shows, those shown, which of how many
         self.spoiler_open = False   # hidden again, it stays here: showing it once more asks nobody
         self.who, self.where, self.find = -1, "", ""
         self.code = None
@@ -1514,22 +1517,33 @@ class RoomScreen(Screen):
         if a.party and news is a.party[0]:
             news = ""                               # the banner has it
         started = r.linked or not r.multiworld or not r.online
-        here = None
+        here, m = None, self.map
+        way, room = m.wanted(), SAY
+        if way:                                     # (the button at the line's end takes some of its room)
+            room = 424 - x - 34
+            if m.going and not say and not news and started:
+                say = m.directions()
         if started and not say and not news:
             here = (r.resting, "") if r.resting else names.here(r.where) if r.where else None
         lines = (say or news or (here[0] if here else text)).split("\n")
         size = 16 if len(lines) == 1 else 14
         if here:                                    # where they are, and the floor, the world or the area
             wide = ui.width(here[1], 14, 1)
-            most = 512 - x - 58 - wide
+            most = (432 if way else 512) - x - 58 - wide
             size = next((n for n in (16, 15, 14, 13) if ui.width(here[0], n, 1) <= most), 13)
             lines = [ui.fit(here[0], size, 1, most)]
-            c.mid(500 - wide, 8, 36, here[1], 14, DIM, 1)
-        elif len(lines) == 1 and ui.width(lines[0], 16, 1) > SAY:
-            lines, size = ui.wrap(lines[0], 14, 1, SAY)[:2], 14
+            c.mid((420 if way else 500) - wide, 8, 36, here[1], 14, DIM, 1)
+        elif len(lines) == 1 and ui.width(lines[0], 16, 1) > room:
+            lines, size = ui.wrap(lines[0], 14, 1, room)[:2], 14
         for i, line in enumerate(lines):        # (two for a spot with two treasures)
             c.mid(x + 34, 8 + i * 16, 36 if len(lines) == 1 else 20, line, size,
-                  INK if say or here else color, 1, "l", 466 - x if here else SAY)
+                  INK if say or here else color, 1, "l", most if here else room)
+        if way:
+            on = way == m.going
+            c.rect(432, 12, 74, 28, BLACK, 5)
+            c.rect(433, 13, 72, 26, INK if c.pressed == "route" else GOLD if on else RAISED, 5)
+            c.mid(469, 13, 26, "Route", 15, BLACK if on or c.pressed == "route" else INK, 1, "c")
+            c.hit("route", 424, 4, 90, 44, m.turn_route)
         peek = bool(r.g.get("peek"))
         c.tool("eye", 518, 8, 52, 36, "eye" if peek else "eye_off", self.turn_eye, on=peek)
         if peek and self.treasures is None and not self.peeking:
@@ -1926,7 +1940,7 @@ class RoomScreen(Screen):
         if e["type"] == net.ITEM_FOUND:
             loc = game.index_location(e["location"])
             place = game.LOCATIONS[loc][0] if loc is not None else "Sent again" if e["location"] == -1 else ""
-            sub = [clock(e["time"]), place, "" if e["confirmed"] else "on its way"]
+            sub = [clock(e["time"]), place]
             if e["id"] < 0:
                 return "You found " + item, sub, BLUE
             if e["to"] == r.world:
@@ -1959,6 +1973,7 @@ class RoomScreen(Screen):
                 c.th = METROID if e["item"] >= 0xB0 else ZELDA
             mine = e["type"] == net.ITEM_FOUND and e["from"] == r.world and e["to"] != r.world
             c.row("e:%d" % e["id"], x, y, w, 60, text, sub="   ".join(s for s in sub if s), mark=color,
+                  wait="" if e["type"] != net.ITEM_FOUND or e["confirmed"] else "On its way",
                   fn=(lambda: self.resend(e)) if mine else (lambda: a.push(Ask(
                       a, "Message", text, "Reply", self.say))) if e["type"] == net.CHAT else None)
         self.list(c, "activity", 56, 366, len(ev), 60, draw)
@@ -1982,9 +1997,11 @@ class RoomScreen(Screen):
     def hide_spoiler(self):
         self.spoiler_open = False
 
-    def get_spoiler(self):
+    def get_spoiler(self, then=None):
+        """opens the spoiler log; then: what to do with it instead"""
+        then = then or (lambda: setattr(self, "spoiler_open", True))
         if self.spoiler is not None:
-            self.spoiler_open = True
+            then()
             return
         self.spoiler_busy, self.spoiler_error = True, ""
 
@@ -1993,11 +2010,11 @@ class RoomScreen(Screen):
             (locs, spheres), self.state = d
             order = {a: i for i, a in enumerate(game.AREA_ORDER)}
             self.spoiler = sorted(locs, key=lambda l: (l["worldId"], order.get(l["locationArea"], 99), l["locationId"]))
-            self.spheres = []
+            self.spheres, self.steps = [], spheres
             for i, s in enumerate(spheres):
                 self.spheres.append(("Step %d" % (i + 1), None))
                 self.spheres += list(s.items())
-            self.spoiler_open = True
+            then()
 
         def fail(t):
             self.spoiler_busy = False
@@ -2010,6 +2027,72 @@ class RoomScreen(Screen):
                      if w.get("worldState")}
             return s, state
         self.app.work(fetch, done, fail)
+
+    def get_hint(self):
+        """the next one, about somebody who can get something that helps"""
+        a, r = self.app, self.room
+        if self.spoiler_busy:
+            return
+        counted = r.counted
+        if not counted or not r.rules:
+            self.hint = "Let the game run a moment first: a hint goes by what you have."
+            return
+
+        def work():
+            events = {e["id"]: e for got in [*r.others.values(), r.events] for e in list(got.values())}
+            items, received = counted
+            can = r.reach[0] if r.reach else ()
+            return hints.find(self.spoiler, self.steps, self.state, r.worlds, events.values(), r.world or 0,
+                              logic.inventory(r.rules, items, received), can, items["done"])
+
+        def done(got):
+            self.spoiler_busy = False
+            new = [h for h in got if h not in self.hinted]
+            if got and not new:                     # (round again)
+                self.hinted, new = [], got
+            self.hint = new[0] if got else "Nobody has anything in reach that opens more just now."
+            self.hinted += new[:1]
+            self.hint_of = len([h for h in got if h in self.hinted]), len(got)
+
+        def fail(t):
+            self.spoiler_busy, self.spoiler_error = False, t
+
+        def think():
+            self.spoiler_busy = True
+            a.work(work, done, fail)
+        self.get_spoiler(think)
+
+    def hint_words(self, h):
+        r = self.room
+        me = lambda w: "you" if w == (r.world or 0) else r.name(w)
+        l = next(l for l in self.spoiler if (l["worldId"], l["locationId"]) == (h.world, h.place))
+        name, area = l["locationName"], l["locationArea"]
+        if h.place < 256:                           # (those of Super Metroid are called after an item)
+            name = "the %s spot" % name
+        place = name if area.lower() in name.lower() else "%s in %s" % (name, area)
+        return "Hmm, %s should probably check out %s next%s" % (
+            me(h.world), place, "..." if h.owner == h.world and h.sure else
+            ", if they haven't yet..." if h.owner == h.world else
+            ". Something there would help %s along." % me(h.owner))
+
+    def show_place(self, world, place):
+        """a treasure of anyone's on the zoomed map"""
+        r = self.room
+        l = next((l for l in self.spoiler or () if (l["worldId"], l["locationId"]) == (world, place)), None)
+        if not l or not self.map.locate(place, world):
+            return
+        self.go(0)
+        many = len(r.worlds) > 1
+        self.app.note("%s%s:\n%s%s" % (l["locationName"], ", %s's world" % self.owner(world) if many else "",
+                                       l["itemName"], " for " + self.owner(l["itemWorldId"]) if many else ""), 8)
+
+    def show_hint(self):
+        """where the hint sends one, without a word on what is there"""
+        h = self.hint
+        if self.map.locate(h.place, h.world):
+            self.go(0)
+            self.app.note(game.LOCATIONS[h.place][0] + (
+                "" if h.world == (self.room.world or 0) else "\nin %s's world" % self.owner(h.world)), 8)
 
     def room_race(self):
         return any('"race":"true"' in (w["settings"] or "").replace(" ", "") for w in self.room.worlds)
@@ -2026,6 +2109,17 @@ class RoomScreen(Screen):
                        "can be finished in. Hide puts it away again.", 18, RED if self.spoiler_error else DIM)
             c.button("show", 36, max(y + 14, 176), 260, 56, "Asking samus.link" if self.spoiler_busy else
                      "Show the spoiler", self.get_spoiler, kind="main", off=self.spoiler_busy)
+            c.button("hint", 308, max(y + 14, 176), 296, 56, "Another hint" if self.hinted else "Get a hint",
+                     self.get_hint, off=self.spoiler_busy)
+            h = self.hint
+            if h:
+                c.frame(12, 264, W - 24, 152)
+                text = h if isinstance(h, str) else self.hint_words(h)
+                size = next((n for n in (20, 18, 16) if len(ui.wrap(text, n, 1, W - 72)) <= 3), 15)
+                c.para(36, 282, W - 72, text, size, INK, 1)
+                if not isinstance(h, str):
+                    c.mid(36, 382, 24, "Hint %d of %d" % self.hint_of, 15, DIM)
+                    c.button("hinted", W - 196, 372, 160, 36, "Show on the map", self.show_hint, size=15)
             return
         c.segments("sv", 12, 6, 508, 40, ("Locations", "Playthrough", "Dungeons"), self.spoiler_view, self.set_sv)
         c.button("hide", 528, 6, 100, 40, "Hide", self.hide_spoiler, size=16)
@@ -2049,19 +2143,22 @@ class RoomScreen(Screen):
                 c.th = METROID if l["locationId"] < 256 else ZELDA
                 c.row("s:%d" % i, x, y, w, 54, l["itemName"] + (" for " + self.owner(l["itemWorldId"]) if many else ""),
                       sub=l["locationName"] + (", in %s's world" % self.owner(l["worldId"]) if many else ""),
-                      mark=c.th.edge)
+                      mark=c.th.edge, fn=lambda: self.show_place(l["worldId"], l["locationId"]))
             self.list(c, "spoiler", 100, 322, len(rows), 54, draw)
             if not rows:
                 c.text(W / 2, 200, "Nothing matches", 18, DIM, 0, "c")
         elif self.spoiler_view == 1:
             rows = self.spheres
+            at = {"%s (%s)" % (l["locationName"], self.owner(l["worldId"])): (l["worldId"], l["locationId"])
+                  for l in self.spoiler}
 
             def draw(i, x, y, w):
                 place, item = rows[i]
                 if item is None:
                     c.menu(x + 6, y + 18, place, "g", "l", w)
                 else:
-                    c.row("p:%d" % i, x, y, w, 54, item, sub=place)
+                    c.row("p:%d" % i, x, y, w, 54, item, sub=place,
+                          fn=(lambda: self.show_place(*at[place])) if place in at else None)
             self.list(c, "sphere", 52, 370, len(rows), 54, draw)
         else:
             names = ("Eastern Palace", "Desert Palace", "Tower of Hera", "Dark Palace", "Swamp Palace", "Skull Woods",

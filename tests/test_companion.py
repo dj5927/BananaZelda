@@ -18,7 +18,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, emu, ending, fanfare, game, hotkeys, icons, logic, mapmaker, mapview, menus, names, net, players, rom,
+    app, battery, emu, ending, fanfare, game, hotkeys, hints, icons, logic, mapmaker, mapview, menus, names, net, players, rom, route,
     store, sync, ui, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
@@ -194,6 +194,8 @@ class Where(unittest.TestCase):
         self.assertEqual((p["g"], p["w"], int(p["x"]), int(p["y"])), ("z", 0, 194, 83))
         self.assertEqual(where.read(self.ram(a10=9, a8A=0x5B), True)["w"], 1)
         self.assertEqual(where.read(self.ram(a10=0x0B, a8A=0x80), True)["x"], 10)
+        self.assertIs(where.read(self.ram(a10=0x0E, a10C=9, a11=10, a8A=0x96), True), False)     # landing by flute
+        self.assertIs(where.read(self.ram(a10=0x09, a11=0x20, a8A=0x96), True), False)       # closing the map
         self.assertIsNone(where.read(self.ram(a10=1), True))
         self.assertEqual(where.read(self.ram(a10=0x12, a11=9), True), where.OVER)       # as the game went
         self.assertEqual(where.read(self.ram(a10=0x1B, a11=2, a10C=5), True), where.PICK)
@@ -1984,6 +1986,219 @@ class Spoiler(unittest.TestCase):
         self.assertFalse(press("show"))         # hidden, and back without asking again
         self.assertTrue(press("hide"))
         self.assertEqual(len(asked), 1)
+
+
+class Activity(unittest.TestCase):
+    def test_what_is_on_its_way_says_so(self):
+        a, r, room = screen()
+        e = {"id": 5, "seq": 1, "from": 0, "to": 1, "item": 0x12, "location": 0x8008, "type": net.ITEM_FOUND,
+             "time": "12/28/2026 16:08:10", "message": "", "confirmed": False}
+        room.activity = lambda: [e]
+        a.work = lambda *x, **k: None
+        for there in (False, True):
+            e["confirmed"] = there
+            r.go(2)
+            a.dirty = True
+            a.tick(0)
+            self.assertEqual("On its way" in words(a), not there)
+            self.assertEqual(ui.glyph("wait", ui.BLACK) in [o[2:6] for o in a.canvas.ops if o[:2] == ("i", "glyphs")],
+                             not there)
+
+
+class Hints(unittest.TestCase):
+    def setUp(self):
+        d = json.load(open(HERE + "/spoiler.json"))
+        self.locs, self.steps = d["locations"], json.loads(d["seed"]["spoiler"])
+        self.states = {int(w["worldId"]): json.loads(w["worldState"]) for w in d["seed"]["worlds"]}
+        self.worlds = [{"world": int(w["worldId"]), "name": w["player"], "settings": w["settings"]}
+                       for w in d["seed"]["worlds"]]
+        self.items = {(l["worldId"], l["locationId"]): (l["itemWorldId"], game.ITEM_KEYS.get(l["itemId"], ""), l["itemId"])
+                      for l in self.locs}
+
+    def test_they_lead_through_the_seed(self):
+        """two who take all of their own they get to, and for each other only what a hint says"""
+        seeds, have, got, events = {}, {w: collections.Counter() for w in self.states}, set(), []
+        for w in self.states:
+            seeds[w] = hints.seed_of(w, self.states[w], self.worlds[w]["settings"])
+            seeds[w].keys = {i: k for (v, i), (o, k, _) in self.items.items() if v == o == w and "Key" in k}
+
+        def take(w, i):
+            owner, key, n = self.items[w, i]
+            got.add((w, i))
+            have[owner][key] += 1
+            if owner != w:
+                events.append({"type": net.ITEM_FOUND, "location": game.location_index(i), "from": w, "to": owner,
+                               "item": n})
+        for _ in range(200):
+            new = True
+            while new:
+                can = {w: logic.State(s, hints.held(have[w])).all() for w, s in seeds.items()}
+                new = [(w, i) for w in can for i in can[w] if self.items[w, i][0] == w and (w, i) not in got]
+                for at in new:
+                    take(*at)
+            mine = dict(hints.held(have[0]), **{k: have[0][k] * 5 for k in ("Missile", "Super", "PowerBomb")})
+            found = hints.find(self.locs, self.steps, self.states, self.worlds, events, 0, mine, can[0],
+                               {i for w, i in got if w == 0})
+            firm = [h for h in found if h.sure]
+            if not firm:
+                break
+            self.assertEqual(found[0], firm[0])
+            self.assertFalse({(h.world, h.place) for h in firm} & got)
+            for h in firm:
+                self.assertIn(h.place, can[h.world])
+            take(firm[0].world, firm[0].place)
+        self.assertGreater(min(map(len, can.values())), 310)        # (of 316: nobody is stuck)
+
+    def test_the_page(self):
+        a, r, room = screen()
+        room.worlds, room.world, room.others, room.events = self.worlds, 0, {}, {}
+        room.name = lambda w: self.worlds[w]["name"]
+        r.go(3)
+        r.spoiler, r.steps, r.state = self.locs, self.steps, self.states
+        a.work = lambda fn, done=None, fail=None: done(fn())
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), {h["key"]: h for h in a.canvas.hits})[2]
+        room.counted = None
+        look()["hint"]["fn"]()
+        self.assertIsInstance(r.hint, str)                          # nothing to go by yet
+        room.rules = hints.seed_of(0, self.states[0], self.worlds[0]["settings"])
+        items = {"have": {}, "done": set()}
+        room.counted, room.reach = (items, []), logic.reach(room.rules, items)
+        seen = []
+        while not seen or r.hint_of[0] != 1 or len(seen) == 1:
+            look()["hint"]["fn"]()
+            seen.append(r.hint)
+        n = r.hint_of[1]
+        self.assertEqual((len(set(seen)), len(seen), seen[0]), (n, n + 1, seen[-1]))        # all of them, then again
+        self.assertIn("Another hint", words(a))
+        self.assertFalse(r.spoiler_open)
+        text = r.hint_words(seen[0])
+        self.assertTrue(text.startswith("Hmm, TESTB should probably check out Eastern Palace"), text)
+        self.assertNotIn("Glove", text)                             # not what it is
+        look()["hinted"]["fn"]()
+        self.assertEqual((r.page, r.map.chosen, r.map.zoom), (0, (seen[0].place,), True))
+
+    def test_a_treasure_of_the_log_shows_on_the_map(self):
+        a, r, room = screen()
+        room.worlds, room.world = self.worlds, 0
+        room.name = lambda w: self.worlds[w]["name"]
+        r.spoiler, r.steps, r.state, r.spheres = self.locs, self.steps, self.states, []
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), {h["key"]: h for h in a.canvas.hits})[2]
+        a.set("map_show", 2)                                        # marks off: this one shows all the same
+        room.where, m = None, r.map
+        for l in self.locs:
+            r.go(3)
+            r.show_place(l["worldId"], l["locationId"])
+            self.assertEqual(r.page, 0, l["locationName"])
+            self.assertIn(l["locationId"], m.chosen)
+            self.assertTrue(m.zoom)
+        for w, i, name in ((1, 53, "Hi-Jump Boots"), (0, 53, "Hi-Jump Boots"), (1, 362, None), (1, 256, None)):
+            r.show_place(w, i)
+            self.assertIn(self.worlds[w]["name"] + "'s world", a.note_text)
+            hits = look()
+            marks = [h for h in hits if h.startswith("m:")]
+            self.assertEqual(len(marks), 1, (i, marks))
+            if name:
+                self.assertEqual(marks, ["m:" + name])
+            room.player = logic.now(logic.Seed(), {"have": {}, "done": set()})
+            self.assertEqual("route" in look(), w == 0 and i == 53)     # no way to someone else's
+        r.go(3)
+        r.spoiler_open = True
+        look()["s:0"]["fn"]()                                       # by a tap on its line
+        self.assertEqual(r.page, 0)
+
+
+class Route(unittest.TestCase):
+    SHIP = 0x91F8, "1"
+
+    def state(self, **have):
+        return logic.State(logic.Seed(), dict({n: 0 for n in logic.NAMES}, **have))
+
+    def test_it_agrees_with_the_rules(self):
+        """what one gets to by the passages is what the randomizer's rules say one gets, for all sorts of players"""
+        rnd, less, more, count = random.Random(5), 0, 0, 0
+        have = ("Morph Bombs PowerBomb Missile Super Varia Gravity HiJump SpaceJump SpeedBooster ScrewAttack SpringBall "
+                "Grapple Ice Wave Plasma Charge Flute Lamp MoonPearl Flippers Hammer").split()
+        for k in range(400):
+            seed = logic.Seed()
+            seed.hard, seed.keysanity = k % 2 == 1, k // 2 % 2 == 1
+            p = rnd.choice((0.3, 0.5, 0.7, 0.85, 0.95))
+            inv = {n: int(rnd.random() < p) for n in have}
+            glove = rnd.randrange(3)
+            inv.update(Glove=glove, Mitt=glove >= 2, PowerBomb=inv["PowerBomb"] * 10, TwoPowerBombs=inv["PowerBomb"],
+                       Energy=rnd.choice((0, 1, 2, 3, 5, 8)), Sword=2, MasterSword=1)
+            inv.update({c: int(rnd.random() < p + 0.1) for c in logic.CARDS} if seed.keysanity else {})
+            state = logic.State(seed, inv)
+            at = route.Route(state).reach([self.SHIP, (0x9994, "0"), route.ZELDA])
+            for i in logic.HOME:
+                if route.home(i):
+                    a, b = bool(state.get_(i)), route.home(i) in at
+                    less, more, count = less + (a and not b), more + (b and not a), count + 1
+        self.assertGreater(count, 39000)
+        self.assertLess(less / count, 0.004)        # (dotted where one could: careful)
+        self.assertLess(more / count, 0.002)        # (solid where the rules say no)
+
+    def test_ways(self):
+        def way(i, flags=b"", **have):
+            r = route.Route(self.state(**have), flags)
+            return route.legs(r, r.find({self.SHIP: 0}, route.home(i)), 0x91F8, (4, 4))
+        legs, lack = way(53, Morph=1, Bombs=1, Missile=5, Super=5)      # the Hi-Jump Boots
+        self.assertIsNone(lack)
+        self.assertEqual([g.area for g in legs], [0, 1, 4, 1, 2])
+        self.assertTrue(all(g.free and g.stop is None for g in legs))
+        self.assertEqual(legs[-1].cells[-1], (7, 7))
+        for g in legs:                                                  # no square is left out
+            for (x, y), (p, q) in zip(g.cells, g.cells[1:]):
+                self.assertTrue(x == p or abs(x - p) + abs(y - q) <= 3)     # (or it is an elevator)
+        legs, lack = way(53, Morph=1)
+        self.assertEqual((lack, [g.free for g in legs]), ("Power Bombs", [True, True, False, False, False]))
+        self.assertTrue(legs[0].stop is None and legs[1].stop < legs[1].mark < len(legs[1].cells))
+        self.assertEqual(way(26)[1], None)                              # the ball: nothing needed
+
+    def test_every_treasure_has_a_way(self):
+        r = route.Route(self.state())
+        for q in mapmaker.PLACES["s"]:
+            for i in q[4]:
+                room, point = route.home(i)
+                at, x = route.spot(room, point), route.ROOMS[room]
+                self.assertEqual((x["a"], x["x"] + at[0], x["y"] + at[1]), tuple(q[:3]), q[3])
+                self.assertTrue(r.find({self.SHIP: 0}, (room, point)), q[3])
+
+    def test_the_button(self):
+        a, r, room = screen()
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), {h["key"]: h for h in a.canvas.hits})[2]
+        ship = {"g": "s", "a": 0, "id": 0x91F8, "x": 27, "y": 4}
+        room.where, room.items = ship, {"have": {"morph": 1}, "done": set()}
+        room.player = logic.now(logic.Seed(), room.items)
+        room.player.key = 1
+        room.linked, m = True, r.map
+        self.assertNotIn("route", look())
+        m.game("s")
+        m.pick_area(2)
+        look()["m:Hi-Jump Boots"]["fn"]()
+        look()["route"]["fn"]()
+        look()
+        self.assertEqual(m.going, (53,))
+        self.assertEqual(m.directions(), "1 of 5: down to Blue Brinstar\nNeeds Power Bombs later on")
+        self.assertIn("Needs Power Bombs later on", words(a))
+        room.where = {"g": "s", "a": 1, "id": 0x9E9F, "x": 26, "y": 11}
+        self.assertTrue(m.update())
+        look()
+        self.assertEqual((m.directions(), m.legs_done), ("Needs Power Bombs", 1))
+        room.items["have"].update(pb=5, missile=5, super=5, bombs=1)
+        room.player = logic.now(logic.Seed(), room.items)
+        room.player.key = 2
+        self.assertEqual(m.directions(), "2 of 5: on to Maridia")
+        room.where = {"g": "z", "w": 0, "x": 120, "y": 150}             # it stays, in the other game too
+        self.assertIn("route", look())
+        self.assertIn("warp 1 to Crateria", m.directions())
+        room.where = None
+        self.assertIn("route", look())
+        look()["route"]["fn"]()
+        self.assertIsNone(m.going)
+        self.assertNotIn("route", look())
+        m.going, m.done, room.where = (53,), {53}, ship                 # once they have it, it is over
+        m.update()
+        self.assertIsNone(m.going)
 
 
 class Soak(unittest.TestCase):

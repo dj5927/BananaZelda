@@ -63,6 +63,10 @@ Store's installed, take the port's two out of `roms/ports`.
   own rules for your seed: blue now, orange once you beat a boss you are ready for, a gray dot not yet. It goes by the
   seed's real medallions and small keys, so it can give away a little of either. Those rules are careful with small keys;
   a chest whose part of a room you have been in counts even where they would still ask for one.
+- Tap an item of Super Metroid's you don't have yet and press **Route** beside its name: the map shows the way there
+  from where you are, over elevators and warps too, and the line above it the next step. The line is solid as far as you
+  get with what you have and dotted from there on, with a red sign about where you are stopped and what it takes in
+  words. Where it can't be sure it is dotted. It stays until you press Route again or have the item.
 - Hold a finger on a map to **pin** a spot, with the item you need to come back with. The pin turns blue once you have
   it; tap it to change or remove it.
 - The numbered rings on the maps are the four **warps** between the games: purple leads to Super Metroid, green to A
@@ -70,6 +74,9 @@ Store's installed, take the port's two out of `roms/ports`.
   game's map, and tap that to come back; the arrow button returns to you.
 - The **eye** beside the gear is shut until you press it. Open, a tap on a treasure on the map tells where and what
   it is, out of the seed's spoiler log. It is remembered for each game; a race seed keeps its secrets.
+- **Spoiler** keeps the seed's log shut until you ask for it. **Get a hint** says who should look where next, without
+  what is there: a place they can get to, with something that opens more for them or for another. Press it again for the
+  next one. In the open log, a tap on an item shows its place on the zoomed map, in anyone's world.
 - **Items** opens on the game you are in and changes with it. Each game has its own menu there, drawn from your ROMs
   (gray until you have a thing; tap for its name). **Summary** counts what is
   found in all, by game and by area (tap an area for its list). Checks lists the 316 places by area.
@@ -118,6 +125,6 @@ python3 tools/catalog.py                      # store/catalog.json: Banana OS's 
 `net.py` samus.link, `rom.py` the patcher, `game.py` the game's memory, `emu.py` RetroArch, `sync.py` the item
 exchange, `ui.py` and `app.py` the interface, `device.py` the panels, buttons and touch, `mapmaker.py` (with the small
 processor in `z3cpu.py`) draws the maps, `mapview.py` shows them, `logic.py` knows what is
-reachable, `where.py` finds the player.
+reachable, `route.py` the way there (by `ways.py`, what each passage takes), `where.py` finds the player.
 
 See THIRD_PARTY.md for what others made.

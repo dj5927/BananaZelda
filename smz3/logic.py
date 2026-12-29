@@ -572,16 +572,25 @@ def _open(seed, inv, won, items):
     return {i for i in near if i in HOME and state.get_(i)}
 
 
+def _won(have):
+    """the bosses beaten, by the rules' names"""
+    pendants, crystals = have.get("pendant_bits", 0), have.get("crystal_bits", 0)
+    return {"Agahnim": have.get("agahnim", 0), "PendantGreen": pendants & 4, "Pendants": bin(pendants).count("1"),
+            "Crystals": bin(crystals).count("1"), "RedCrystals": bin(crystals & 5).count("1"),
+            "Tokens": sum(1 for b in ("kraid", "phantoon", "draygon", "ridley") if have.get(b))}
+
+
+def now(seed, items, received=()):
+    """-> the State of a player as they are"""
+    return State(seed, inventory(seed, items, received), _won(items["have"]))
+
+
 def reach(seed, items, received=()):
     """-> (the treasures they can get now, those they can once they beat a boss they are ready for)"""
-    have, inv = items["have"], inventory(seed, items, received)
-    pendants, crystals = have.get("pendant_bits", 0), have.get("crystal_bits", 0)
-    won = {"Agahnim": have.get("agahnim", 0), "PendantGreen": pendants & 4, "Pendants": bin(pendants).count("1"),
-           "Crystals": bin(crystals).count("1"), "RedCrystals": bin(crystals & 5).count("1"),
-           "Tokens": sum(1 for b in ("kraid", "phantoon", "draygon", "ridley") if have.get(b))}
-    now = State(seed, inv, won).all() | _open(seed, inv, won, items)
+    inv, won = inventory(seed, items, received), _won(items["have"])
+    can = State(seed, inv, won).all() | _open(seed, inv, won, items)
     # with every boss they are ready for beaten, and those there are
     ready = State(seed, inv)
     could = {k: ready.prize(k) if k in ("Agahnim", "PendantGreen") else ready[k] for k in won}
     soon = State(seed, inv, {k: max(int(v), int(could[k])) for k, v in won.items()}).all()
-    return now - items["done"], soon - now - items["done"]
+    return can - items["done"], soon - can - items["done"]

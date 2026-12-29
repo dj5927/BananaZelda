@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from . import ending, game, icons, mapmaker, players, ui, where, zebes
+from . import ending, game, icons, mapmaker, players, route, ui, where, zebes
 from .mapmaker import MARKS, PLACES
 from .ui import BG, BLACK, DIM, GOLD, INK, PANEL, RAISED
 
@@ -41,6 +41,7 @@ WARPS = ((("Fortune Teller at Lake Hylia", 0, 166, 205), ("Crateria Map Room", 0
          (("Back of Old Man Cave", 0, 137, 41), ("Norfair Map Room", 2, 9, 5)),
          (("Dark World Ice Rod Cave, right", 1, 234, 197), ("Maridia Missile Refill", 4, 38, 9)),
          (("Misery Mire, right shed", 1, 28, 205), ("Golden Torizo Energy Refill", 2, 21, 16)))
+WARP_ROOMS = 0x9994, 0xB0B4, 0xD845, 0xB305     # where those are in Super Metroid
 HOUSES = {"Blind's Hideout", "Sick Kid", "Kakariko Tavern", "Potion Shop", "Sahasrahla's Hut", "Chest Game",
           "C-Shaped House", "Brewery", "Library", "Link's House", "Chicken House", "Mire Shed", "Floodgate Chest"}
 JUMPS = {"z": 8, "in": 14, "s": 2.5}            # further than this at once: a door or a warp, not a walk
@@ -287,6 +288,33 @@ def only(px, size, tiles):
     return bytes(out)
 
 
+def _runs(points):
+    """a line through these as straight pieces along the map's rows and columns"""
+    out = []
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1))):
+            if a == b:
+                continue
+            if out and out[-1][1] == a and (out[-1][0][0] == b[0] or out[-1][0][1] == b[1]) and \
+                    (b[0] - a[0]) * (a[0] - out[-1][0][0]) + (b[1] - a[1]) * (a[1] - out[-1][0][1]) > 0:
+                out[-1] = out[-1][0], b
+            else:
+                out.append((a, b))
+    return out
+
+
+def _dots(points, far=13):
+    """places evenly along such a line"""
+    out, left = [], 0
+    for (x0, y0), (x1, y1) in _runs(points):
+        long = abs(x1 - x0) + abs(y1 - y0)
+        while left <= long:
+            out.append((round(x0 + (x1 - x0) * left / long), round(y0 + (y1 - y0) * left / long)))
+            left += far
+        left -= long
+    return out
+
+
 class MapView:
     def __init__(self, app, room):
         self.app, self.room = app, room
@@ -305,6 +333,11 @@ class MapView:
         self.treasure = lambda ids, name: ""        # what is there, if the player wants to know
         self.chosen = None                          # the mark last tapped: its ids, or a warp's name
         self.target = None                          # a place chosen there: (world, x, y, name)
+        self.going = None                           # the treasure the way is shown to: its ids
+        self.way = None, [], None                   # what that was worked out for; its route.Legs, what is missing
+        self.paths = None, None, None, None         # the state and doors, the route.Route for them; from where, the way
+        self.legs_done = 0
+        self.shown_of = None                        # a treasure the spoiler log led to: its ids, whose world
         self.told = None                            # what that was, for spot's words: (name, ids, sm)
         self.trail = collections.deque(maxlen=16)   # where the player was seen: [time, me()]
         self.late, self.now, self.gap = 0.1, 0, 0.08        # how long ago the picture is of; now; the time between two
@@ -406,6 +439,8 @@ class MapView:
     def update(self):
         """-> whether the map now shows something else"""
         me, was = self.me(), (self.view, self.world, self.area, self.inside, self.floor)
+        if self.going and all(i in self.done for i in self.going):
+            self.going = None                       # (they have it)
         here, emu = me and me[0][:2], self.room.emu
         loaded = emu is not None and emu.loads != self.loads
         if loaded:                          # they are somewhere else, maybe on the same map
@@ -421,7 +456,8 @@ class MapView:
         if self.follow:
             self._go()
         old, self.stood = self.stood, me
-        return was != (self.view, self.world, self.area, self.inside, self.floor) or \
+        on = self.going and me != old               # (the line starts where they are)
+        return on or was != (self.view, self.world, self.area, self.inside, self.floor) or \
             (old and old[0]) != (me and me[0]) or loaded
 
     # -- what is tapped ----------------------------------------------------
@@ -539,6 +575,119 @@ class MapView:
         else:
             self.open(z[5] if z else name)
 
+    # -- the way to a treasure ---------------------------------------------
+
+    def wanted(self):
+        """the ids of the treasure the Route button is for now: the one tapped, else the one the way is shown to"""
+        ids = self.chosen
+        if self.shown_of and self.shown_of == (ids, self.shown_of[1]) and self.shown_of[1] != (self.room.world or 0):
+            return self.going                       # (it lies in someone else's world)
+        if isinstance(ids, tuple) and self.room.player and route.home(ids[0]) and \
+                any(i not in self.done for i in ids):
+            return ids
+        return self.going
+
+    def turn_route(self):
+        ids = self.wanted()
+        self.going, self.way, self.legs_done = None if ids == self.going else ids, (None, [], None), 0
+        self.app.note_text, self.app.dirty = "", True
+
+    def trip(self):
+        """-> (the route.Legs still ahead, what is missing where they stop)"""
+        p, state, flags = self.room.where, self.room.player, self.room.g.get("flags", "")
+        if not p or not state or self.room.resting:
+            return self.way[1:]                     # (as it was: between two rooms, say)
+        room, here = (p["id"], (p["x"], p["y"])) if p["g"] == "s" else (0, None)
+        for_ = room, here, state.key, flags, self.going
+        if for_ == self.way[0]:
+            return self.way[1:]
+        if self.paths[0] != (state.key, flags):
+            self.paths = (state.key, flags), route.Route(state, bytes.fromhex(flags)), None, None
+        key, r, start, way = self.paths
+        square, starts = None, {route.ZELDA: 0}
+        if room:
+            if room not in route.ROOMS:
+                return self.way[1:]
+            square = here[0] - route.ROOMS[room]["x"], here[1] - route.ROOMS[room]["y"]
+            starts = r.start(room, square)
+        if start != (self.going, set(starts)):      # (not for each step they take)
+            to = next(i for i in self.going if i not in self.done)
+            start, way = (self.going, set(starts)), r.find(starts, route.home(to))
+            self.paths = key, r, start, way
+        legs, lack = route.legs(r, way, room, square) if way else ([], None)
+        before = self.way[1]
+        if len(legs) == len(before) - 1:
+            self.legs_done += 1
+        elif len(legs) != len(before):
+            self.legs_done = 0
+        self.way = for_, legs, lack
+        return legs, lack
+
+    def directions(self):
+        """the way's next step, for the status line"""
+        legs, lack = self.trip()
+        if not legs:
+            return "No way there on foot from here"
+        needs = "Needs " + (lack or "") if lack != "" else "No way through there yet"
+        leg = legs[0]
+        if leg.stop is not None:
+            return needs
+        if len(legs) == 1:
+            return "On this map: " + self.named(self.going)
+        if not leg.to:
+            step = "warp %d to Zelda's worlds" % (WARP_ROOMS.index(leg.room) + 1)
+        elif leg.area is None:
+            step = "warp %d to %s" % (WARP_ROOMS.index(leg.to) + 1, AREAS[legs[1].area])
+        else:
+            lift = self._lift(leg, legs[1])
+            step = ("%s to %s" % ("down" if leg.area < legs[1].area else "up", lift[3]) if lift else
+                    "on to " + AREAS[legs[1].area])
+        n = self.legs_done
+        return "%d of %d: %s" % (n + 1, n + len(legs), step) + ("\n%s later on" % needs if lack is not None else "")
+
+    def named(self, ids):
+        return next((q[3] for q in PLACES["s"] if tuple(q[4]) == tuple(ids)), "")
+
+    def _lift(self, leg, to):
+        """the far end of the elevator between two Legs, if that is how one gets on"""
+        ends = [(abs(e[i][1] - leg.cells[-1][0]) + abs(e[i][2] - leg.cells[-1][1]), e[1 - i])
+                for e in zebes.LIFTS for i in (0, 1)
+                if leg.cells and (e[i][0], e[1 - i][0]) == (leg.area, to.area)]
+        return min(ends)[1] if ends and min(ends)[0] < 5 else None
+
+    def _way(self, c, at):
+        """the way over this area's map: a line as far as one gets, dots from there on"""
+        for leg in self.trip()[0]:
+            if leg.area != self.area or not leg.cells:
+                continue
+            points = [tuple(map(round, at(*q))) for q in leg.cells]
+            cut = len(points) - 1 if leg.stop is None else leg.stop
+            free, rest = (points[:cut + 1], points[cut:]) if leg.free else ([], points)
+            for grow, color in ((6, BLACK), (4, GOLD)):
+                for x, y in _dots(rest):
+                    c.rect(x - grow, y - grow, grow * 2, grow * 2, color, grow)
+            for grow, color in ((4, BLACK), (2, GOLD)):
+                for (x0, y0), (x1, y1) in _runs(free):
+                    c.rect(min(x0, x1) - grow, min(y0, y1) - grow, abs(x1 - x0) + grow * 2, abs(y1 - y0) + grow * 2,
+                           color, grow)
+
+    def _way_ends(self, c, at):
+        """where the way leaves this area's map or ends, and where one gets no further"""
+        first = True
+        for leg in self.trip()[0]:
+            if leg.area != self.area or not leg.cells:
+                continue
+            if leg.stop is not None:
+                x, y = map(round, at(*leg.cells[leg.mark]))
+                c.rect(x - 8, y - 8, 16, 16, BLACK, 8)
+                c.rect(x - 6, y - 6, 12, 12, "#F03020", 6)
+                c.rect(x - 4, y - 1, 8, 3, INK)
+            if first and (leg.to is not None or self.chosen != self.going):
+                x, y = at(*leg.cells[-1])
+                if self._seen(c, x, y, 18):
+                    self._corners(c, x, y, 13)
+            first = False
+
     def _aim(self, c, x, y, left, right, top):
         """the corners around the place chosen, and its name"""
         self._corners(c, x, y, 15)
@@ -566,6 +715,32 @@ class MapView:
             self.app.animate(0.05)
         c.on_top(draw)
 
+    def locate(self, i, world):
+        """zooms in on a treasure, by its location's id, and marks it; world: whose it is -> whether it is on a map"""
+        for q in PLACES["s"]:
+            if i in q[4]:
+                self.game("s")
+                self.pick_area(q[0])
+                at, ids = q[1:3], q[4]
+                break
+        else:
+            at = next(((place, n, q) for place, fl in PLACES["places"].items() for n, f in enumerate(fl)
+                       for q in f["i"] if i in q[3]), None)
+            if at:
+                place, n, q = at
+                self.open(place)
+                self.floor, at, ids = n, q[:2], q[3]
+            else:
+                z = next((z for z in PLACES["z"] if i in z[4]), None)
+                if not z:
+                    return False
+                self.show(z)
+                self.target, at, ids = None, z[1:3], z[4]
+        self.set_zoom(True)
+        self.cam, self.chosen, self.told = list(at), tuple(ids), None
+        self.shown_of = self.chosen, world
+        return True
+
     def pick_floor(self, n):
         self.floor = n
         self.look()
@@ -576,7 +751,7 @@ class MapView:
         one = len(ids) == 1 or not place
         self.target, self.chosen = None, tuple(ids) if one else None
         self.app.dirty = True
-        self.told = (name, ids, sm) if one else None
+        self.told, self.shown_of = (name, ids, sm) if one else None, None
         if not self.say() and not place:
             self.app.note(self.count(name, ids, sm))
 
@@ -720,13 +895,17 @@ class MapView:
         now, soon = self.room.reach or ((), ())
         rows = [(all(i in self.done for i in s[3]), s) for s in spots]
         for closed, (x, y, name, ids, place) in sorted(rows, key=lambda r: (not r[0], r[1][1])):
-            if show == 2 or closed and show in (0, CAN):
+            led = self.shown_of and self.shown_of[0] == tuple(ids) == self.chosen       # (it shows in any case)
+            closed = closed and not (led and self.shown_of[1] != (self.room.world or 0))
+            if led:
+                pass
+            elif show == 2 or closed and show in (0, CAN):
                 continue
             x, y = round(x), round(y)
             if not self._seen(c, x, y, 18):
                 continue
             left, color, dim = sum(1 for i in ids if i not in self.done), GOLD, closed
-            if show == CAN:             # what they can get stands out, in a colour of its own
+            if show == CAN and not led: # what they can get stands out, in a colour of its own
                 can = self.can(ids)
                 color = NOW if can else SOON if any(i in soon for i in ids) else None
                 left, dim = can, not color
@@ -841,7 +1020,8 @@ class MapView:
             c.image("glyphs", s, x - 15, y - 15, 30, 30)
             c.mid(x, y - 10, 20, str(n + 1), 14, INK, 1, "c")
             c.hit("warp:%d" % n, x - 17, y - 17, 34, 34, lambda n=n: self.warp(n, side), near=True)
-            if self.chosen == name:
+            if self.chosen == name or not side and self.going and any(
+                    leg.area is None and leg.to == WARP_ROOMS[n] for leg in self.trip()[0]):
                 self._corners(c, x, y, 17)
 
     def _me(self, c, at, me, key=None):
@@ -1006,11 +1186,15 @@ class MapView:
                 c.image("map.r%d" % self.area, (x * 8, y * 8, wide * 8, high * 8), round(ox + x * 8 * s),
                         round(oy + y * 8 * s), round(wide * 8 * s), round(high * 8 * s))
             at = lambda x, y: (ox + (x * 8 + 4) * s, oy + (y * 8 + 4) * s)
+            if self.going:
+                self._way(c, at)
             self._stations(c, at)
             self._lifts(c, at)
             self._marks(c, [at(q[1], q[2]) + (q[3], q[4], None) for q in PLACES["s"] if q[0] == self.area], True,
                         self.zoom)
             self._warps(c, 1, self.area, at)
+            if self.going:
+                self._way_ends(c, at)
             for trap in traps:
                 self._warning(c, at, trap)
             self._pins(c, ("s", self.area), at)

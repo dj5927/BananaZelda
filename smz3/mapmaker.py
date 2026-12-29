@@ -17,7 +17,7 @@ import zlib
 from . import icons, rom, ui
 from .z3cpu import I, M, X, Cpu
 
-VERSION = "2"               # of the pictures: a folder of its own for each
+VERSION = "3"               # of the pictures: a folder of its own for each
 SIZES = (384, 192, 128, 64)     # a room's pictures: 6, 3, 2 and 1 pixels a tile
 WORLD = "world-2"           # the maps' file, and another number whenever something is added to it
 MENUS = "menus-3"           # the item screens' file; another number whenever menus.py lays them out anew
@@ -241,6 +241,7 @@ _SIX = [(b + i, p, b + j, q) for b in (0, 4) for i, p, j, q in _FOUR]
 
 class Rooms:
     LOAD, TILES, COLORS, UNPACK = 0x01873A, 0x00E1DB, 0x1BEE74, 0x00E7DE
+    MOVING, SETS = 0x00D377, 0x1002E     # water and the like: their tiles are loaded apart; which ones, by $0AA1
 
     def __init__(self, z3):
         self.z3 = z3
@@ -268,6 +269,9 @@ class Rooms:
             g.db = 0
             g.hooks[self.UNPACK] = _unpack_fast
             g.call(self.TILES, 9000000)
+            g.db, g.p, g.y = 0, M | X | I, self.z3[self.SETS + main]
+            g.call(self.MOVING, 9000000)
+            g.vram[0x7600:0x7A00] = g.w[0xA680:0xAA80]
             self.vram[key] = g.vram
         return self.vram[key]
 

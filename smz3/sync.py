@@ -64,6 +64,7 @@ class Room:
         self.checks = None
         self.rules = None                   # logic.read_seed()'s answer, for the running game
         self.reach = None                   # logic.reach()'s: what they can get now, and after a boss
+        self.player = None                  # logic.now()'s, for the ways there
         self.counted = None
         self.credits = None                 # while they roll: this game's g["end"]
         self.mail = None
@@ -350,7 +351,7 @@ class Room:
         self.checks = game.checks_for(chest_table)
         self.rules = rules
         self.seen = self.had = None
-        self.items = self.reach = self.counted = self.mail = self.where = self.outdoors = self._side = None
+        self.items = self.reach = self.player = self.counted = self.mail = self.where = self.outdoors = self._side = None
         self.resting = None
         self.game_error = ""
         self.trouble_at = 0.0
@@ -414,6 +415,8 @@ class Room:
             count = items, [o[2] for o in sent]
             if self.rules and items and count != self.counted:
                 self.reach, self.counted = logic.reach(self.rules, *count), count
+                self.player = logic.now(self.rules, *count)
+                self.player.key = time.monotonic()   # (which one this is, for who keeps an answer)
                 self.changed()
             if self.loads != emu.loads:
                 self.loads, self.seen, self.had = emu.loads, None, None

@@ -357,8 +357,10 @@ class Canvas:
             if not main:
                 self.ring(key, x, y, w, h)
 
-    def row(self, key, x, y, w, h, title, value="", fn=None, sub="", color=None, mark=None, off=False):
-        """a line of a list: a title, what it is set to, a smaller second line, a colour mark at its left"""
+    def row(self, key, x, y, w, h, title, value="", fn=None, sub="", color=None, mark=None, off=False,
+            wait=""):
+        """a line of a list: a title, what it is set to, a smaller second line, a colour mark at its left; wait: words
+        on a plate with an hourglass at its right"""
         fill, ink, dim = PANEL, INK, DIM
         if self.pressed == key:
             fill, ink, dim = INK, BLACK, BLACK
@@ -367,6 +369,12 @@ class Canvas:
             self.rect(x + 2, y + 6, 5, h - 16, mark)
         left, right = x + 16, x + w - 14
         vw = min(width(value, 16, 0), w * 0.55) if value else 0
+        if wait:
+            w_ = round(width(wait, 13, 1)) + 34
+            self.rect(right - w_ + 6, y + (h - 4) / 2 - 12, w_, 24, GOLD, 5)
+            self.glyph("wait", right - w_ + 10, y + (h - 4) // 2 - 12, 18, 24, BLACK)
+            self.mid(right - w_ + 31, y + (h - 4) / 2 - 12, 24, wait, 13, BLACK, 1)
+            right -= w_ + 4
         room = right - left - (vw + 14 if value else 0)
         if sub:
             top = y + (h - 4 - 17 * LINE_H - 15 * LINE_H) / 2

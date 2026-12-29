@@ -46,6 +46,8 @@ def read(ram, in_z3):
             return {"g": "z", "room": room, "door": door, "x": (x & 511) / 8 + 1, "y": (y & 511) / 8 + 1.5}
         if module in (0x09, 0x0B) and not b[0x0B]:
             area = b[0x7A]
+            if area > 0x82:             # what lies over an area is being loaded, as the flute's bird comes down
+                return False
             if area >= 0x80:
                 w, x, y = BRIDGE if area == 0x80 and (x & 511) >= 256 else SPECIAL.get(area, WATERFALL)
                 return {"g": "z", "w": w, "x": x, "y": y}
