@@ -1,0 +1,60 @@
+"""The fanfare on the touch screen when an item comes or goes: a banner across it with the item, sparks flying."""
+import math
+
+from . import game, icons, mapmaker, ui
+from .ui import BLACK, GOLD, INK, METROID, W, ZELDA
+
+LASTS, MIDDLE, HALF = 2.4, 224, 62      # seconds; the banner's middle and half its height
+MANY = 3                                # with more than these still to tell, the status line alone does
+_SPARKS = [(i * 2.39996, 150 + i * 53 % 230, 6 + i * 7 % 9, i % 3) for i in range(42)]     # angle, reach, size, colour
+
+
+def _out(t):
+    """0 to 1, fast at first"""
+    return 1 - (1 - min(1, max(0, t))) ** 3
+
+
+def _size(name, room):
+    return next((n for n in range(44, 18, -2) if ui.width(name, n, 1) <= room), 18)
+
+
+def draw(c, news, t, marks):
+    """t: seconds since it began; marks: the maps' little pictures are there -> whether there is more to come"""
+    if t >= LASTS:
+        return False
+    metroid = news.item >= 0xB0
+    c.th = METROID if metroid else ZELDA
+    lit, name = c.th.lit, game.item_name(news.item)
+    if t < 0.6 and t % 0.3 < 0.18:              # the edge of the screen flashes twice
+        for x, y, w, h in ((0, 0, W, 10), (0, ui.H - 10, W, 10), (0, 10, 10, ui.H - 20), (W - 10, 10, 10, ui.H - 20)):
+            c.rect(x, y, w, h, GOLD)
+    for angle, reach, size, k in _SPARKS:       # from behind the banner
+        far, left = _out(t / 1.3) * reach, size * (1 - t / 1.5)
+        if left >= 1:
+            x, y = W / 2 + math.cos(angle) * far * 1.5, MIDDLE + math.sin(angle) * far
+            if 0 < x < W and 0 < y < ui.H:
+                c.rect(round(x - left / 2), round(y - left / 2), round(left), round(left), (GOLD, lit, INK)[k])
+    half = round(HALF * min(_out(t / 0.22), _out((LASTS - t) / 0.22)))
+    c.rect(0, MIDDLE - half - 7, W, 2 * half + 14, BLACK)
+    c.rect(0, MIDDLE - half - 4, W, 2 * half + 8, GOLD)
+    c.rect(0, MIDDLE - half, W, 2 * half, c.th.panel)
+    for i in range(-1, 9):                      # lights that run along both edges, one way above, the other below
+        x = i * 80 + t * 220 % 80
+        for x, y in ((x, MIDDLE - half - 4), (W - x - 34, MIDDLE + half)):
+            a, b = max(0, x), min(W, x + 34)
+            c.rect(round(a), y, round(b - a), 4, INK)
+    if half < HALF - 8:
+        return True
+    icon, late = game.item_icon(news.item), 1 - _out((t - 0.12) / 0.3)
+    big = round(80 * (1 + 0.35 * max(0, 1 - t / 0.45)) + 4 * math.sin(t * 9))
+    y = MIDDLE - big // 2
+    if icon:
+        c.image("icons", icons.source(icon, True), 78 - big // 2, y, big, big)
+    elif marks:
+        n = mapmaker.MARKS
+        c.image("map.marks", (2 * n if metroid else 0, 0, n, n), 78 - big // 2, y, big, big)
+    head, size = ui.fit(news.head, 16, 1, W - 160), _size(name, W - 160)
+    c.menu(140, MIDDLE - 42, head, c.th.tint, "l", W - 156)
+    slide = late * (W - 146 - ui.width(name, size, 1))              # (in from the right)
+    c.mid(140 + slide, MIDDLE - 16, 54, name, size, INK, 1, "l", W - 156)
+    return True

@@ -191,7 +191,9 @@ def read_items(mem, checks=None, saved=False):
     have["bigkeys"] = [d for d, bit in DUNGEONS if bigkeys >> bit & 1]
     done = {i for i in LOCATIONS if i < 256 and locs[i >> 3] >> (i & 7) & 1}
     done |= {i for i, c in (checks or {}).items() if _z3_done(c, f0, f3c0, f410)}
-    return {"game": "z3" if in_z3 else "sm", "have": have, "done": done}
+    # the quarters of each room they have been in: 8 and 4 above, 2 and 1 below
+    been = bytes(b & 15 for b in f0[:0x250:2])
+    return {"game": "z3" if in_z3 else "sm", "have": have, "done": done, "been": been}
 
 
 # the tracker's tiles, eleven a row: what it is called in read_items, the name under it, its icon (or one for each
@@ -230,6 +232,26 @@ LONG = {"pieces": "Heart Pieces", "pearl": "Moon Pearl", "somaria": "Cane of Som
         "speed": "Speed Booster", "grapple": "Grapple Beam", "xray": "X-Ray Scope", "charge": "Charge Beam",
         "ice": "Ice Beam", "wave": "Wave Beam", "plasma": "Plasma Beam", "super": "Super Missiles",
         "pb": "Power Bombs", "etank": "Energy Tanks", "reserve": "Reserve Tanks"}
+
+
+# an item's picture there, by its short name; keys, maps and the like have none
+ICONS = {
+    "Firerod": "firerod", "Icerod": "icerod", "Hammer": "hammer", "Hookshot": "hookshot", "Bow": "bow",
+    "SilverArrows": "bow2", "BlueBoomerang": "boom1", "RedBoomerang": "boom2", "Powder": "powder", "Bombos": "bombos",
+    "Ether": "ether", "Quake": "quake", "Lamp": "lamp", "Shovel": "shovel", "Flute": "flute", "Somaria": "somaria",
+    "HeartPiece": "pieces", "HeartContainer": "hearts", "HeartContainerRefill": "hearts", "Byrna": "byrna",
+    "Cape": "cape", "Mirror": "mirror", "Book": "book", "Flippers": "flippers", "MoonPearl": "pearl", "Bugnet": "net",
+    "Mushroom": "mushroom", "Boots": "boots", "HalfMagic": "magic", "ProgressiveSword": "sword2",
+    "ProgressiveShield": "shield2", "ProgressiveTunic": "mail1", "ProgressiveGlove": "glove1", "Grapple": "grapple",
+    "XRay": "xray", "Varia": "varia", "SpringBall": "spring", "Morph": "morph", "ScrewAttack": "screw",
+    "Gravity": "gravity", "HiJump": "hijump", "SpaceJump": "space", "Bombs": "bombs", "SpeedBooster": "speed",
+    "Charge": "charge", "Ice": "ice", "Wave": "wave", "Spazer": "spazer", "Plasma": "plasma", "ETank": "etank",
+    "ReserveTank": "reserve", "Missile": "missile", "Super": "super", "PowerBomb": "pb"}
+
+
+def item_icon(i):
+    name = ITEM_KEYS.get(i, "")
+    return "bottle" if name.startswith("Bottle") else ICONS.get(name)
 
 
 def tile_icon(tile, v):

@@ -33,7 +33,12 @@ def read(ram, in_z3):
         if menu:
             module = ram(0x7E010C, 1)[0]
         if module == 0x07 and b[0x0B]:
-            return {"g": "z", "room": word(0xA0) & 0x1FF, "x": (x & 511) / 8 + 1, "y": (y & 511) / 8 + 1.5}
+            room = word(0xA0) & 0x1FF
+            # on the way through a door, over stairs or down a hole the number is the next room's already, while Link's
+            # place, which counts on through all rooms, is still in the last
+            if b[1] and not menu and (y >> 9) * 16 + (x >> 9) != room:
+                return False
+            return {"g": "z", "room": room, "x": (x & 511) / 8 + 1, "y": (y & 511) / 8 + 1.5}
         if module in (0x09, 0x0B) and not b[0x0B]:
             area = b[0x7A]
             if area >= 0x80:

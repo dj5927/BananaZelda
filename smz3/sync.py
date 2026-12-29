@@ -16,6 +16,7 @@ from . import ending, game, logic, net, where
 
 POLL = 3.0          # seconds between looks at the session
 TICK = 0.25         # and at the game's memory
+AT_ONCE = 4         # items one may take between two looks; more are a save that was loaded
 WALK = 0.06         # and at where the player is, while the map shows
 
 
@@ -33,6 +34,14 @@ def moment(stamp):
 
 def whose(name):
     return name + ("'" if name[-1:] in "sS" else "'s")
+
+
+class News(str):
+    """an item on its way, as the status line has it. item: its number; head: what the fanfare says above its name"""
+    def __new__(cls, text, item, head):
+        self = super().__new__(cls, text)
+        self.item, self.head = item, head
+        return self
 
 
 class Room:
@@ -67,6 +76,8 @@ class Room:
         self.watched = False                # the map shows
         self.news = collections.deque(maxlen=200)       # items found, said once each on the panel
         self.told = set()
+        self.seen = self.had = None         # what is taken in the game: at the last look, and at the last two
+        self.loads = 0                      # states loaded, at the last look
         self.polled = False
         self.linked = False                 # the running game is this seed and this player
         self.emu = None
@@ -267,8 +278,11 @@ class Room:
         if quiet or e["to"] == e["from"]:
             return
         item = game.item_name(e["item"])
-        self.news.append("%s found your %s" % (self.name(e["from"]), item) if e["to"] == self.world else
-                         "You found %s %s" % (whose(self.name(e["to"])), item))
+        if e["to"] == self.world:
+            text, head = "%s found your %s" % (self.name(e["from"]), item), self.name(e["from"]) + " found your"
+        else:
+            text, head = "You found %s %s" % (whose(self.name(e["to"])), item), "Sent to " + self.name(e["to"])
+        self.news.append(News(text, e["item"], head))
 
     def _owe(self):
         """New items for this player onto the end of the delivery list, whose order never changes."""
@@ -330,6 +344,7 @@ class Room:
     def attach(self, emu, chest_table, rules=None):
         self.checks = game.checks_for(chest_table)
         self.rules = rules
+        self.seen = self.had = None
         self.items = self.reach = self.counted = self.mail = self.where = self.outdoors = self._side = None
         self.game_error = ""
         self.trouble_at = 0.0
@@ -365,7 +380,7 @@ class Room:
                     with self.mail_lock:
                         self.exchange(emu)
                 look += 1
-                if look % 4 == 0:
+                if look % (2 if self.seen != self.had else 4) == 0:     # (soon again when something was taken)
                     self._look(emu)
                 if self.game_error:
                     self.game_error = ""
@@ -391,10 +406,28 @@ class Room:
             if self.rules and items and count != self.counted:
                 self.reach, self.counted = logic.reach(self.rules, *count), count
                 self.changed()
-            if self.rules and items and self.items:
-                self._found(items["done"] & self.items["done"])     # (seen twice: not a slip while a room changes)
+            if self.loads != emu.loads:
+                self.loads, self.seen, self.had = emu.loads, None, None
+            if self.rules:
+                self._taken(items and items["done"])
             if items != self.items:
                 self.items = items
+                self.changed()
+
+    def _taken(self, done):
+        """what is taken now, or None. It counts, or counts no more, once seen twice: not a slip while the game
+        changes rooms or sides"""
+        seen, self.seen = self.seen, done
+        if done is None:
+            self.had = None
+        elif seen is not None:
+            both, had = done & seen, self.had
+            self.had = both if had is None else had & (done | seen) | both
+            self._found(both)
+            new = sorted(self.had - had) if had is not None else ()     # (else only a state or a save that was loaded)
+            if len(new) <= AT_ONCE:
+                own = [self.rules.own[i] for i in new if i in self.rules.own]
+                self.news.extend(News("You found " + game.item_name(k), k, "You found") for k in own)
                 self.changed()
 
     def _found(self, done):

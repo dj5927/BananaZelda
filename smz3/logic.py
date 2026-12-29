@@ -5,6 +5,7 @@ with its names. A rule is an expression over what the player has; a pair is (Nor
 import struct
 
 from . import game
+from .mapmaker import PLACES
 
 # ---- the rules -------------------------------------------------------------
 
@@ -550,6 +551,27 @@ def inventory(seed, items, received=()):
     return out
 
 
+_SEWERS, _CELLS = {348, 349, 350}, {353, 354}
+# where each treasure indoors lies: (room, the quarter's bit in read_items()'s been)
+_LIES = {i: (r, 8 >> int(x % 64 >= 32) + 2 * int(y % 64 >= 32))
+         for p in PLACES["places"].values() for f in p for x, y, _, ids in f["i"] for i in ids
+         for gx, gy, r in f["r"] if (gx, gy) == (x // 64, y // 64)}
+
+
+def _open(seed, inv, won, items):
+    """what they can walk to although the rules ask for more small keys: those reckon with every key spent on the
+    wrong door, and leave out the ones that enemies drop"""
+    been = items.get("been", b"")
+    near = {i for i, (r, bit) in _LIES.items() if r < len(been) and been[r] & bit}
+    if not items["done"] & _SEWERS:         # the guards on the way to Zelda's cell drop the keys to it
+        near |= _CELLS
+    near -= items["done"]
+    if not near:
+        return near
+    state = State(seed, dict(inv, **{"Key" + d: 9 for d in KEYS.values()}), won)
+    return {i for i in near if i in HOME and state.get_(i)}
+
+
 def reach(seed, items, received=()):
     """-> (the treasures they can get now, those they can once they beat a boss they are ready for)"""
     have, inv = items["have"], inventory(seed, items, received)
@@ -557,7 +579,7 @@ def reach(seed, items, received=()):
     won = {"Agahnim": have.get("agahnim", 0), "PendantGreen": pendants & 4, "Pendants": bin(pendants).count("1"),
            "Crystals": bin(crystals).count("1"), "RedCrystals": bin(crystals & 5).count("1"),
            "Tokens": sum(1 for b in ("kraid", "phantoon", "draygon", "ridley") if have.get(b))}
-    now = State(seed, inv, won).all()
+    now = State(seed, inv, won).all() | _open(seed, inv, won, items)
     # with every boss they are ready for beaten, and those there are
     ready = State(seed, inv)
     could = {k: ready.prize(k) if k in ("Agahnim", "PendantGreen") else ready[k] for k in won}

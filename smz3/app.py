@@ -8,7 +8,9 @@ import time
 import traceback
 
 from . import emu as emu_mod
-from . import battery, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, qr, rom, summary, sync, ui, where
+from . import (
+    battery, fanfare, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, qr, rom, summary, sync, ui,
+    where)
 from .ui import BLACK, BLUE, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RED, W, ZELDA
 
 NEWS = 3.0                  # seconds an item found shows on the status line
@@ -54,6 +56,7 @@ class App:
         self.players = False                        # Link and Samus are drawn, for the map
         self.note_text, self.note_until = "", 0     # an answer to a button, on the Play tab's status line
         self.news_text, self.news_until = "", 0     # and the items found, one after the other
+        self.party = None                           # the one the fanfare is for, and since when
         self.flashes = {}                   # a hotkey's button looks pressed until then
         self.due = None                     # when to draw again at the latest
         self.room = None
@@ -193,6 +196,9 @@ class App:
             self.news_text, self.dirty = "", True
         if news and not self.news_text and not self.note_text:
             self.news_text, self.news_until, self.dirty = news.popleft(), now + NEWS, True
+            if self.settings["fanfare"] and self.game_up and isinstance(self.screen, RoomScreen) and \
+                    isinstance(self.news_text, sync.News) and len(news) < fanfare.MANY:
+                self.party = self.news_text, now
         if self.due is not None and now >= self.due:
             self.due, self.dirty = None, True
         ends = list(self.flashes.values()) + [t for t in (self.due, self.over_due) if t is not None]
@@ -264,6 +270,10 @@ class App:
                 for i, l in enumerate(lines):
                     c.text(28, 16 + i * 21, l, 16, BLACK, 1)
             c.on_top(toast)
+        if self.game_up and self.settings["fanfare"]:
+            self.sheet("icons")             # (there before the first item is)
+        if self.party:
+            c.on_top(self._party)
         if self.pad and self.focus not in [h["key"] for h in c.hits] and c.hits:
             keep = [h for h in c.hits if h["key"] != "back"] or c.hits
             self.focus = keep[0]["key"]
@@ -276,6 +286,12 @@ class App:
         self.over = c.over()
         waited = self.backend.present(t.ops if t else None, c.ops, self.over) or 0
         self.cost += (time.monotonic() - start - waited - self.cost) / 8
+
+    def _party(self, c):
+        if self.party and fanfare.draw(c, self.party[0], self.now - self.party[1], self.atlas.world):
+            self.animate()
+        else:
+            self.party = None
 
     def draw_over(self):
         """only what moves"""
@@ -2213,7 +2229,9 @@ class Settings(Rows):
             ("Source games", "Looking" if a.finding else "%d of 2" % (2 - len(miss)), lambda: a.find_roms(True),
              "Not found: " + " and ".join(miss) if miss else "Tap to look again"),
             ("Chat on the top screen", "On" if a.settings["chat_popups"] else "Off", lambda: self.switch("chat_popups"),
-             "Messages show over the game")]
+             "Messages show over the game"),
+            ("Item fanfare", "On" if a.settings["fanfare"] else "Off", lambda: self.switch("fanfare"),
+             "A banner on this screen when an item comes or goes")]
 
     def name(self, t):
         self.app.set("name", t)

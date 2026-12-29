@@ -9,6 +9,7 @@ import base64
 import json
 import os
 import select
+import shutil
 import struct
 import sys
 import zlib
@@ -16,7 +17,7 @@ import zlib
 from . import icons, rom, ui
 from .z3cpu import I, M, X, Cpu
 
-VERSION = "1"               # of the pictures: a folder of its own for each
+VERSION = "2"               # of the pictures: a folder of its own for each
 SIZES = (384, 192, 128, 64)     # a room's pictures: 6, 3, 2 and 1 pixels a tile
 MENUS = "menus-3"           # the item screens' file; another number whenever menus.py lays them out anew
 with open(os.path.join(ui.HERE, "data", "places.json"), encoding="utf-8") as _f:
@@ -338,6 +339,11 @@ def main(where, z3_path, z3_member, sm_path, sm_member):
     except OSError:
         pass
     os.makedirs(where, exist_ok=True)
+    home, now = os.path.split(where)
+    if os.path.basename(home) == "maps":
+        for n in os.listdir(home):          # the pictures of versions before
+            if n.isdigit() and int(n) < int(now):
+                shutil.rmtree(os.path.join(home, n), ignore_errors=True)
     z3 = rom.read_game(z3_path, z3_member or None)[1]
     say = lambda *a: print(*a, flush=True)
     path = os.path.join(where, "world")

@@ -39,6 +39,7 @@ Store's installed, take the port's two out of `roms/ports`.
   and buttons to save, load, rewind, speed up, pause and take a screenshot. The gear has everything else.
 - When the credits start, a **summary** opens on the touch screen: the time in both games, what you found when, bosses,
   shots, doors and who found what for whom. Done puts it away; a finished game's page has it again.
+- When you find an item, get one or send one, a **banner** with it runs across the touch screen (Settings, Item fanfare).
 - The battery is at the top left, with a bolt while it charges; it turns orange at 20% and red at 10%.
 - The colours are those of the game you are in: green in A Link to the Past, purple in Super Metroid.
 - Its **map** follows you, in both games, into dungeons and caves too: Link or Samus stands where you are, as they look
@@ -52,7 +53,8 @@ Store's installed, take the port's two out of `roms/ports`.
   background: the first start takes some minutes for all of them, and the room you are in comes first.
 - **Reachable**, one of the things that button shows, marks what you can get with the items you have, by samus.link's
   own rules for your seed: blue now, orange once you beat a boss you are ready for, a gray dot not yet. It goes by the
-  seed's real medallions and small keys, so it can give away a little of either.
+  seed's real medallions and small keys, so it can give away a little of either. Those rules are careful with small keys;
+  a chest whose part of a room you have been in counts even where they would still ask for one.
 - Hold a finger on a map to **pin** a spot, with the item you need to come back with. The pin turns blue once you have
   it; tap it to change or remove it.
 - The numbered rings on the maps are the four **warps** between the games: purple leads to Super Metroid, green to A

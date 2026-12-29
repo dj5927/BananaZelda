@@ -18,7 +18,8 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, emu, ending, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, rom, store, sync, ui, where)
+    app, battery, emu, ending, fanfare, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, rom,
+    store, sync, ui, where)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
 SEED = json.load(open(HERE + "/seed.json"))
@@ -204,6 +205,26 @@ class Where(unittest.TestCase):
         bx, by, bw, bh = where.floors(name)[floor]["b"]
         self.assertEqual((name, floor), ("Eastern Palace", 0))
         self.assertTrue(bx <= x <= bx + bw and by <= y <= by + bh)
+
+    def test_through_a_door(self):
+        """from Hyrule Castle's hall to the throne room, as the game went: the number changes first, Link later"""
+        spots = []
+        for sub, room, y in ((0, 97, 3136), (0x12, 81, 3110), (0x12, 81, 3089), (0x12, 81, 3057), (0, 81, 2984)):
+            p = where.read(self.ram(a10=7 | sub << 8, a1A=0x100, aA0=room, a22=760, a20=y), True)
+            if p:
+                self.assertEqual(where.find(p)[0], "Hyrule Castle")
+                spots.append(p["room"] // 16 * 64 + p["y"])
+            else:
+                spots.append(None)
+        self.assertEqual(spots, [393.5, None, None, 383.625, 374.5])
+        there = where.read(self.ram(a10=0x0E, a10C=7, a1A=0x100, a11=1, aA0=97, a22=760, a20=3136), True)
+        self.assertEqual(there["room"], 97)                     # (a text box has steps of its own)
+
+    def test_the_castles_corridor(self):
+        """between the guards and Zelda's cell: only stairs lead there"""
+        self.assertEqual(where.find({"room": 0x70, "x": 16, "y": 9})[0], "Hyrule Castle")
+        self.assertEqual([f["l"] for f in where.floors("Hyrule Castle")][:4], ["B3", "B2", "B1", "1F"])
+        self.assertIsNotNone(where.part(0x70, 16, 9))
 
     def test_every_room_and_check(self):
         for r in range(0x128):          # any room there is has a map, and the place in it is found again
@@ -408,7 +429,7 @@ class Play(unittest.TestCase):
         done, real = set(), (game.read_items, ending.running, logic.reach)
         game.read_items = lambda mem, checks=None: {"game": "z3", "have": {}, "done": set(done)}
         ending.running, logic.reach = lambda *a: False, lambda *a: None
-        e = type("E", (), {"memory": lambda s: None})()
+        e = type("E", (), {"memory": lambda s: None, "loads": 0})()
         try:
             done |= {256}
             room._look(e)
@@ -454,6 +475,87 @@ class Play(unittest.TestCase):
         a.dirty = True
         a.tick(0)
         self.assertIn("You found Missile", words(a))
+
+    def test_my_own_finds_are_news(self):
+        a, r, room = screen()
+        room.checks, room.rules = {}, logic.Seed()
+        room.rules.own = {i: 0x0B if i > 255 else 0xC2 for i in range(300)}
+        del room.rules.own[7]
+        now, real = [None], (game.read_items, ending.running, logic.reach)
+        game.read_items = lambda mem, checks=None: now[0] and {"game": "z3", "have": {}, "done": set(now[0])}
+        ending.running, logic.reach = lambda *a: False, lambda *a: None
+        e = type("E", (), {"memory": lambda s: None, "loads": 0})()
+
+        def look(done, times=2):
+            now[0] = done
+            for _ in range(times):
+                room._look(e)
+            said = list(room.news)
+            room.news.clear()
+            return said
+        try:
+            start = {0, 1, 256}
+            self.assertEqual(look(start), [])                           # a save goes on
+            self.assertEqual(look(start | {257}, 1), [])
+            self.assertEqual(look(start | {257}, 1), ["You found Bow"])
+            self.assertEqual(look(start | {257}, 5), [])                # once
+            self.assertEqual(look({2}, 1), [])                          # a slip for one look
+            self.assertEqual(look(start | {257}, 3), [])
+            self.assertEqual(look(start | {257, 7}, 3), [])             # another player's: the session tells
+            self.assertEqual(look(start | {257, 7, 3, 258}), ["You found Missile", "You found Bow"])
+            look(start)                                                 # rewound, or a life lost
+            self.assertEqual(look(start | {257}), ["You found Bow"])
+            e.loads = 1                                                 # a state
+            self.assertEqual(look(start | {3, 4}, 4), [])
+            self.assertEqual(look(start | {3, 4, 5}), ["You found Missile"])
+            look(None, 1)                                               # the start-up screens
+            self.assertEqual(look(start | {3}, 4), [])
+            self.assertEqual(look(set(range(100)), 4), [])
+            room.news.append("You found Bow")
+            a.tick(0)
+            self.assertIn("You found Bow", words(a))
+        finally:
+            game.read_items, ending.running, logic.reach = real
+
+    def test_the_fanfare(self):
+        a, r, room = screen()
+        a.sheets.add("icons")
+        news = lambda i, head="You found": sync.News("You found " + game.item_name(i), i, head)
+        room.tell({"id": 1, "from": 1, "to": 0, "item": 0x0A, "type": net.ITEM_FOUND})
+        room.tell({"id": 2, "from": 0, "to": 2, "item": 0xB4, "type": net.ITEM_FOUND})
+        self.assertEqual([n.head for n in room.news], ["Mia found your", "Sent to Boss"])
+        a.tick(0)
+        self.assertEqual(a.party[0], "Mia found your Hookshot")
+        big = lambda: [o for o in a.over if o[0] == "t" and o[3] == "Hookshot"]
+        hits = [h["key"] for h in a.canvas.hits]
+        a.party = a.party[0], a.party[1] - 1
+        a.dirty = True
+        a.tick(0)
+        self.assertGreater(big()[0][4], 30)
+        self.assertEqual([h["key"] for h in a.canvas.hits], hits)               # nothing is in the way of a finger
+        a.party = a.party[0], a.party[1] - 2
+        a.dirty = True
+        a.tick(0)
+        self.assertEqual((big(), a.party), ([], None))
+        for i in game.ITEMS:                                # every one fits, on the screen and in its line
+            for t in (0, 0.1, 0.3, 1, 2.3):
+                c = ui.Canvas()
+                self.assertTrue(fanfare.draw(c, news(i, "Averyveryverylongname found your"), t, True))
+                for o in c.ops:
+                    if o[0] == "r":
+                        self.assertTrue(o[1] >= -200 and o[3] > 0 and o[4] > 0)
+                    if o[0] == "t" and t >= 1:
+                        self.assertLessEqual(o[1] + ui.width(o[3], o[4], o[5]), 640)
+                        self.assertNotIn("\u2026", o[3])
+        room.news.extend([news(0x0B)] * 9)                  # many at once: the status line does
+        a.news_text = ""
+        a._clock(time.monotonic())
+        self.assertIsNone(a.party)
+        room.news.clear()
+        a.settings["fanfare"], a.news_text = False, ""
+        room.news.append(news(0x0B))
+        a._clock(time.monotonic())
+        self.assertEqual((a.news_text, a.party), ("You found Bow", None))
 
     def test_the_top_rows_line_up(self):
         a, r, room = screen()
@@ -1089,6 +1191,45 @@ class Play(unittest.TestCase):
             self.assertTrue(own[i].endswith(game.item_name(n)), (own[i], n))
         got.own = {}
         self.assertEqual(vars(got), vars(seeds[0]))
+
+    def test_where_they_have_been_is_read(self):
+        """in Zelda out of the work RAM, in Metroid out of the save"""
+        room, bit = logic._LIES[353]
+        for z3 in (True, False):
+            ram, sram = bytearray(0x20000), bytearray(0x8000)
+            struct.pack_into("<H", sram, game.GAME_FLAG, 0 if z3 else 0xFFFF)
+            ram[0x10], ram[0x998] = 7, 8
+            (ram if z3 else sram)[(0xF000 if z3 else 0) + room * 2] = 0x50 | bit
+            it = game.read_items(game.Memory(lambda at, n: bytes(ram[at - 0x7E0000:][:n]),
+                                             lambda at, n: bytes(sram[at:at + n])), {})
+            self.assertEqual({r: b for r, b in enumerate(it["been"]) if b}, {room: bit})
+            it["done"] = {348}
+            self.assertIn(353, logic.reach(logic.Seed(), it)[0])
+
+    def test_reach_goes_by_where_they_have_been(self):
+        """the rules ask for more small keys than it may take: a chest they stood beside is within reach"""
+        s = logic.Seed()
+        have = {"sword": 1}
+        look = lambda done=(), been=b"", **more: logic.reach(
+            s, {"have": dict(have, **more), "done": set(done), "been": been})[0]
+
+        def at(*ids):
+            b = bytearray(0x128)
+            for i in ids:
+                b[logic._LIES[i][0]] |= logic._LIES[i][1]
+            return bytes(b)
+        self.assertEqual(logic._LIES[352][0], 0x72)
+        castle = look() & set(range(347, 357))
+        self.assertEqual(castle, {347, 352, 353, 354, 355, 356})        # the guards drop the keys to the cell
+        self.assertFalse(look(done=[348]) & {353, 354})                 # (used up in the sewers, maybe)
+        self.assertIn(353, look(done=[348], been=at(353)))
+        self.assertNotIn(353, look(done=[348, 353], been=at(353)))
+        self.assertNotIn(351, look(been=at(351)))                       # it still takes a lamp
+        self.assertIn(351, look(been=at(351), lamp=1))
+        first, dark = 357, 358                                          # Castle Tower's
+        self.assertNotIn(dark, look(done=[first], cape=1, lamp=1))
+        self.assertIn(dark, look(done=[first], cape=1, lamp=1, been=at(dark)))
+        self.assertNotIn(dark, look(done=[first], lamp=1, been=at(dark)))       # the way in as ever
 
     def test_reach_goes_by_what_is_won(self):
         s = logic.Seed()

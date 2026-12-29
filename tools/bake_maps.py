@@ -98,7 +98,7 @@ def one(r):
     g = lambda x, y: up[y * 64 + x]
     chests[r] = [v for v in struct.unpack_from("<6H", w, 0x6E0) if v]
     doors[r] = [v for v in struct.unpack_from("<16H", w, 0x19A0) if v]
-    stairs = [v for v in struct.unpack_from("<32H", w, 0x6A8) if v and v < 0x4000]
+    stairs = [v for v in struct.unpack_from("<28H", w, 0x6A8) if v and v < 0x4000]      # (then come the chests)
     # outside: what the first tiles are, from the edge inward
     base = {g(x, y) for x in range(4) for y in range(2)}
     out, todo = set(), [(x, y) for x in range(64) for y in (0, 63)] + [(x, y) for y in range(64) for x in (0, 63)]
@@ -139,7 +139,8 @@ def one(r):
     except RuntimeError:
         sprites[r] = []
     if r in DUNGEON_ROOMS:      # a part no door or stairs lead to, with nothing in it: never used either
-        ways = [((v & 0x1FFF) // 2 % 64, (v & 0x1FFF) // 2 // 64) for v in doors[r] + stairs]
+        ways = [((v & 0x1FFF) // 2 % 64, (v & 0x1FFF) // 2 // 64) for v in doors[r]]
+        ways += [(v % 64, v % 4096 // 64) for v in stairs]          # (tiles; the doors are in bytes)
         full = [(x // 8, y // 8) for _, x, y in sprites[r]]
         for part in pieces(out):
             around = {(x + a, y + b) for x, y in part for a in (-1, 0, 1) for b in (-1, 0, 1)}
