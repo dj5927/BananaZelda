@@ -966,6 +966,7 @@ class App:
 
 class Screen:
     title = ""
+    beside = 0                  # how much of the top's right side buttons take
 
     def __init__(self, app):
         self.app = app
@@ -988,11 +989,19 @@ class Screen:
         x = 16
         if len(self.app.stack) > 1:
             c.button("back", 8, 5, 72, 40, "Back", self.back, size=16)
-            x = 94
-        rw = ui.width(right, 16, 0) if right else 0
+            x = 88
+        x = self.battery(c, x if x > 16 else 12) + (4 if self.app.power else 6 if x > 16 else 0)
+        rw = max(self.beside, ui.width(right, 16, 0) if right else 0)
         c.menu(x, 16, title or self.title, c.th.tint, "l", W - x - rw - 30)
         if right:
             c.mid(W - 16, 2, 46, right, 16, color, 0, "r")
+
+    def battery(self, c, x=12):
+        """-> where there is room again"""
+        if not self.app.power:
+            return x if x > 12 else 16
+        ui.battery(c, x, 8, *self.app.power)
+        return x + 92
 
     def list(self, c, key, y, h, n, rh, draw, x=12, w=W - 24):
         """n rows of the height rh; draw(i, x, y, w) for those in sight"""
@@ -1156,6 +1165,7 @@ class Ask(Screen):
         lines = ui.wrap(self.body, 18, 0, W - 104) if self.body else []
         h = 150 + len(lines) * 25
         y = (H - h) / 2
+        self.battery(c)
         c.frame(28, y, W - 56, h)
         c.menu(52, round(y) + 24, self.title, c.th.tint, "l", W - 104)
         c.para(52, y + 58, W - 104, self.body, 18)
@@ -1197,6 +1207,7 @@ class Choose(Screen):
 
     def draw(self, c):
         a = self.app
+        self.beside = 190 if len(self.names) > 40 else 0
         self.header(c)
         names = [(i, n) for i, n in enumerate(self.names) if self.find.lower() in n[0].lower()]
         if len(self.names) > 40:
@@ -1553,7 +1564,7 @@ class RoomScreen(Screen):
             c.rect(0, 0, W, 52, c.th.panel)
             c.rect(0, 50, W, 2, c.th.edge)
         if a.power:
-            self.draw_battery(c, x, 8, *a.power)
+            ui.battery(c, x, 8, *a.power)
             x = 104
         c.tool("gear", 576, 8, 52, 36, "gear", self.turn_gear, on=self.gear)
         if title:
@@ -1641,11 +1652,10 @@ class RoomScreen(Screen):
                 c.button("again", W - 212, 168, 180, 56, "Looking" if a.finding else "Look again",
                          lambda: a.find_roms(True), off=a.finding)
             else:
-                c.button("play", 12, 146, W - 24, 100, self.busy or "Play", self.play, kind="main", off=bool(self.busy),
-                         size=20, menu=not self.busy,
-                         sub="" if self.busy else "Builds your ROM and starts it on the top screen"
-                         if not r.g.get("rom") else "Goes on where you left off" if a.settings["resume"] else
-                         "Starts on the top screen")
+                if self.busy and not title.bursting(a):
+                    c.button("play", 12, 146, W - 24, 100, self.busy, kind="main", off=True, size=20)
+                else:
+                    title.play(c, a, 12, 146, W - 24, 100, self.busy and (lambda: None) or self.play)
             if r.g.get("end"):
                 c.button("end", W - 152, 72, 128, 54, "Summary", self.show_end)
             for i, (k, name, fn, sub) in enumerate(q for q in (
@@ -1664,7 +1674,7 @@ class RoomScreen(Screen):
         say, news = a.note_text, a.news_text
         x = 12                                      # (in line with the map's buttons beneath)
         if a.power:
-            self.draw_battery(c, x, 8, *a.power)
+            ui.battery(c, x, 8, *a.power)
             x = 100
         doing = a.doing()
         c.plate(x, 8, 512 - x, 36, GOLD if doing else c.th.panel, "#FFF3B8" if doing else None)
@@ -1791,17 +1801,6 @@ class RoomScreen(Screen):
                hold=(lambda d: a.act("fast", d)) if hold else None, on=e.fast)
         c.tool("pause", x + 276, 362, 65, 60, "play" if e.paused else "pause", lambda: a.act("pause"), on=e.paused)
         c.tool("shot", x + 345, 362, 65, 60, "shot", lambda: a.act("screenshot"), lit=lit("screenshot"))
-
-    def draw_battery(self, c, x, y, percent, charging):
-        color = GREEN if charging or percent > 20 else ORANGE if percent > 10 else RED
-        c.plate(x, y, 84, 36, c.th.panel)
-        c.rect(x + 8, y + 11, 24, 14, DIM, 3)
-        c.rect(x + 32, y + 15, 2, 6, DIM)
-        c.rect(x + 10, y + 13, 20, 10, BLACK, 1)
-        c.rect(x + 10, y + 13, 20 if charging else max(2, round(percent / 5)), 10, color, 1)
-        if charging:
-            c.glyph("bolt", x + 8, y + 10, 24, 16, BLACK)
-        c.mid(x + 78, y, 36, "%d%%" % percent, 13, INK if color == GREEN else color, 1, "r")
 
     def draw_map(self, c):
         a, m = self.app, self.map
@@ -2727,6 +2726,7 @@ def when_music_shows(c, a):
 class Music(Rows):
     """The packs on the card, what is in each, and the zips to unpack"""
     title = "Music"
+    beside = 146
 
     def __init__(self, app):
         super().__init__(app)
@@ -2907,6 +2907,7 @@ class Emu(Rows):
 
 class Keys(Screen):
     title = "Hotkeys"
+    beside = 204
 
     def __init__(self, app):
         super().__init__(app)
@@ -2916,6 +2917,7 @@ class Keys(Screen):
         a = self.app
         if self.waiting:
             cap = a.capture
+            self.battery(c)
             c.rect(28, 110, W - 56, 260, PANEL, 10)
             c.text(W / 2, 134, hotkeys.NAMES[self.waiting], 22, INK, 1, "c")
             c.text(W / 2, 172, "Hold the buttons, then let go", 18, DIM, 0, "c")

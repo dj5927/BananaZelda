@@ -16,6 +16,8 @@ GLOWS = ("gold", "purple", "cyan", "white", "lime")
 LEVELS = 5
 GOLD, PURPLE, CYAN, WHITE, LIME = range(5)
 NAMES = "Super Metroid", "A Link to the Past"        # as app.missing() says them
+BURST = .55                     # seconds the button that starts a game goes off for, at least
+GOLD_LINE = "#F0C545"
 SCAN = 1.9                      # seconds a look for a game takes at least
 STARS = [(r.random() * W, r.random() * (H - 30) + 14, r.choice((1, 1, 2)), r.random() * 7)
          for r in [random.Random(7)] for _ in range(54)]
@@ -23,7 +25,6 @@ KNOTS = ((409, 144), (426, 173), (435, 203), (423, 236), (392, 252), (370, 233),
          (457, 219), (476, 259), (458, 300), (422, 326), (379, 334), (336, 324), (293, 304), (250, 287),
          (219, 287), (204, 311), (201, 357))
 WATER = ((300, 154), (320, 156), (339, 149), (358, 143), (381, 138), (351, 135), (330, 143), (372, 148), (310, 148))
-AROUND = 2 * (W + H - 2 * EDGE)
 
 
 LAMPS = [([(34 + n * 24, 5, 9, 3), (34 + n * 24, H - EDGE + 5, 9, 3)] if n < 12 else []) + [(5, 36 + n * 25, 3, 9)]
@@ -43,6 +44,49 @@ def _curve(knots, steps=10):
 
 
 PATH = _curve(KNOTS)
+# the way through each world, from the ribbon's end and back to it; it waits a moment at the places with a 1
+HYRULE_WAY = ((424, 124), (438, 108), (429, 99, 1), (449, 92), (440, 82), (404, 81, 1), (372, 90), (338, 100), (299, 96, 1),
+              (268, 110), (236, 104, 1), (196, 100), (170, 86), (200, 72), (244, 66), (290, 58, 1), (344, 62), (378, 84),
+              (396, 106), (412, 124))
+ZEBES_WAY = ((186, 344), (170, 318, 1), (146, 300), (126, 280), (121, 243, 1), (118, 206), (140, 182), (182, 188, 1),
+             (216, 206), (222, 236), (196, 258, 1), (206, 284), (238, 270), (262, 226), (280, 206, 1), (272, 246), (282, 290, 1),
+             (250, 306), (226, 316, 1), (212, 336))
+PACE = 165                      # pixels a second on the way, 0.4 seconds at each of those places
+
+
+def _tour(steps=30):
+    """where the one dot is, steps times a second, until it all starts again: [(x, y, 0 in Hyrule, 1 on the ribbon, 2 on
+    Zebes)]"""
+    runs, run = [], []
+    ends = PATH[0], PATH[-1]
+    for where, way, before, after in ((0, HYRULE_WAY, ends[0], ends[0]), (1, None, 0, 0), (2, ZEBES_WAY, ends[1], ends[1]),
+                                      (1, None, 1, 1)):
+        if way is None:
+            run += [(x, y, 1) for x, y in (PATH[::-1] if before else PATH)]
+            continue
+        knots = [before] + [k[:2] for k in way] + [after]
+        points, stops = _curve(knots), {(n + 1) * 10 for n, k in enumerate(way) if len(k) > 2}
+        for n, (x, y) in enumerate(points):
+            run.append((x, y, where))
+            if n in stops:
+                runs.append(run)
+                run = [(x, y, where)]
+    runs[0] = run + runs[0]                             # (round: from the last place on Zebes to the first in Hyrule)
+    out = []
+    for run in runs:
+        far = [0]
+        for a, b in zip(run, run[1:]):
+            far.append(far[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+        count, at = max(1, round(far[-1] / PACE * 1.25 * steps)), 0
+        for n in range(count):
+            u = n / count
+            d = far[-1] * (u + (ease(u) - u) * min(1, 60 / far[-1] + .35))     # (it sets off and arrives gently)
+            while far[at + 1] < d:
+                at += 1
+            a, b, k = run[at], run[at + 1], (d - far[at]) / max(.001, far[at + 1] - far[at])
+            out.append((a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2]))
+        out += [run[-1]] * int(.4 * steps)
+    return out
 
 
 def version():
@@ -58,6 +102,9 @@ def ease(v):
     return v * v * (3 - 2 * v)
 
 
+TOUR = _tour()
+
+
 def leap(v):
     """to 1, a little past it and back"""
     v = max(0, min(1, v)) - 1
@@ -71,20 +118,6 @@ def mix(a, b, t):
 
 LAMP = [mix("#1B0F3A", "#7DF0FF", k / 4) for k in range(5)]
 STAR = [mix("#141A3C", "#FFFFFF", k / 4) for k in range(5)]
-
-
-def around(d):
-    """a place on the border, d along it"""
-    d, w, h, o = d % AROUND, W - EDGE, H - EDGE, EDGE / 2
-    if d < w:
-        return o + d, o
-    d -= w
-    if d < h:
-        return W - o, o + d
-    d -= h
-    if d < w:
-        return W - o - d, H - o
-    return o, H - o - (d - w)
 
 
 def glow(c, x, y, color, level, small=False):
@@ -118,6 +151,7 @@ class Title:
         self.checks = [Check(0), Check(1)]
         self.born = self.last = time.monotonic()
         self.stars, self.turn = [None] * len(STARS), 0
+        self.struck = None          # since when the button that starts a game is held
         self.still = {}             # panels that don't change any more: drawn once
 
     def draw(self, c, now):
@@ -135,6 +169,10 @@ class Title:
         for k in self.checks:
             self.check(c, k, now, t)
         c.th = ui.BOTH
+        power = self.app.power
+        if power:
+            x, y = W - EDGE - 94, EDGE + 10
+            self.panel(c, x, y, 84, 36, power, lambda c: ui.battery(c, x, y, *power))
 
     # -- the parts -------------------------------------------------------
 
@@ -175,12 +213,6 @@ class Title:
                     c.image("t.gem", (min(3, int(on * 4)) * 10, 0, 10, 6), x, y, 10, 6)
                     if on > .6:
                         glow(c, x + 4, y + 3, GOLD, on * .7, True)
-        if all(power):
-            for d, color in ((t * 230, GOLD), (t * 230 + AROUND / 2, PURPLE)):
-                for k in range(7, -1, -1):
-                    glow(c, *around(d - k * 12), color, 1 - k / 8, k > 0)
-                x, y = around(d)
-                c.rect(int(x) - 2, int(y) - 2, 4, 4, "#FFFFFF")
         for y in (EDGE / 2, H - EDGE / 2):              # where the two meet
             glow(c, W / 2, y, WHITE, .6 + .35 * math.sin(t * 9 + y))
             for k in range(4):
@@ -215,12 +247,14 @@ class Title:
             if n > 2:
                 c.rect(int(x + u * 8), round(y + up), n, 1, "#BFEAFA")
         spot = lambda u: PATH[int(max(0, min(1, u)) * (len(PATH) - 1))]
-        for k in range(2):
-            for color, u, way in ((GOLD, (t * .13 + k / 2) % 1, 1), (PURPLE, 1 - (t * .13 + k / 2 + .25) % 1, -1)):
-                for n in range(4, -1, -1):
-                    x, y = spot(u - way * n * .014)
-                    glow(c, x, y + sway(y), color, 1 if not n else .75 * (1 - n / 5), n > 0)
-                c.rect(int(x) - 2, int(y + sway(y)) - 2, 4, 4, "#FFFFFF")
+        now_at = t * 30
+        for n in range(4, -1, -1):                      # one goes from world to world, and about in each
+            i, k = divmod(now_at - n * 1.6, 1)
+            (x, y, where), (x2, y2, _) = TOUR[int(i) % len(TOUR)], TOUR[int(i + 1) % len(TOUR)]
+            x, y = x + (x2 - x) * k, y + (y2 - y) * k
+            y += (up, sway(y), low)[where]
+            glow(c, x, y, PURPLE if where == 2 or where and y > 215 else GOLD, 1 if not n else .75 * (1 - n / 5), n > 0)
+        c.rect(round(x) - 2, round(y) - 2, 4, 4, "#FFFFFF")
         if all(k.good and k.over is not None for k in self.checks):
             burst = (now - max(k.over for k in self.checks) - .4) / 1.1
             if 0 < burst < 1:                           # both are there: a flash runs down the ribbon
@@ -332,3 +366,91 @@ class Title:
                 c.unclip()
         if u < .22:
             c.image("t.flash", (min(3, int(u / .055)) + (4 if bad else 0), 0, 1, 1), x + 2, y + 2, w - 4, h - 4)
+
+
+def bursting(app):
+    """a tap is short: what it sets off goes on for a moment"""
+    return app.title.struck is not None and app.now - app.title.struck < BURST
+
+
+def play(c, app, x, y, w, h, fn):
+    """the big button that starts a game: a red frame with lights around a blue middle, colours the page behind doesn't
+    have; what comes from the Metroid and from the Triforce runs together in the word"""
+    if c.pressed == "play" and not bursting(app):
+        app.title.struck = app.now
+    down, on, mid = bursting(app) or c.pressed == "play", c.focus == "play", x + w // 2
+    if down:
+        app.again(BURST)
+    n = 5 if on else 2
+    c.rect(x, y, w, h, GOLD_LINE if on else "#FFFFFF", 7)
+    c.rect(x + n, y + n, w - 2 * n, h - 2 * n, BLACK, 6)
+    n += 2
+    c.rect(x + n, y + n, w - 2 * n, h - 2 * n, ("#FFD95A", "#F07A1C") if down else ("#EE4B2E", "#8A1220"), 4)
+    c.rect(x + n + 11, y + n + 11, w - 2 * n - 22, h - 2 * n - 22, "#5A1204" if down else "#2A0710", 5)
+    blues = (("#1674E8", "#0B3FA8"), ("#2FB4FF", "#1478E0"), ("#8DE9FF", "#3DB8FA")) if down else \
+        (("#16358C", "#0C1D55"), ("#1D4BB8", "#12307C"), ("#2C6BE0", "#1A45A6"))
+    for k, colors in enumerate(blues):
+        far = n + 13 + k * 46
+        c.rect(x + far, y + n + 13 + k * 5, w - 2 * far, h - 2 * n - 26 - k * 10, colors, 5 + 2 * k)
+    c.hit("play", x, y, w, h, fn)
+    lights = [(x + 30 + k * 29, y + n + 2) for k in range(20)] + [(x + w - 41 - k * 29, y + h - n - 9) for k in range(20)]
+
+    def moves(c):
+        t = app.now
+        app.animate(0 if down else .05)
+        for k, (a, b) in enumerate(lights):             # Zebes's lamps and Hyrule's gems in turn, lit one after the other
+            bright = max(0, math.sin(t * 5 - k * .63)) ** 3
+            color = "#FFF3B8" if bright > .6 else "#FFC04A" if bright > .15 else "#B5402A"
+            if down:                                    # (now all of them, every other one at a time)
+                bright = (int(t * 12) + k) % 2
+                color = "#FFFFFF" if bright else "#C93A16"
+            if k % 2:
+                for i in range(4):
+                    c.rect(a + 5 - i, b + i * 2, 2 + i * 2, 2, color)
+            else:
+                c.rect(a, b + 2, 12, 3, color)
+            if bright > .6:
+                glow(c, a + 6, b + 4, GOLD, bright * .7, True)
+        left, right, up, shake = x + 52, x + w - 52, y + h // 2, 0
+        if down:
+            since = max(0, t - app.title.struck)
+            box = x + n + 13, y + n + 13, w - 2 * n - 26, h - 2 * n - 26
+            c.clip(*box)
+            for k in range(26):                         # streaks fly out of the word, over and over
+                u, side = (since * 2.6 + k // 2 * .618 + k % 2 * .3) % 1, 1 if k % 2 else -1
+                far, v = 60 + 250 * u, box[1] + 3 + (k // 2 * 25 + k % 2 * 11) % (box[3] - 6)
+                long = 14 + int(46 * u)
+                c.rect(round(mid + side * far - (long if side < 0 else 0)), v, long, 2 + k % 2,
+                       ("#FFFFFF", "#FFF3A0", "#C8F6FF")[k % 3])
+            for k in range(2):                          # shock waves
+                u = since * 2.2 - k * .5
+                u = u if u < 1 else (u + k * .5) % 1
+                if u > 0:
+                    a, thick = round(80 + 230 * u), max(2, round(8 * (1 - u)))
+                    for side in (-1, 1):
+                        for v in range(0, box[3], 6):       # (round, as a wave is)
+                            bent = round(26 * (2 * (v + 3) / box[3] - 1) ** 2)
+                            c.rect(mid + side * (a - bent) - thick // 2, box[1] + v, thick, 6, "#FFFFFF")
+                        glow(c, mid + side * a, up, WHITE, 1 - u * .6)
+            c.unclip()
+            for a in range(-90, 91, 30):
+                glow(c, mid + a, up, WHITE, .75 + .25 * math.sin(t * 20 + a))
+            shake = round(3 * math.sin(t * 55) * max(.35, 1 - since * 2))
+        else:
+            for k in range(14):
+                u, side = (t * .75 + k / 14) % 1, 1 if k % 2 else -1
+                far = 215 - 135 * u * u
+                a, b = mid + side * far, up + math.sin(k * 2.4 + u * 5) * 20 * (1 - u)
+                glow(c, a, b, GOLD if side > 0 else LIME, .35 + .6 * u, True)
+                c.rect(round(a) - 1, round(b) - 1, 3, 3, "#FFFFFF")
+            for side in (-1, 1):
+                glow(c, mid + side * 70, up, CYAN, .5 + .4 * math.sin(t * 4))
+        for side, a in ((-1, left), (1, right)):
+            glow(c, a, up, GOLD if side > 0 else LIME, 1 if down else .6 + .25 * math.sin(t * 3 + side))
+        beat = .13 * abs(math.sin(t * 16)) if down else .05 * math.sin(t * 4)
+        a, b = round(66 * (1 + beat)), round(60 * (1 + beat if down else 1 - beat))
+        c.image("em.s", (0, 0, 22, 20), left - a // 2 - shake, round(up - b / 2 + (0 if down else 1.5 * math.sin(t * 2))), a, b)
+        a, b = (a, b) if down else (66, 60)
+        c.image("em.z", (0, 0, 22, 20), right - a // 2 + shake, round(up - b / 2 + (0 if down else 1.5 * math.sin(t * 2 + 2))), a, b)
+        ui.big(c, mid + shake, up - 27 - (abs(shake) if down else 0), "Play", "g", 3)
+    c.on_top(moves)

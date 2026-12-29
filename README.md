@@ -58,7 +58,7 @@ Store's installed, take the port's two out of `roms/ports`.
 - The status line turns **gold** for what a hotkey does: about 3 seconds for a state, a slot or a screenshot, and for as
   long as it lasts when you rewind, fast forward or pause. RetroArch's own words over the game are off, and with them
   the FPS counter and the chat there (Settings, Top screen messages brings them back from the next start).
-- The battery and the settings are at the top of every tab. The battery is at the left, with a bolt while it charges; it turns orange at 20% and red at 10%.
+- The battery and the settings are at the top of every tab, and the battery is on the pages before a game too. It is at the left, with a bolt while it charges; it turns orange at 20% and red at 10%.
 - The colours are those of the game you are in: green in A Link to the Past, purple in Super Metroid.
 - Its **map** follows you, in both games, into dungeons and caves too: Link or Samus stands where you are, as they look
   in your game, chosen sprites, mail and suits too. Zoomed in, you are always in the middle. On Zelda's

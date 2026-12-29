@@ -470,7 +470,14 @@ class Painter:
                 at.x, at.y = round(x * k) + dx, round(top * k) + dy
                 part.x, part.y = round(sx * k), round(top * k) - by
                 part.w, part.h = round(sw * k), round((top + h) * k) - round(top * k)
-                blit(four[min(3, int((move - by) * 4))], of, target, to)
+                pic = four[min(3, int((move - by) * 4))]
+                if part.y < 0:                          # (no more than there is of it)
+                    at.y -= part.y
+                    part.h += part.y
+                    part.y = 0
+                part.h = min(part.h, pic.contents.h - part.y)
+                if part.h > 0:
+                    blit(pic, of, target, to)
             elif kind == "i" and not op[1].startswith("bg."):
                 x, y = op[6], op[7]
                 at.x, at.y = a, b = round(x * k) + dx, round(y * k) + dy

@@ -4,6 +4,7 @@ import collections
 import hashlib
 import io
 import json
+import math
 import os
 import random
 import shutil
@@ -654,6 +655,42 @@ class TitleScreen(unittest.TestCase):
         a.above_due = 0
         a.draw_above()
         self.assertIsNone(a.above_due)
+
+    def test_one_dot_from_world_to_world(self):
+        places = [p[2] for p in title.TOUR]
+        self.assertEqual([p for p, q in zip(places, places[-1:] + places[:-1]) if p != q], [1, 0, 1, 2])
+        for a, b in zip(title.TOUR, title.TOUR[1:] + title.TOUR[:1]):
+            self.assertLess(math.dist(a[:2], b[:2]), 14)                # it never jumps
+
+    def test_the_battery_before_a_game(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        every = [app.Home(a), app.Settings(a), app.Look(a), app.Music(a), app.Emu(a), app.Keys(a), app.NewGame(a),
+                 app.Keyboard(a, "Find", "", print), app.Ask(a, "Delete it?", "", "Delete", print),
+                 app.Choose(a, "Link's sprite", [("Link %d" % i, i) for i in range(60)], 3, print)]
+        for s in every:
+            a.stack[1:] = [s]
+            for power in (None, (64, False)):
+                a.power, a.power_at = power, time.monotonic() + 99
+                a.draw()
+                for ops in (a.canvas.ops, a.above.over()):              # on both screens
+                    ops = [p for o in ops for p in (o[7] if o[0] == "s" else (o,))]
+                    self.assertEqual("64%" in [o[3] for o in ops if o[0] == "t"], bool(power), type(s).__name__)
+
+    def test_a_tap_on_play_goes_off(self):
+        a, r, room = screen()
+        a.game_up, a.emu.proc, r.play, a.missing, tapped = False, None, lambda: tapped.append(1), lambda: [], []
+        look = lambda: (a.draw(), [o for o in a.canvas.ops if o[0] == "g" and o[5] == "#FFD95A"])[1]
+        self.assertFalse(look())
+        a.pressed = "play"
+        self.assertTrue(look())
+        a.pressed, r.busy = None, "Building"
+        self.assertTrue(look())                                         # a short tap shows too
+        self.assertTrue(a.due)                                          # and it ends by itself
+        next(h for h in a.canvas.hits if h["key"] == "play")["fn"]()
+        self.assertFalse(tapped)                                        # not started twice
+        a.title.struck -= 1
+        self.assertFalse(look())
+        self.assertIn("Building", words(a))
 
     def test_an_even_pace(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
@@ -2937,7 +2974,7 @@ class Route(unittest.TestCase):
             ticks[0] += 1
             a.quit = ticks[0] > 12
             tick(0)
-        a.tick = one
+        a.tick, a.dirty = one, True
         real = main_.app.App, main_.device.Backend, main_.traceback.print_exc, main_.signal.signal
         main_.app.App, main_.device.Backend = lambda *k: a, lambda: type("B", (), {"close": lambda s: 0, "wake": 0})()
         main_.traceback.print_exc = main_.signal.signal = lambda *k: None

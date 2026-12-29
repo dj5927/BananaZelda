@@ -423,6 +423,29 @@ def menu_width(s):
     return sum(10 if ch == " " else _L["at"][ch][1] for ch in s)
 
 
+def big(c, x, y, s, tint="g", k=2):
+    """a word in the menu's own letters at k times their size, 18 high, about x"""
+    s = s.upper()
+    x, row = round(x - k * menu_width(s) / 2), _L["tints"].index(tint) * 18
+    for ch in s:
+        at, cw = _L["at"][ch]
+        c.image("letters", (at, row, cw + 2, 18), x, y, k * (cw + 2), k * 18)
+        x += k * cw
+
+
+def battery(c, x, y, percent, charging):
+    """84 by 36"""
+    color = GREEN if charging or percent > 20 else ORANGE if percent > 10 else RED
+    c.plate(x, y, 84, 36, c.th.panel)
+    c.rect(x + 8, y + 11, 24, 14, DIM, 3)
+    c.rect(x + 32, y + 15, 2, 6, DIM)
+    c.rect(x + 10, y + 13, 20, 10, BLACK, 1)
+    c.rect(x + 10, y + 13, 20 if charging else max(2, round(percent / 5)), 10, color, 1)
+    if charging:
+        c.glyph("bolt", x + 8, y + 10, 24, 16, BLACK)
+    c.mid(x + 78, y, 36, "%d%%" % percent, 13, INK if color == GREEN else color, 1, "r")
+
+
 # ---- icons -----------------------------------------------------------------
 
 with open(os.path.join(HERE, "data", "glyphs.json"), encoding="utf-8") as _f:
