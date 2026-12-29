@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws smz3/data/theme.pack: the title picture, the backdrops, the emblems and the menu letters.
+"""Draws smz3/data/theme.pack: the backdrops, the emblems and the menu letters.
 python3 tools/bake_theme.py [FOLDER for a look at them as PNGs]"""
 import math
 import os
@@ -14,7 +14,6 @@ from smz3 import mapmaker  # noqa: E402
 
 W, H = 320, 240             # shown at twice the size, as a Super Nintendo's picture would be
 BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
-rnd = random.Random(3)
 rgb = lambda s: tuple(int(s[i:i + 2], 16) for i in (1, 3, 5))
 mix = lambda a, b, t: tuple(round(p + (q - p) * t) for p, q in zip(a, b))
 near = lambda a, b, t: max(0.0, min(1.0, (t - a) / (b - a)))
@@ -30,21 +29,6 @@ def ramp(stops, t, x, y, steps=4):
     return rgb(stops[-1][1])
 
 
-def inside(p, a, b):
-    hit = False
-    for (x0, y0), (x1, y1) in zip(p, p[1:] + p[:1]):
-        if (y0 > b) != (y1 > b) and a < x0 + (b - y0) * (x1 - x0) / (y1 - y0):
-            hit = not hit
-    return hit
-
-
-def ridge(seed, base, high, step):
-    """a broken line of rocks or hills: x -> y"""
-    r = random.Random(seed)
-    at = [base - r.random() * high for _ in range(W // step + 3)]
-    return lambda x: at[x // step] + (at[x // step + 1] - at[x // step]) * (x % step) / step
-
-
 # ---- letters ---------------------------------------------------------------
 
 FONT = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'-.,/:!?&+", (
@@ -56,7 +40,8 @@ FONT = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'-.,/:!?&+", (
 WIDE = {"M": "7F7F060C067F7F", "W": "7F7F3018307F7F"}       # (these two would fill up)
 TINTS = {"z": ("#FFFFFF", "#7FE07A", "#06200E"), "s": ("#FFFFFF", "#C08BFF", "#1A0630"),
          "g": ("#FFF6C8", "#E8A92E", "#2A1804"), "k": ("#0B1116", "#0B1116", None),
-         "d": ("#A7B4AE", "#7F8F96", "#0B1116"), "r": ("#FFD0C4", "#F0604E", "#2A0606")}
+         "d": ("#A7B4AE", "#7F8F96", "#0B1116"), "r": ("#FFD0C4", "#F0604E", "#2A0606"),
+         "v": ("#FFE8CC", "#D9703A", "#220806")}
 
 
 def letters():
@@ -83,33 +68,6 @@ def letters():
     w, h = len(FONT) * 18, len(TINTS) * 18
     return (w, h, b"".join(bytes(px[x, y]) + b"\xff" if (x, y) in px else bytes(4) for y in range(h)
                            for x in range(w))), info
-
-
-LOGO = (((1, 0), (10, 0), (10, 3), (3, 3), (3, 4.5), (9, 4.5), (10, 5.5), (10, 11), (9, 12), (0, 12), (0, 9), (7, 9),
-         (7, 7.5), (1, 7.5), (0, 6.5), (0, 1)),
-        ((0, 12), (0, 0), (3, 0), (6, 5), (9, 0), (12, 0), (12, 12), (9, 12), (9, 5.6), (6, 10.4), (3, 5.6), (3, 12)),
-        ((0, 0), (10, 0), (10, 3), (4, 9), (10, 9), (10, 12), (0, 12), (0, 9), (6, 3), (0, 3)),
-        ((0, 0), (9, 0), (10, 1), (10, 5), (9, 6), (10, 7), (10, 11), (9, 12), (0, 12), (0, 9), (7, 9), (7, 7.5),
-         (2, 7.5), (2, 4.5), (7, 4.5), (7, 3), (0, 3)))
-
-
-def logo(px, x, y, s):
-    for n, p in enumerate(LOGO):
-        w = max(a for a, _ in p)
-        on = {(i, j) for i in range(int(w * s) + 1) for j in range(int(12 * s) + 1)
-              if inside(list(p), (i + .5) / s, (j + .5) / s)}
-        ink = [(0, "#F6E9FF"), (.45, "#C79BFF"), (.5, "#7A3FD0"), (1, "#E3A8FF")] if n < 2 else \
-            [(0, "#F4FFE0"), (.45, "#8CE878"), (.5, "#2E9A48"), (1, "#D8F08A")]
-        dark, rim = (rgb("#16042B"), rgb("#FFFFFF")) if n < 2 else (rgb("#03200E"), rgb("#FFFFFF"))
-        for a, b in on:
-            for i in range(-3, 4):
-                for j in range(-3, 6):
-                    if abs(i) + abs(j if j < 0 else max(0, j - 2)) < 4 and (a + i, b + j) not in on:
-                        px[x + a + i, y + b + j] = dark
-        for a, b in on:
-            edge = (a, b - 1) not in on or (a - 1, b) not in on
-            px[x + a, y + b] = rim if edge else ramp(ink, b / 12 / s, a, b, 5)
-        x += round((w + 1.2) * s)
 
 
 # ---- things ----------------------------------------------------------------
@@ -175,82 +133,6 @@ def flat(px):
 seam = lambda y: 160 + (H / 2 - y) * .28
 
 
-def title():
-    px = {}
-    rocks, far = ridge(5, 214, 34, 7), ridge(8, 196, 40, 11)
-    hills, woods = ridge(2, 196, 12, 40), ridge(9, 222, 10, 9)
-    for y in range(H):
-        for x in range(W):
-            if x < seam(y):
-                c = ramp([(0, "#0C0418"), (.35, "#2A0F4E"), (.62, "#6A2A9C"), (.82, "#D06AC8")], y / H, x, y)
-            else:
-                c = ramp([(0, "#03120A"), (.35, "#0A3A24"), (.62, "#2E8A48"), (.82, "#D6E87A")], y / H, x, y)
-            px[x, y] = c
-    for _ in range(110):
-        x, y = rnd.randrange(W), rnd.randrange(150)
-        px[x, y] = mix(px[x, y], (255, 255, 255), rnd.choice((.4, .7, 1)))
-    # Zebes
-    for y in range(H):
-        for x in range(150):
-            d = math.hypot(x - 66, y - 158) / 46
-            if d < 1:
-                lit = max(0, 1 - math.hypot(x - 50, y - 138) / 74)
-                lit += .1 * math.sin(y / 3.1 + math.sin(x / 9) * 2)
-                for a, b, r in ((50, 142, 9), (78, 150, 6), (60, 164, 5), (86, 134, 4)):
-                    q = math.hypot(x - a, y - b) / r
-                    lit += -.2 if q < .8 else .16 if q < 1.1 else 0
-                px[x, y] = ramp([(0, "#1A0833"), (.35, "#4E1F86"), (.7, "#A24FD0"), (1, "#F2B0F0")], lit, x, y)
-            elif d < 1.13:
-                px[x, y] = mix(px[x, y], rgb("#E08CFF"), (1.13 - d) * 3)
-    # the light behind the castle
-    tx, ty = 240, 122
-    for y in range(H):
-        for x in range(int(seam(y)) + 1, W):
-            d = math.hypot(x - tx - 24, y - ty - 24)
-            ray = .5 + .5 * math.cos(math.atan2(y - ty - 24, x - tx - 24) * 14)
-            k = max(0, 1 - d / 92) * (.35 + .5 * (ray > .55))
-            px[x, y] = mix(px[x, y], rgb("#FFF2A0"), int(k * 6 + BAYER[y & 3][x & 3] / 16) / 6)
-    px.update(shift(triforce(48, 42), tx, ty - 6))
-
-    def keep(x, y, w, h, roof=0):
-        for b in range(int(y), 215):
-            for a in range(x, x + w):
-                if b < y + h and a > seam(b):
-                    edge = a == x or b == y
-                    px[a, b] = rgb("#2C6A40" if edge else "#0B2E1A")
-        for a in range(x, x + w, 4):                # battlements
-            for k in range(2):
-                for j in range(1, 4):
-                    if not roof and a + k < x + w:
-                        px[a + k, y - j] = rgb("#0B2E1A")
-        for j in range(roof):
-            for a in range(int(w / 2 * (1 - j / roof)) + 1):
-                for q in (x + w // 2 - a, x + w // 2 + a - 1):
-                    px[q, y - 1 - j] = rgb("#3E8A50" if q < x + w // 2 - a + 1 and a else "#0F3A22")
-        for b in range(int(y) + 7, int(y + h) - 6, 11):
-            for j in range(3):
-                px[x + w // 2, b + j] = rgb("#FFE27A")
-    for t in ((224, 164, 14, 40, 14), (290, 164, 14, 40, 14), (238, 176, 52, 30, 0), (250, 158, 28, 30, 0),
-              (257, 150, 14, 20, 18)):
-        keep(*t)
-    for y in range(H):
-        for x in range(W):
-            if x < seam(y):
-                if y > rocks(x):
-                    px[x, y] = rgb("#7A3FB0") if y < rocks(x) + 1.4 else \
-                        ramp([(0, "#2A1048"), (1, "#0C0416")], near(rocks(x), H, y), x, y)
-                elif y > far(x):
-                    px[x, y] = rgb("#8A4FC0") if y < far(x) + 1 else rgb("#4A1F78")
-            else:
-                if y > woods(x) - 5 * abs(math.sin(x / 4.3)):
-                    px[x, y] = ramp([(0, "#0F4A28"), (.4, "#07281A"), (1, "#03120A")], near(205, H, y), x, y)
-                elif y > hills(x):
-                    px[x, y] = ramp([(0, "#5FBF5A"), (1, "#1A6A38")], near(hills(x), 222, y), x, y)
-    glow(px, 1)
-    logo(px, 41, 30, 5.2)
-    return flat(px)
-
-
 def glow(px, k):
     """the border between the two worlds"""
     for y in range(H):
@@ -262,18 +144,20 @@ def glow(px, k):
             px[x, y] = mix(px[x, y], (255, 255, 255) if d < 1.1 else rgb("#D79CFF" if x < s else "#B8FF9A"), v)
 
 
-def zelda():
-    """woven like the wall of a palace, a small triforce in every other lozenge"""
+def zelda(top="#0D2E1A", middle="#0A2415", low="#05140B", line="#4FA860", sign="#8FD070", over=False):
+    """woven like the wall of a palace, a small triforce in every other lozenge; over: they stand on their heads"""
     px, tri = {}, triforce(9, 8)
+    if over:
+        tri = {(x, 7 - y): c for (x, y), c in tri.items()}
     for y in range(H):
         for x in range(W):
-            c = ramp([(0, "#0D2E1A"), (.5, "#0A2415"), (1, "#05140B")], y / H, x, y)
+            c = ramp([(0, top), (.5, middle), (1, low)], y / H, x, y)
             a, b = (x + y) % 32, (x - y) % 32
             if a in (0, 1) or b in (0, 1):
-                c = mix(c, rgb("#4FA860"), .2 if a == 0 or b == 0 else .1)
+                c = mix(c, rgb(line), .2 if a == 0 or b == 0 else .1)
             i, j = (x + 4) % 32, (y + 20) % 32
             if (i, j) in tri:
-                c = mix(c, rgb("#8FD070"), .2)
+                c = mix(c, rgb(sign), .2)
             px[x, y] = c
     return px
 
@@ -306,8 +190,8 @@ def main():
     both = {(x, y): (s if x < seam(y) else z)[x, y] for x, y in z}
     glow(both, .55)
     sheet, info = letters()
-    d = {"bg.title": title(), "bg.both": flat(both), "bg.z": flat(z), "bg.s": flat(s), "letters": sheet,
-         "metroid": outlined(shift(metroid(1), 1, 1), 42, 38, "#12042A"),
+    d = {"bg.both": flat(both), "bg.z": flat(z), "bg.s": flat(s),
+         "bg.d": flat(zelda("#21100F", "#160A0C", "#090406", "#A8503A", "#D98040", True)), "letters": sheet,
          "em.s": outlined(shift(metroid(.5), 1, 1), 22, 20, "#12042A"),
          "em.z": outlined(shift(triforce(20, 17), 1, 1), 22, 20, "#2A1804")}
     with open(os.path.join(ROOT, "smz3", "data", "theme.pack"), "wb") as f:

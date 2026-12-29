@@ -23,6 +23,8 @@ class Theme:
 
 ZELDA = Theme("z", "z", "bg.z", ("#17482A", "#0E2E1B"), ("#2F7A45", "#1C5230"), "#74C765", "#2F6B40", "#B6F26A",
               "#A9D1B2", "#6B9A78")
+DARK = Theme("z", "v", "bg.d", ("#33191A", "#1A0B0E"), ("#5C2B2A", "#37171A"), "#B45C42", "#54282A", "#F09050",
+             "#CBA99E", "#91706A")       # Zelda's in the Dark World
 METROID = Theme("s", "s", "bg.s", ("#38215F", "#22123F"), ("#6640A6", "#43277A"), "#A878F0", "#56378A", "#E0A2FF",
                 "#C6B2E6", "#8D76B4")
 BOTH = Theme("", "g", "bg.both", ("#22263A", "#141724"), ("#3A4060", "#262B42"), "#C9A045", "#4A5070", "#F0C545",
@@ -173,14 +175,14 @@ class Canvas:
             else:
                 self.rect(x + n, y + 2, w - 2 * n, 1, th.edge)
 
-    def frame(self, x, y, w, h, title="", right="", emblem=False):
+    def frame(self, x, y, w, h, title="", right="", emblem=False, fill=None, edge=None):
         """a window of the game's menu, with its name in the frame; what is in it starts 26 below with a title"""
         th = self.th
         n = 6 if th is not METROID else 12
         self.rect(x, y, w, h, BLACK, n)
-        self.rect(x + 1, y + 1, w - 2, h - 2, th.edge, n)
+        self.rect(x + 1, y + 1, w - 2, h - 2, edge or th.edge, n)
         self.rect(x + 3, y + 3, w - 6, h - 6, BLACK, n - 1)
-        self.rect(x + 4, y + 4, w - 8, h - 8, th.panel, n - 1)
+        self.rect(x + 4, y + 4, w - 8, h - 8, fill or th.panel, n - 1)
         if th is METROID:
             for a, b in ((x + 1, y + h // 2 - 9), (x + w - 5, y + h // 2 - 9)):
                 self.rect(a, b, 4, 18, th.lit)

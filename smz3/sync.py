@@ -12,7 +12,7 @@ import struct
 import threading
 import time
 
-from . import ending, game, logic, net, where
+from . import ending, game, logic, net, where, zebes
 
 POLL = 3.0          # seconds between looks at the session
 TICK = 0.25         # and at the game's memory
@@ -66,7 +66,10 @@ class Room:
         self.reach = None                   # logic.reach()'s: what they can get now, and after a boss
         self.player = None                  # logic.now()'s, for the ways there
         self.counted = None
-        self.crossing = None                # another world they are on their way to: "s", "z", "light" or "dark"; "": to none after all
+        self.crossing = None                # another world they are on their way to: "s", "z", "light", "dark" or, by
+        # elevator, the room they leave; "": to none after all
+        self.dark = False                   # Link is in the Dark World, or was when he was last seen
+        self.ride = None                    # the room they are leaving by its elevator
         self.about = None                   # (states loaded, the game, Zelda's world) when last looked
         self.credits = None                 # while they roll: this game's g["end"]
         self.mail = None
@@ -509,8 +512,13 @@ class Room:
             if self.watched:
                 self.moved()
 
-    def _cross(self, emu, side, world):
-        """tells when they leave for another world, by themselves: not by a state, a rewind or a new start"""
+    def _cross(self, emu, side, world, more=None):
+        """tells when they leave for another world or take an elevator, by themselves: not by a state, a rewind or a new
+        start. more: as where.ask() tells it"""
+        if side == "z" and more is not None and more != self.dark:
+            self.dark = more
+            self.changed()
+        ride, self.ride = self.ride, more if side == "s" else None
         was, now = self.about, [emu.loads, side, world]
         if "REWIND" in emu.held or time.monotonic() < emu.quiet_until or was and was[0] != emu.loads:
             self.crossing = ""              # (one that is shown is over, too)
@@ -520,6 +528,8 @@ class Room:
                     self.about = was[:3] + [side]
                     return
                 self.crossing = side
+            elif self.ride and not ride and self.ride in zebes.RIDES:
+                self.crossing = self.ride
             elif world is None:
                 now[2] = was[2]
             elif was[2] not in (None, world):

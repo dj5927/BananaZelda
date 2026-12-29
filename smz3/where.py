@@ -14,18 +14,24 @@ _caves = {}                         # cave room -> [(place, its cells)]
 _parts, _cells = {}, {}
 
 ASKS = (0x7E0010, 0x92), (0x7E010C, 3), (0x7E0998, 2), (0x7E079B, 9), (0x7E0AF6, 6)        # all that read() reads
+MORE = (0x7EF3CA, 1), (0x7E0E18, 1)     # and tell(): the Dark World's flag, what an elevator does
 
 
 def ask(emu, flag, tell=None):
     """read() with one question to the emulator; flag: where the save RAM says which game it is.
-    tell: hears it too, before anybody is in sight there, and which of Zelda's worlds is about: tell("z", 1)"""
+    tell: hears it too, before anybody is in sight there, and which of Zelda's worlds is about: tell("z", 1, whether
+    they are in the Dark World, or None); tell("s", None, the room they leave by its elevator, or None)"""
     parts = list(emu.sram_parts(flag, 2))
-    got = emu.read_all(parts + list(ASKS))
+    got = emu.read_all(parts + list(ASKS + MORE))
     game = b"".join(got[p] for p in parts)
     if tell and game in (b"\0\0", b"\xff\xff"):
-        b = got[ASKS[0]]
-        tell("s" if game[0] else "z", b[0x7A] >> 6 & 1 if not game[0] and b[0] in (0x09, 0x15) and not b[0x0B] and
-             b[0x7A] < 0x80 else None)
+        b, dark, lift = got[ASKS[0]], got[MORE[0]][0], got[MORE[1]][0]
+        if game[0]:
+            on = got[ASKS[2]] == b"\x08\0" and lift == 1
+            tell("s", None, struct.unpack_from("<H", got[ASKS[3]])[0] if on else None)
+        else:
+            out = b[0] in (0x09, 0x15) and not b[0x0B] and b[0x7A] < 0x80
+            tell("z", b[0x7A] >> 6 & 1 if out else None, bool(dark & 0x40) if b[0] in (0x07, 0x09, 0x0B) else None)
     return None if game[0] == ending.CREDITS else read(lambda at, n: got[at, n], game == b"\0\0")
 
 

@@ -24,6 +24,12 @@ LIFTS = (((0, 6, 12, "Crateria", 1), (1, 9, 0, "Green Brinstar", 1)),
          ((0, 17, 13, "Crateria", 0), (5, 20, 9, "Tourian", 1)),
          ((0, 52, 14, "Crateria", 1), (4, 34, 1, "Maridia", 1)),
          ((1, 41, 22, "Brinstar", 1), (2, 10, 1, "Norfair", 1)))
+# the elevators as rides: the room they leave, the one they come to, whether down, and what is there
+RIDES = {k: v for a, b, up, down in (
+    (0x9938, 0x9AD9, "Crateria", "Green Brinstar"), (0x97B5, 0x9E9F, "Crateria", "Blue Brinstar"),
+    (0x962A, 0xA322, "Crateria", "Red Brinstar"), (0xA66A, 0xDAAE, "Crateria", "Tourian"),
+    (0x94CC, 0xD30B, "Crateria", "Maridia"), (0xA6A1, 0xA7DE, "Brinstar", "Norfair"),
+    (0xAF3F, 0xB236, "Norfair", "Lower Norfair")) for k, v in ((a, (b, True, down)), (b, (a, False, up)))}
 BOSSES = (("kraid", 1, 56, 20), ("phantoon", 3, 19, 20), ("draygon", 4, 40, 11), ("ridley", 2, 23, 18))
 
 _blast = lambda h: h("morph") and (h("bombs") or h("pb"))

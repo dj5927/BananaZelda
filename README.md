@@ -49,7 +49,9 @@ Store's installed, take the port's two out of `roms/ports`.
 - On either game's game over screen and where you choose a start, the map is gray; tap it to look at it all the same.
 - When you find an item, get one or send one, a **banner** with it runs across the touch screen (Settings, Item fanfare).
 - On the way to another world a **tunnel** fills the touch screen: between the two games, and between the Light and the
-  Dark World (Settings, World effect).
+  Dark World. Metroid's elevators have a shaft that runs past, with the name of the area you come to (Settings, World
+  effect).
+- In the **Dark World** the app's colors get darker, too.
 - The arrow at the right end of the **row of buttons** slides it out of the way, and the maps get larger; it brings the
   row back too. The hotkeys go on working.
 - The battery is at the top left, with a bolt while it charges; it turns orange at 20% and red at 10%.
@@ -120,7 +122,7 @@ python3 tools/simulator.py --blank --find 5   # both screens in a browser, a toy
 python3 tests/test_companion.py 20            # offline tests and 20 s of random input
 python3 tests/test_device.py LIBDRM_HEADERS OUT   # the device's display code on a Mac, against stand-ins
 python3 tools/bake_maps.py Z3_ROM BUILT_ROM   # smz3/data/places.json; bake_glyphs.py: the icons
-python3 tools/bake_theme.py                   # the title picture, backdrops and menu letters
+python3 tools/bake_theme.py                   # the backdrops and menu letters; bake_title.py DRAWING: the title
 sh tools/package.sh                           # bananasmz3.zip, the port
 python3 tools/store.py                        # store/: the Store's zip, its catalog entry
 python3 tools/catalog.py                      # store/catalog.json: Banana OS's catalog and that entry

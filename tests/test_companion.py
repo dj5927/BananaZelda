@@ -866,6 +866,26 @@ class Play(unittest.TestCase):
         a._clock(time.monotonic())
         self.assertEqual((a.news_text, a.party), ("You found Bow", None))
 
+    def test_the_dark_worlds_colours(self):
+        a, r, room = screen()
+        room.where, room.dark = {"g": "z", "w": 1, "x": 9, "y": 9}, True
+        room.g["side"] = room._side = "z"
+        a.tick(0)
+        self.assertIs(a.hyrule, ui.DARK)
+        a.voyage = voyage.Voyage("light", time.monotonic())             # on the way back it stays until it is covered
+        room.where = room.dark = None
+        a.tick(0)
+        self.assertIs(a.hyrule, ui.DARK)
+        a.voyage.began -= 1
+        a.tick(0)
+        self.assertIs(a.hyrule, ui.ZELDA)
+        a.voyage, room.dark = None, True
+        a.tick(0)
+        self.assertIs(a.hyrule, ui.DARK)
+        room.g["side"] = room._side = "s"                               # in Metroid there is none
+        a.tick(0)
+        self.assertIs(a.hyrule, ui.ZELDA)
+
     def test_crossing_to_another_world(self):
         a, r, room = screen()
         emu_ = type("E", (), {"loads": 0, "held": set(), "quiet_until": 0})()
@@ -895,6 +915,25 @@ class Play(unittest.TestCase):
         emu_.quiet_until = 0
         room.about = None                                               # a new start
         self.assertEqual(see(s, s), [])
+
+        def ride(*looks):
+            """the same in Metroid, by the room whose elevator leaves"""
+            out = []
+            for lift in looks:
+                room._cross(emu_, "s", None, lift)
+                out += [room.crossing] if room.crossing is not None else []
+                room.crossing = None
+            return out
+        self.assertEqual(ride(None, 0x9938, 0x9938, None, None), [0x9938])       # once a ride
+        self.assertEqual(ride(0x9AD9, None, 0x1234, None), [0x9AD9])             # (not one of an unknown room)
+        emu_.loads = 2
+        self.assertEqual(ride(0x9938, 0x9938), [""])                    # into the middle of one, by a state
+        for start, (to, down, name) in zebes.RIDES.items():
+            self.assertEqual(zebes.RIDES[to][:2], (start, not down))
+            self.assertTrue(voyage.Voyage(start, 0).there({"g": "s", "id": to}))
+            self.assertFalse(voyage.Voyage(start, 0).there({"g": "s", "id": start}))
+            self.assertFalse(voyage.Voyage(start, 0).there({"g": "z", "w": 0}))
+            self.assertIn(name, voyage.AREAS)
 
         over = lambda: [o for o in a.over if o[0] == "v"]
         spot = {"g": "s", "a": 0, "id": 0x91F8, "x": 23.2, "y": 5.1}
@@ -2200,7 +2239,24 @@ class Hints(unittest.TestCase):
             seen.append(r.hint)
         n = r.hint_of[1]
         self.assertEqual((len(set(seen)), len(seen), seen[0]), (n, n + 1, seen[-1]))        # all of them, then again
-        self.assertIn("Another hint", words(a))
+        self.assertIn("Get a hint", words(a))
+        self.assertTrue(all(h.step == 0 for h in seen))
+        for h in {h for h in seen if h.sure}:                       # all of that step is taken: on to the next
+            l = next(l for l in self.locs if (l["worldId"], l["locationId"]) == (h.world, h.place))
+            room.events[len(room.events)] = {"id": len(room.events), "type": net.ITEM_FOUND, "from": h.world, "to": h.owner,
+                                             "location": game.location_index(h.place), "item": l["itemId"]}
+        have = {"morph": 1, "mushroom": 1, "super": 5, "pb": 5, "missile": 5, "gloves": 1}
+        items = {"have": have, "done": {k[1] for k in hints.needed(self.locs, self.steps, self.states, self.worlds) if k[0] == 0
+                                        and hints.steps_of(self.locs, self.steps, self.worlds)[k] == 0}}
+        room.counted, room.reach = (items, []), logic.reach(room.rules, items)
+        look()["hint"]["fn"]()
+        self.assertGreater(r.hint.step, 0)
+        self.assertIn("Get a hint", words(a))
+        polled, room.poll_others = [], lambda: polled.append(1)
+        room.worlds = self.worlds + [dict(self.worlds[1], world=2, name="Third")]
+        look()["hint"]["fn"]()
+        self.assertEqual(polled, [1])                               # what the others found for each other counts too
+        room.worlds, r.hint = self.worlds, seen[0]
         self.assertFalse(r.spoiler_open)
         text = r.hint_words(seen[0])
         self.assertTrue(text.startswith("Hmm, TESTB should probably check out Eastern Palace"), text)

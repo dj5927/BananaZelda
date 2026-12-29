@@ -11,10 +11,11 @@ from . import emu as emu_mod
 from . import (
     battery, fanfare, game, hints, hotkeys, icons, logic, mapmaker, mapview, menus, names, net, players, qr, rom, summary, sync,
     ui, voyage, where)
-from .ui import (BLACK, BLUE, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED, W,
-                 ZELDA)
+from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED,
+                 W, ZELDA)
 
 NEWS = 3.0                  # seconds an item found shows on the status line
+SLATE = "#46525F", "#2A333D"     # what a hint is written on
 SLIDE = 0.28                # seconds the row of buttons takes to slide away
 HOLD = 0.5                  # seconds a finger rests on the map to pin a spot
 DPAD = {544: (0, -1), 545: (0, 1), 546: (-1, 0), 547: (1, 0)}
@@ -59,6 +60,7 @@ class App:
         self.note_text, self.note_until = "", 0     # an answer to a button, on the Play tab's status line
         self.news_text, self.news_until = "", 0     # and the items found, one after the other
         self.party = None                           # the one the fanfare is for, and since when
+        self.dark = False                   # the player is in the Dark World, as far as the panel shows it
         self.voyage = None                  # voyage.Voyage: the player is on the way to another world
         self.flashes = {}                   # a hotkey's button looks pressed until then
         self.due = None                     # when to draw again at the latest
@@ -75,9 +77,10 @@ class App:
         self.atlas = mapview.Atlas(self)
         backend.image("glyphs", *ui.glyph_sheet(), bottom=True)
         backend.image("veil", 1, 1, bytes((12, 15, 18, 205)), bottom=True)
-        with open(os.path.join(ui.HERE, "data", "theme.pack"), "rb") as f:
-            for name, p in mapmaker.unpack(f.read()).items():
-                backend.image(name, *p)
+        for pack in ("theme.pack", "title.pack"):
+            with open(os.path.join(ui.HERE, "data", pack), "rb") as f:
+                for name, p in mapmaker.unpack(f.read()).items():
+                    backend.image(name, *p)
         self.stack = [Home(self)]
         emulator.on_exit = lambda: self.post(self._game_ended)
         self.find_roms()
@@ -107,6 +110,11 @@ class App:
         t = max(self.now + seconds, (self.now // beat + 1) * beat)
         self.over_due = t if self.over_due is None else min(self.over_due, t)
 
+    @property
+    def hyrule(self):
+        """Zelda's colours: others while one is in its Dark World"""
+        return DARK if self.dark else ZELDA
+
     def theme(self):
         """the colours of the game one is in; both while there is none"""
         s, r = self.screen, self.room
@@ -116,11 +124,11 @@ class App:
             if not r or not r.seed or s.page == 0 and not self.game_up:
                 return BOTH
             if s.page == 0:
-                return METROID if s.map.view == "s" else ZELDA
+                return METROID if s.map.view == "s" else self.hyrule
             if s.page == 1 and s.view < 2:
-                return METROID if s.view else ZELDA
+                return METROID if s.view else self.hyrule
         if r and r.side:
-            return METROID if r.side == "s" else ZELDA
+            return METROID if r.side == "s" else self.hyrule
         return self.menu
 
     def set(self, key, value):
@@ -213,10 +221,10 @@ class App:
                 self.voyage, self.dirty = voyage.Voyage(to, now), True
         if self.voyage and not self.game_up:
             self.voyage, self.dirty = None, True
-        elif self.voyage and r and r.where:
-            kind = self.voyage.kind
-            if kind == r.where["g"] or kind == {0: "light", 1: "dark"}.get(r.where.get("w")):
-                self.voyage.arrive(now)
+        elif self.voyage and r and r.where and self.voyage.there(r.where):
+            self.voyage.arrive(now)
+        if not self.voyage or self.voyage.covers(now) or self.voyage.ends:
+            self.dark = bool(self.game_up and r and r.side == "z" and r.dark)      # (not before it is out of sight)
         if self.due is not None and now >= self.due:
             self.due, self.dirty = None, True
         ends = list(self.flashes.values()) + [t for t in (self.due, self.over_due) if t is not None]
@@ -1000,13 +1008,8 @@ class Home(Screen):
                         code=True))
 
     def top(self, c):
-        c.image("bg.title", (0, 0, W // 2, H // 2), 0, 0, W, H)
-        c.menu(320, 28, "Banana", "g", "c")
-        c.menu(81, 200, "Super Metroid", "s")               # (from the S on, and up to the 3)
-        c.menu(557, 200, "Link to the Past", "z", "r")
-        up = (0, 1, 3, 4, 3, 1)[int(time.monotonic() / 0.35) % 6] * 2
-        c.image("metroid", (0, 0, 42, 38), 214, 222 + up, 84, 76)
-        self.app.again(0.35)
+        c.image("bg.title", (0, 0, W, H), 0, 0, W, H)
+        c.menu(554, 300, "Banana", "g", "c")                # (above the drawing's own SMZ3)
         miss = self.app.missing()
         for i, (th, n) in enumerate(((METROID, "Super Metroid"), (ZELDA, "A Link to the Past"))):
             ok = n not in miss
@@ -1678,7 +1681,7 @@ class RoomScreen(Screen):
         a, m = self.app, self.map
         m.done = (self.room.items or {}).get("done", set())
         for i, (v, name) in enumerate((("z", "Zelda"), ("s", "Metroid"))):
-            c.th = METROID if i else ZELDA
+            c.th = METROID if i else self.app.hyrule
             c.chip("view:" + v, 12 + i * 88, 50, 84, 36, name, m.view == v, 15)
             c.hit("view:" + v, 12 + i * 88, 50, 84, 36, lambda v=v: m.game(v))
         c.th = self.app.theme()
@@ -1905,7 +1908,7 @@ class RoomScreen(Screen):
                    if w["world"] == r.world)
         x = 12
         for i, n in enumerate(("Zelda", "Metroid", "Summary", "Checks", "Keys")[:5 if keys else 4]):
-            c.th = (ZELDA, METROID)[i] if i < 2 else BOTH       # (the others are about both games)
+            c.th = (a.hyrule, METROID)[i] if i < 2 else BOTH       # (the others are about both games)
             w = (72, 84, 92, 80, 60)[i]
             c.chip("view:%d" % i, x, 6, w, 38, n, self.view == i, 15)
             c.hit("view:%d" % i, x, 6, w, 38, lambda i=i: self.set_view(i))
@@ -1940,7 +1943,7 @@ class RoomScreen(Screen):
             c.th = a.theme()
         elif not self.area:
             rows = []
-            for th, name, metroid in ((ZELDA, "A Link to the Past", False), (METROID, "Super Metroid", True)):
+            for th, name, metroid in ((a.hyrule, "A Link to the Past", False), (METROID, "Super Metroid", True)):
                 part = [n for n in game.AREA_ORDER if (game.AREAS[n][0] < 256) == metroid]
                 ids = [i for n in part for i in game.AREAS[n]]
                 rows += [(th, name, ids, True)] + [(th, n, game.AREAS[n], False) for n in part]
@@ -1960,7 +1963,7 @@ class RoomScreen(Screen):
             self.list(c, "areas", 52, 370, len(rows), 50, draw)
         else:
             ids = game.AREAS[self.area]
-            c.th = METROID if ids[0] < 256 else ZELDA
+            c.th = METROID if ids[0] < 256 else a.hyrule
             c.button("area", 12, 50, 150, 40, "All areas", lambda: self.set_area(None), size=16)
             c.menu(176, 61, self.area, c.th.tint)
             left = sorted(ids, key=lambda k: bool(it and k in it["done"]))
@@ -1988,7 +1991,7 @@ class RoomScreen(Screen):
         c.mid(22, 78, 28, "%d of %d found" % (n, of), 20, INK, 1)
         c.mid(W - 24, 78, 28, "%d%%" % (100 * n // of), 20, GOLD, 1, "r")
         bar(22, 108, W - 44, 8, n, of)
-        for c.th, title, x, w, wide, high, metroid in ((ZELDA, "Zelda", 6, 392, 2, 29, False),
+        for c.th, title, x, w, wide, high, metroid in ((self.app.hyrule, "Zelda", 6, 392, 2, 29, False),
                                                        (METROID, "Metroid", 404, W - 410, 1, 38, True)):
             names = [a for a in game.AREA_ORDER if (game.AREAS[a][0] < 256) == metroid]
             ids = [i for a in names for i in game.AREAS[a]]
@@ -2058,7 +2061,7 @@ class RoomScreen(Screen):
             e = ev[i]
             text, sub, color = self.describe(e)
             if e["type"] == net.ITEM_FOUND:             # in the colours of the item's game
-                c.th = METROID if e["item"] >= 0xB0 else ZELDA
+                c.th = METROID if e["item"] >= 0xB0 else a.hyrule
             mine = e["type"] == net.ITEM_FOUND and e["from"] == r.world and e["to"] != r.world
             c.row("e:%d" % e["id"], x, y, w, 60, text, sub="   ".join(s for s in sub if s), mark=color,
                   wait="" if e["type"] != net.ITEM_FOUND or e["confirmed"] else "On its way",
@@ -2127,6 +2130,11 @@ class RoomScreen(Screen):
             return
 
         def work():
+            if r.online and len(r.worlds) > 2:      # (what the others found for each other; else r.events has it all)
+                try:
+                    r.poll_others()
+                except (net.NetError, OSError):
+                    pass                            # (by what is known, then)
             events = {e["id"]: e for got in [*r.others.values(), r.events] for e in list(got.values())}
             items, received = counted
             can = r.reach[0] if r.reach else ()
@@ -2199,11 +2207,11 @@ class RoomScreen(Screen):
                        "can be finished in. Hide puts it away again.", 18, RED if self.spoiler_error else DIM)
             c.button("show", 36, max(y + 14, 176), 260, 56, "Asking samus.link" if self.spoiler_busy else
                      "Show the spoiler", self.get_spoiler, kind="main", off=self.spoiler_busy)
-            c.button("hint", 308, max(y + 14, 176), 296, 56, "Another hint" if self.hinted else "Get a hint",
-                     self.get_hint, kind="second", off=self.spoiler_busy)
+            c.button("hint", 308, max(y + 14, 176), 296, 56, "Get a hint", self.get_hint, kind="second",
+                     off=self.spoiler_busy)
             h = self.hint
             if h:
-                c.frame(12, 264, W - 24, 152)
+                c.frame(12, 264, W - 24, 152, fill=SLATE, edge="#A9B6C2")       # (in the button's silver)
                 text = h if isinstance(h, str) else self.hint_words(h)
                 size = next((n for n in (18, 17, 16) if len(ui.wrap(text, n, 0, W - 72)) <= 4), 15)
                 c.para(36, 282, W - 72, text, size, DIM)
@@ -2230,7 +2238,7 @@ class RoomScreen(Screen):
 
             def draw(i, x, y, w):
                 l = rows[i]
-                c.th = METROID if l["locationId"] < 256 else ZELDA
+                c.th = METROID if l["locationId"] < 256 else a.hyrule
                 c.row("s:%d" % i, x, y, w, 54, l["itemName"] + (" for " + self.owner(l["itemWorldId"]) if many else ""),
                       sub=l["locationName"] + (", in %s's world" % self.owner(l["worldId"]) if many else ""),
                       mark=c.th.edge, fn=lambda: self.show_place(l["worldId"], l["locationId"]))
@@ -2444,7 +2452,7 @@ class Settings(Rows):
             ("Item fanfare", "On" if a.settings["fanfare"] else "Off", lambda: self.switch("fanfare"),
              "A banner on this screen when an item comes or goes"),
             ("World effect", "On" if a.settings["voyage"] else "Off", lambda: self.switch("voyage"),
-             "A tunnel on this screen on the way to another world"),
+             "This screen shows the way to another world or area"),
             ("Trap warnings", "On" if a.settings["traps"] else "Off", lambda: self.switch("traps"),
              "Red on Metroid's map: you could get stuck")]
 
