@@ -95,11 +95,13 @@ Store's installed, take the port's two out of `roms/ports`.
   doesn't have it.
 - The bin beside a game on the main menu deletes its ROM and takes it off the list; saves and save states stay.
   **History** has every game you played, and rebuilds the ROM of a deleted one.
-- **Music** (Settings, Look and sound) plays MSU-1 packs from your card. Put each pack, unzipped, in a folder of its own in
-  `smz3/music`. It needs SMZ3's track numbers: Zelda's from 1, Metroid's from 101. The list says what a pack covers and
-  whether files are damaged; where it has no track, the game's own music plays. Seeds before version 11.3.2 can't play packs.
-  Save states from before a pack get what they lack for it; the originals are kept in the game's `states/before music`.
-  No music comes with the app.
+- **Music** (Settings, Look and sound) plays MSU-1 packs from your card. Copy a pack's zip into `smz3/music` and choose
+  **Install**, or put it there unzipped, in a folder of its own. (7z and rar files need a computer.) A pack can be for both
+  games, or take Zelda's music from one and Metroid's from another. Where a pack has no track, the game's own music plays.
+  SMZ3 numbers Zelda's tracks from 1 and Metroid's from 101; older packs, and those for Super Metroid alone, are recognised
+  and put right as they play, without changing their files. **Track numbers** on a pack's page changes that by hand.
+  Seeds before version 11.3.2 can't play packs. Save states from before a pack get what they lack for it; the originals are
+  kept in the game's `states/before music`. No music comes with the app.
 - Changes in **Look and sound** show from the next start; your save stays. A new sprite's colors may be
   wrong until you go into another area.
 

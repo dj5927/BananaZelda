@@ -19,7 +19,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, emu, ending, fanfare, game, hotkeys, hints, icons, logic, mapmaker, mapview, menus, music, names, net, players,
+    app, battery, device, emu, ending, fanfare, game, hotkeys, hints, icons, logic, mapmaker, mapview, menus, music, names, net, players,
     rom, route, store, sync, title, ui, voyage, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
@@ -364,8 +364,8 @@ class Music(unittest.TestCase):
         got, zips = music.packs(self.a.music_folder())
         self.assertEqual({p.name: p.says() for p in got}, {
             "Both": "Zelda and Metroid: 3 and 2 tracks, 1 damaged", "Zelda": "Only Zelda: 2 tracks", "Odd": "No tracks SMZ3 plays",
-            "loose": "Only Metroid: 1 tracks"})
-        self.assertEqual(zips, 1)
+            "loose": "Only Metroid: 1 track"})
+        self.assertEqual(zips, [("new.zip", 0, False)])
         self.assertEqual([music.label(p.key) for p in got], ["Both", "loose", "Odd", "Zelda"])
 
     def test_the_table(self):
@@ -438,23 +438,179 @@ class Music(unittest.TestCase):
         self.assertEqual(self.a.with_music(self.room, self.rom), self.rom)
         self.assertIn("save state", self.a.no_music)
 
+    def test_numbers_the_other_way_round(self):
+        for want, name, *ranges in (
+                (False, "x", (1, 35), (101, 131)), (False, "x", (1, 60), (101, 141)), (False, "x", (1, 35), (101, 141)),
+                (True, "x", (1, 31), (101, 134)), (True, "x", (1, 30), (101, 135)), (True, "x", (1, 41), (101, 160)),
+                (False, "alttp_msu", (1, 35)), (False, "Some Orchestra", (1, 35)), (True, "supermetroid_msu1", (1, 31)),
+                (True, "SM Redux/sm", (1, 31)), (False, "Super Metroid x Zelda", (1, 31)), (False, "smz3", (1, 31)),
+                (False, "Metroid", (101, 131)), (True, "Zelda", (101, 134)), (False, "Metroid", (1, 60)), (False, "x", (99, 100))):
+            files = [n for a, b in ranges for n in range(a, b)] + [99]
+            self.assertEqual(music.turned(files, name), want, (name, ranges))
+        self.pack("Old", [1, 30, 99, 101, 133])
+        old = music.packs(self.a.music_folder())[0][0]
+        self.assertEqual({n: os.path.basename(p) for n, p in old.tracks.items()},
+                         {101: "t-1.pcm", 130: "t-30.pcm", 99: "t-99.pcm", 1: "t-101.pcm", 33: "t-133.pcm"})
+        self.assertEqual((old.zelda, old.metroid), (2, 2))
+        self.assertFalse(music.packs(self.a.music_folder(), {"Old/t": False})[0][0].other)
+
+    def test_a_pack_for_each_game(self):
+        a = self.a
+        self.pack("One", [1, 2, 99, 101, 102])
+        self.pack("Super Metroid", [1, 3, 99])
+        a.use_music("One/t", "Super Metroid/t")
+        path = a.with_music(self.room, self.rom)
+        d = os.path.dirname(path)
+        led = {f: os.path.relpath(os.readlink(os.path.join(d, f)), a.music_folder()) for f in os.listdir(d) if f.endswith("pcm")}
+        self.assertEqual(led, {"SMZ3-x-1.pcm": "One/t-1.pcm", "SMZ3-x-2.pcm": "One/t-2.pcm", "SMZ3-x-99.pcm": "One/t-99.pcm",
+                               "SMZ3-x-101.pcm": "Super Metroid/t-1.pcm", "SMZ3-x-103.pcm": "Super Metroid/t-3.pcm"})
+        self.assertEqual(a.no_music, "")
+        a.use_music("", "Super Metroid/t")
+        d = os.path.dirname(a.with_music(self.room, self.rom))
+        self.assertEqual(sorted(f for f in os.listdir(d) if f.endswith("pcm")), ["SMZ3-x-%d.pcm" % n for n in (101, 103, 99)])
+        a.use_music("Gone/t", "Super Metroid/t")
+        self.assertNotEqual(a.with_music(self.room, self.rom), self.rom)
+        self.assertIn("Zelda's music pack isn't on the card", a.no_music)
+        a.use_music("One/t", "One/t")
+        self.assertIsNone(a.settings["music_m"])
+
+    def zip(self, name, files, **more):
+        path = os.path.join(self.a.music_folder(), name)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for f, d in files.items():
+                z.writestr(f, d)
+        return path
+
+    def test_unpacking(self):
+        folder, pcm = self.a.music_folder(), b"MSU1" + bytes(5000)
+        tree = lambda d: sorted(os.path.relpath(os.path.join(b, f), folder) for b, _, fs in os.walk(os.path.join(folder, d)) for f in fs)
+        self.zip("My: Pack.zip".replace(":", ""), {
+            "Set/x-1.pcm": pcm, "Set/x-101.pcm": pcm, "Set/x.msu": b"", "Set/credits.txt": b"by", "Set/game.sfc": b"rom",
+            "Set/._x-1.pcm": b"mac", "__MACOSX/Set/x-1.pcm": b"mac", "Set/run.exe": b"no"})
+        parts = []
+        self.assertTrue(music.unpack(folder, "My Pack.zip", parts.append))
+        self.assertEqual(tree("My Pack"), ["My Pack/" + f for f in ("credits.txt", "x-1.pcm", "x-101.pcm", "x.msu")])
+        self.assertEqual((parts[-1], parts), (1, sorted(parts)))
+        self.assertEqual(music.packs(folder)[1], [("My Pack.zip", os.path.getsize(folder + "/My Pack.zip"), True)])
+        self.assertRaisesRegex(music.PackError, "already", music.unpack, folder, "My Pack.zip")
+        self.zip("two.zip", {"All/A/t-1.pcm": pcm, "All/B/t-1.pcm": pcm, "All/read.txt": b"x"})
+        music.unpack(folder, "two.zip")
+        self.assertEqual(tree("two"), ["two/A/t-1.pcm", "two/B/t-1.pcm", "two/read.txt"])
+        self.zip("bad.zip", {"../../out/t-1.pcm": pcm, "/abs/t-2.pcm": pcm, "..\\..\\t-3.pcm": pcm, "a/C:evil?-4.pcm": pcm})
+        music.unpack(folder, "bad.zip")
+        self.assertEqual(len(tree("bad")), 4)
+        self.assertEqual(sorted(os.listdir(self.a.store.folder)), sorted({"SMZ3-x.sfc", "music"} | set(os.listdir(self.a.store.folder))))
+        self.assertFalse(os.path.exists(os.path.join(self.a.store.folder, "out")) or os.path.exists(os.path.join(folder, "t-3.pcm")))
+
+    def test_zips_that_do_not_work(self):
+        folder, pcm = self.a.music_folder(), b"MSU1" + random.Random(1).randbytes(300000)
+        good = open(self.zip("ok.zip", {"t-1.pcm": pcm, "t-2.pcm": pcm}), "rb").read()
+        locked = bytearray(good)
+        for sign, at in ((b"PK\3\4", 6), (b"PK\1\2", 8)):
+            i = locked.find(sign)
+            while i >= 0:
+                locked[i + at] |= 1
+                i = locked.find(sign, i + 4)
+        odd = good.replace(b"PK\1\2\x14\3\x14\0\0\0\x08", b"PK\1\2\x14\3\x14\0\0\0\x09")
+        broken = bytearray(good)
+        broken[100000] ^= 255
+        for name, d, says in (("cut", good[:200000], "damaged"), ("none", b"", "damaged"), ("broken", bytes(broken), "damaged"),
+                              ("locked", bytes(locked), "computer"), ("odd", odd, "computer")):
+            with open(os.path.join(folder, name + ".zip"), "wb") as f:
+                f.write(d)
+            self.assertRaisesRegex(music.PackError, says, music.unpack, folder, name + ".zip")
+        self.zip("words.zip", {"a.txt": b"x"})
+        self.assertRaisesRegex(music.PackError, "no MSU-1 music", music.unpack, folder, "words.zip")
+        self.zip("nest.zip", {"a.zip": b"x"})
+        self.assertRaisesRegex(music.PackError, "more zips", music.unpack, folder, "nest.zip")
+        self.assertRaisesRegex(music.PackError, "Only zips", music.unpack, folder, "a.7z")
+        free, music.shutil.disk_usage = shutil.disk_usage, lambda p: type("D", (), {"free": 1000})
+        try:
+            self.assertRaisesRegex(music.PackError, "needs", music.unpack, folder, "ok.zip")
+        finally:
+            music.shutil.disk_usage = free
+        self.assertFalse(music.unpack(folder, "ok.zip", stop=lambda: True))
+        self.assertEqual([d for d in os.listdir(folder) if os.path.isdir(os.path.join(folder, d))], [])     # never half a pack
+        os.makedirs(os.path.join(folder, ".x.part"))
+        music.tidy(folder)
+        self.assertFalse(os.path.exists(os.path.join(folder, ".x.part")))
+
+    def test_deleting(self):
+        folder = self.a.music_folder()
+        self.pack("Both", [1, 2])
+        self.pack("Both", [1], stem="other")
+        self.pack("Alone", [1])
+        self.pack("Mine", [1])
+        self.pack("Deep/In", [1])
+        for f in ("Alone/credits.txt", "Alone/t.msu", "Alone/.DS_Store", "Mine/photo.raw"):
+            open(os.path.join(folder, f), "wb").close()
+        self.pack("", [5], stem="loose")
+        got = {p.key: p for p in music.packs(folder)[0]}
+        self.assertEqual(music.size(folder, got["Both/t"]), 26)
+        for k in ("Both/t", "Alone/t", "Mine/t", "Deep/In/t", "/loose"):
+            music.delete(folder, got[k])
+        self.assertEqual({d: os.listdir(os.path.join(folder, d)) for d in os.listdir(folder)},
+                         {"Both": ["other-1.pcm"], "Mine": ["photo.raw"]})                  # (what isn't a pack's stays)
+
     def test_the_screen(self):
         a = self.a
         self.pack("Both", [1, 101])
         self.pack("Odd", [70])
         a.push(app.Music(a))
         a.tick(0)
-        self.assertIn("Zelda and Metroid: 1 and 1 tracks", words(a))
-        tap(a, "r:2")
-        self.assertEqual(a.settings["music"], "")                       # nothing in it to play
+        self.assertIn("Zelda and Metroid: 1 and 1 track", words(a))
         tap(a, "r:1")
-        self.assertEqual(a.settings["music"], "Both/t")
+        a.tick(0)
+        tap(a, "r:0")
+        self.assertEqual(a.chosen_music(), ("Both/t", "Both/t"))
+        tap(a, "r:1")                                                   # Zelda's off
+        self.assertEqual(a.chosen_music(), ("", "Both/t"))
+        self.assertEqual(app.Look(a).music(), "Both for Metroid")
+        tap(a, "r:3")                                                   # the numbers, and back
+        self.assertEqual(a.settings["music_ways"], {"Both/t": True})
+        tap(a, "r:3")
+        self.assertEqual(a.settings["music_ways"], {})
+        tap(a, "back")
+        tap(a, "r:2")
+        a.tick(0)
+        tap(a, "r:0")
+        self.assertEqual(a.chosen_music(), ("", "Both/t"))              # nothing in it to play
+        tap(a, "back")
         shutil.rmtree(os.path.join(a.music_folder(), "Both"))
         tap(a, "again")
         a.tick(0)
         self.assertIn("Not on the card now", words(a))
         tap(a, "r:0")
-        self.assertEqual(a.settings["music"], "")
+        self.assertEqual(a.chosen_music(), ("", ""))
+
+    def test_install_and_delete_on_the_screen(self):
+        a = self.a
+        path = self.zip("New.zip", {"t-1.pcm": b"MSU1" + bytes(9), "t-101.pcm": b"MSU1" + bytes(9)})
+        a.push(app.Music(a))
+        a.tick(0)
+        self.assertIn("Install", words(a))
+        tap(a, "r:1")
+        a.tick(0)
+        self.assertIn("New is installed", [o[3] for o in a.canvas.ops if o[0] == "t"] + [a.stack[-1].title])
+        self.assertTrue(os.path.exists(path))                           # (only once it is said)
+        tap(a, "yes")
+        a.tick(0)
+        self.assertFalse(os.path.exists(path))
+        tap(a, "r:1")
+        a.tick(0)
+        tap(a, "r:0")
+        a.built_music, a.emu.proc = a.chosen_music(), type("P", (), {"poll": lambda s: None})()
+        tap(a, "r:4")
+        self.assertIsInstance(a.stack[-1], app.OnePack)                 # it is playing
+        a.emu.proc = None
+        tap(a, "r:4")
+        tap(a, "no")
+        self.assertTrue(os.path.exists(os.path.join(a.music_folder(), "New")))
+        tap(a, "r:4")
+        tap(a, "yes")
+        a.tick(0)
+        self.assertEqual((os.listdir(a.music_folder()), a.chosen_music()), ([], ("", "")))
+        self.assertIsInstance(a.stack[-1], app.Music)
 
 
 class TitleScreen(unittest.TestCase):
@@ -498,6 +654,47 @@ class TitleScreen(unittest.TestCase):
         a.above_due = 0
         a.draw_above()
         self.assertIsNone(a.above_due)
+
+    def test_an_even_pace(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.tick(0)
+        a.above_calm = a.now
+        for cost, beats in ((.004, 2), (.02, 2), (.03, 3), (.028, 3), (.06, 5), (1, 12)):       # (at 60 a second)
+            a.backend.beat = lambda: (100.0, 1 / 60)
+            a.above_cost = cost
+            a._next_above()
+            self.assertEqual(a.above_beats, beats, cost)
+            self.assertAlmostEqual(a.above_at, 100 + beats / 60)
+            self.assertLess(100, a.above_due)
+            if cost < .1:
+                self.assertLess(a.above_due + cost, a.above_at)             # done in time
+        a.above_cost = .004
+        a._next_above()
+        self.assertEqual(a.above_beats, 12)                                 # not back at once
+        a.now += 4
+        a._next_above()
+        self.assertEqual(a.above_beats, 1)
+
+    def test_when_the_panel_shows_it(self):
+        out, into = os.pipe()
+        d, p = object.__new__(device.Display), device.Panel()
+        d.fd, d.panels, d.waited = out, [p], 0
+        p.crtc, p.every, p.flying, p.at, p.sent = 71, 1 / 60, True, 0, 0
+        now = time.monotonic()
+        os.write(into, struct.pack("=IIQIIII", 2, 32, 71, int(now), int(now % 1 * 1e6), 5, 71))
+        d._landed(p)
+        self.assertFalse(p.flying)
+        self.assertAlmostEqual(p.at, now, 4)
+        for sent, seen in ((.004, 1), (.0167, 2), (.04, 3)):
+            p.sent = p.at + sent
+            self.assertAlmostEqual(d.beat(p)[0], p.at + seen / 60, 4)
+        p.sent = p.at + 50                      # long ago: beats of our own, never one that has been
+        self.assertTrue(0 <= d.beat(p)[0] - p.sent <= 1 / 60)
+        os.close(out), os.close(into)
+
+    def test_it_stays_off_the_border(self):
+        for x, y, w, h in (title.HYRULE, title.ZEBES, title.RIBBON, title.LOGO):
+            self.assertTrue(x > 40 and y - 4 > 2 * title.EDGE and x + w < ui.W - 40 and y + h + 4 < 406, (x, y, w, h))
 
 
 class Play(unittest.TestCase):

@@ -21,6 +21,7 @@ def folders():
 
 def main():
     data = os.environ.get("SMZ3_DATA", "/data/smz3")
+    sys.setswitchinterval(0.001)        # what draws waits less for the threads that load and listen
     keep = store.Store(data)
     try:
         backend = device.Backend()

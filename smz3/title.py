@@ -8,7 +8,8 @@ from . import ui
 from .ui import BLACK, H, METROID, W, ZELDA
 
 # where the drawing's parts are, on the screen and in tools/bake_title.py: x, y, w, h
-HYRULE, ZEBES, RIBBON, LOGO = (100, 0, 440, 170), (30, 112, 284, 312), (313, 126, 200, 250), (505, 312, 100, 74)
+HYRULE, ZEBES, RIBBON, LOGO = (128, 27, 381, 146), (68, 122, 246, 270), (312, 134, 174, 217), (478, 295, 87, 65)
+ASIDE = 18                      # the logo stands further to the right than in the drawing
 EDGE = 11                       # the border's width
 CORNER = 22
 GLOWS = ("gold", "purple", "cyan", "white", "lime")
@@ -18,11 +19,16 @@ NAMES = "Super Metroid", "A Link to the Past"        # as app.missing() says the
 SCAN = 1.9                      # seconds a look for a game takes at least
 STARS = [(r.random() * W, r.random() * (H - 30) + 14, r.choice((1, 1, 2)), r.random() * 7)
          for r in [random.Random(7)] for _ in range(54)]
-KNOTS = ((425, 137), (445, 170), (455, 205), (441, 243), (405, 262), (379, 240), (393, 212), (440, 203), (480, 224),
-         (502, 270), (482, 318), (440, 348), (390, 357), (340, 345), (290, 322), (240, 302), (205, 303), (187, 330),
-         (183, 384))
-WATER = ((298, 148), (322, 151), (343, 143), (366, 135), (392, 130), (358, 126), (333, 135), (382, 141), (310, 141))
+KNOTS = ((409, 144), (426, 173), (435, 203), (423, 236), (392, 252), (370, 233), (382, 209), (422, 201),
+         (457, 219), (476, 259), (458, 300), (422, 326), (379, 334), (336, 324), (293, 304), (250, 287),
+         (219, 287), (204, 311), (201, 357))
+WATER = ((300, 154), (320, 156), (339, 149), (358, 143), (381, 138), (351, 135), (330, 143), (372, 148), (310, 148))
 AROUND = 2 * (W + H - 2 * EDGE)
+
+
+LAMPS = [([(34 + n * 24, 5, 9, 3), (34 + n * 24, H - EDGE + 5, 9, 3)] if n < 12 else []) + [(5, 36 + n * 25, 3, 9)]
+         for n in range(17)]
+GEMS = [[(336 + n * 23, 3), (336 + n * 23, H - EDGE + 3)] for n in range(13)] + [[(W - EDGE + 1, 26 + n * 23)] for n in range(19)]
 
 
 def _curve(knots, steps=10):
@@ -110,9 +116,12 @@ class Title:
         self.app = app
         self.version = version()
         self.checks = [Check(0), Check(1)]
-        self.born = time.monotonic()
+        self.born = self.last = time.monotonic()
+        self.stars, self.turn = [None] * len(STARS), 0
+        self.still = {}             # panels that don't change any more: drawn once
 
     def draw(self, c, now):
+        now = self.last = max(now, self.last)
         t = now - self.born
         missing = self.app.missing()
         for k in self.checks:
@@ -129,10 +138,13 @@ class Title:
 
     # -- the parts -------------------------------------------------------
 
-    @staticmethod
-    def sky(c, t):
-        for x, y, z, p in STARS:
-            c.rect(int((x - t * z * 3) % W), int(y), z, z, STAR[min(4, int(1.4 * z + 1.4 * (1 + math.sin(t * 2.2 + p)) / 2))])
+    def sky(self, c, t):
+        self.turn = (self.turn + 1) % 6
+        for n in range(self.turn, len(STARS), 6) if self.stars[-1] else range(len(STARS)):      # some at a time
+            x, y, z, p = STARS[n]
+            self.stars[n] = ("r", int((x - t * z * 3) % W), int(y), z, z,
+                             STAR[min(4, int(1.4 * z + 1.4 * (1 + math.sin(t * 2.2 + p)) / 2))], 0)
+        c.ops += self.stars
         q = t % 7 / .8
         if q < 1:
             c.image("t.shoot", (min(2, int(q * 3)) * 80, 0, 80, 36), int(600 - q * 260), int(24 + q * 110), 80, 36)
@@ -149,22 +161,20 @@ class Title:
                 continue
             for y in (EDGE, H - EDGE):
                 glow(c, i * (W - CORNER) + 11, y, GOLD if i else PURPLE, .4 + .3 * math.sin(t * 3 + y))
-        lamps = [(34 + n * 24, y, 9, 3, n) for n in range(12) for y in (5, H - EDGE + 5)] + \
-            [(5, 36 + n * 25, 3, 9, n) for n in range(17)] if power[0] else ()
-        for x, y, w, h, n in lamps:
+        for n in range(17) if power[0] else ():
             on = max(0, math.sin(t * 4 - n * .55)) ** 3
             if on > .12:
-                c.rect(x, y, w, h, LAMP[round(on * 4)])
-                if on > .6:
-                    glow(c, x + w / 2, y + h / 2, CYAN, on * .8, True)
-        gems = [(336 + n * 23, y, n) for n in range(13) for y in (3, H - EDGE + 3)] + \
-            [(W - EDGE + 1, 26 + n * 23, n + 13) for n in range(19)] if power[1] else ()
-        for x, y, n in gems:
+                for x, y, w, h in LAMPS[n]:
+                    c.rect(x, y, w, h, LAMP[round(on * 4)])
+                    if on > .6:
+                        glow(c, x + w / 2, y + h / 2, CYAN, on * .8, True)
+        for n in range(32) if power[1] else ():
             on = max(0, math.sin(t * 3 - n * .6)) ** 4
             if on > .12:
-                c.image("t.gem", (min(3, int(on * 4)) * 10, 0, 10, 6), x, y, 9, 5)
-                if on > .6:
-                    glow(c, x + 4, y + 3, GOLD, on * .7, True)
+                for x, y in GEMS[n]:
+                    c.image("t.gem", (min(3, int(on * 4)) * 10, 0, 10, 6), x, y, 10, 6)
+                    if on > .6:
+                        glow(c, x + 4, y + 3, GOLD, on * .7, True)
         if all(power):
             for d, color in ((t * 230, GOLD), (t * 230 + AROUND / 2, PURPLE)):
                 for k in range(7, -1, -1):
@@ -181,28 +191,29 @@ class Title:
             c.rect(W // 2 - 1, int(y - EDGE / 2), 2, EDGE, "#FFFFFF")
 
     def worlds(self, c, t, now):
-        up, low = round(4 * math.sin(t * 1.1)), round(4 * math.sin(t * 1.1 + 2.2))
-        sway = lambda y: round(up + (low - up) * ease((y - 135) / 165))
+        up, low = 4 * math.sin(t * 1.1), 4 * math.sin(t * 1.1 + 2.2)
+        sway = lambda y: round((up + (low - up) * ease((y - 143) / 142)) * 4) / 4
         x, y, w, h = RIBBON
         start = y - 5                                   # the ribbon gives: bands of it, each as far as its height asks
         while start < y + h + 5:
             by, end = sway(start), start + 1
             while end < y + h + 5 and sway(end) == by:
                 end += 1
-            a, b = max(y, start - by), min(y + h, end - by)
+            whole = math.floor(by)
+            a, b = max(y, start - whole), min(y + h, end - whole)
             if b > a:
-                c.image("t.ribbon", (0, a - y, w, b - a), x, a + by, w, b - a)
+                c.image("t.ribbon", (0, a - y, w, b - a), x, a + by, w, b - a, 2)
             start = end
         x, y, w, h = ZEBES
-        c.image("t.zebes", (0, 0, w, h), x, y + low, w, h, True)
-        c.image("t.door", (min(2, int(1.5 + 1.5 * math.sin(t * 3))) * 92, 0, 92, 92), 46, 201 + low, 92, 92, True)
+        c.image("t.zebes", (0, 0, w, h), x, y + low, w, h, 2)
+        c.image("t.door", (min(2, int(1.5 + 1.5 * math.sin(t * 3))) * 80, 0, 80, 80), 82, round(199 + low), 80, 80)
         x, y, w, h = HYRULE
-        c.image("t.hyrule", (0, 0, w, h), x, y + up, w, h, True)
+        c.image("t.hyrule", (0, 0, w, h), x, y + up, w, h, 2)
         for i, (x, y) in enumerate(WATER):
             u = (t * .35 + i / 9) % 1
             n = round(7 * math.sin(u * math.pi))
             if n > 2:
-                c.rect(int(x + u * 8), y + up, n, 1, "#BFEAFA")
+                c.rect(int(x + u * 8), round(y + up), n, 1, "#BFEAFA")
         spot = lambda u: PATH[int(max(0, min(1, u)) * (len(PATH) - 1))]
         for k in range(2):
             for color, u, way in ((GOLD, (t * .13 + k / 2) % 1, 1), (PURPLE, 1 - (t * .13 + k / 2 + .25) % 1, -1)):
@@ -218,17 +229,28 @@ class Title:
                     glow(c, x, y + sway(y), WHITE, .9 * (1 - n / 12))
 
     def logo(self, c, t):
-        by, (x, y, w, h) = round(1.5 * math.sin(t * 1.6)) - 14, LOGO
-        c.image("t.logo", (0, 0, w, h), x, y + by, w, h, True)
-        hop, x = int(t % 4 * 9), 554 - ui.menu_width("BANANA") / 2
+        by, (x, y, w, h) = 1.5 * math.sin(t * 1.6), LOGO
+        c.image("t.logo", (0, 0, w, h), x + ASIDE, y + by, w, h, 2)
+        by, mid = round(by), 520 + ASIDE
+        hop, x = int(t % 4 * 9), mid - ui.menu_width("BANANA") / 2
         for i, ch in enumerate("BANANA"):
-            c.menu(x, 300 + by - (4 if hop == i else 2 if hop == i + 1 else 0), ch, "g")
+            c.menu(x, 281 + by - (4 if hop == i else 2 if hop == i + 1 else 0), ch, "g")
             x += ui.menu_width(ch)
         if self.version:
-            c.menu(554, 378, "v" + self.version, "g", "c")
+            c.menu(mid, 363, "v" + self.version, "g", "c")
 
-    @staticmethod
-    def check(c, k, now, t):
+    def panel(self, c, x, y, w, h, key, draw):
+        """what draw(canvas) makes there, as one picture"""
+        op = self.still.get(key)
+        if not op:
+            more = ui.Canvas()
+            more.th = c.th
+            draw(more)
+            box = x - 1, y - 1, w + 2, h + 2
+            op = self.still[key] = ("s",) + box + box[:2] + (tuple(more.ops),)
+        c.ops.append(op)
+
+    def check(self, c, k, now, t):
         i, th = k.i, (METROID, ZELDA)[k.i]
         w, h, y = 296, 56, 406
         x = (18, 326)[i] + round((1 if i else -1) * (1 - leap((now - k.since - i * .12) / .5)) * 320)
@@ -237,11 +259,22 @@ class Title:
         if bad and u < .4:
             x += round(math.sin(u * 70) * 5 * (1 - u / .4))
         c.th = th
-        c.rect(x - 1, y - 1, w + 2, h + 2, BLACK, 4)
-        c.rect(x, y, w, h, "#FF7D6A" if bad else th.lit if u is not None else th.edge, 4)
-        c.rect(x + 2, y + 2, w - 4, h - 4, ("#4A1F24", "#1E0D12") if bad else th.panel, 3)
         name, tx, tint = ("Super Metroid", "Link to the Past")[i], x + 58, "sz"[i]
         em = "em." + tint
+        done = u is not None and u >= 1
+
+        def box(c):
+            c.rect(x - 1, y - 1, w + 2, h + 2, BLACK, 4)
+            c.rect(x, y, w, h, "#FF7D6A" if bad else th.lit if u is not None else th.edge, 4)
+            c.rect(x + 2, y + 2, w - 4, h - 4, ("#4A1F24", "#1E0D12") if bad else th.panel, 3)
+            if done:
+                c.menu(tx, y + 8, name, "d" if bad else tint)
+                if not bad:
+                    c.menu(tx, y + 31, "Ready", "g")
+        if x == (18, 326)[i]:
+            self.panel(c, x, y, w, h, (i, u is None, bad, done), box)
+        else:
+            box(c)
         if u is None:
             scan = (now - k.since - .5 - .35 * i) / SCAN
             if scan > 1:                                # (still looking: over it again and again)
@@ -265,7 +298,8 @@ class Title:
         if bad:
             c.image("t.em", (44 + i * 22, 0, 22, 20), x + 8, y + 8, 44, 40)
             c.menu(x + 30, y + 19, "?", "r", "c")
-            c.menu(tx, y + 8, name, "d")
+            if not done:
+                c.menu(tx, y + 8, name, "d")
             if int(u * 2.2) % 4 or u < .4:
                 c.menu(tx, y + 31, "Not found", "r")
         else:
@@ -285,9 +319,7 @@ class Title:
                     wave = max(0, min(1, (u - n * .035) / .3))
                     c.menu(at, round(y + 8 - 7 * math.sin(wave * math.pi)), ch, tint)
                     at += ui.menu_width(ch)
-            else:
-                c.menu(tx, y + 8, name, tint)
-            if u > .08:
+            if u > .08 and not done:
                 c.menu(tx, y + 31 - (0 if u > .22 else 3), "Ready", "g")
             if u < .5:
                 for n in range(18):

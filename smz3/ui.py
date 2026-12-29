@@ -141,7 +141,7 @@ def flat(ops):
 class Canvas:
     """ops: ("r", x, y, w, h, colour, notch), ("t", x, y, text, size, bold, colour), ("c", x, y, w, h) clip,
     ("u",) unclip, ("g", x, y, w, h, top colour, bottom colour, notch),
-    ("i", image, sx, sy, sw, sh, x, y, w, h, 1 to smooth it),
+    ("i", image, sx, sy, sw, sh, x, y, w, h, 1 to smooth it; 2: also between two pixels, where it drifts),
     ("v", x, y, w, h, across, down, pixels, whether they hide all) pixels made for this moment: blue green red alpha,
     ("s", x, y, w, h, x0, y0, ops) a sheet: ops for a box at x0, y0, drawn once and laid down at x, y
     hits: what a touch or the d-pad can reach"""

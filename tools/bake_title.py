@@ -12,7 +12,7 @@ from smz3 import title, ui
 
 W, H = 640, 480
 LEFT, TOP, RIGHT, BOTTOM = 330, 84, 1560, 1018      # what is drawn on
-SCALE, X, Y = 0.4545, 34, 1                         # and where it goes
+SCALE, X, Y = 0.392, 72, 27                         # and where it goes
 
 
 def sky():
@@ -58,11 +58,12 @@ def cut(art, box, whose):
 
 def part(x, y):
     """which of the drawing's parts a pixel belongs to"""
-    if x > 505 and y > 312:
+    x, y = LEFT + (x - X) / SCALE, TOP + (y - Y) / SCALE       # (in the drawing)
+    if x > 1366 and y > 768:
         return title.LOGO
-    if y < (108 + (x - 85) * .27 if x < 340 else 172 - (x - 340) * .36):
+    if y < (319 + (x - 442) * .27 if x < 1003 else 460 - (x - 1003) * .36):
         return title.HYRULE
-    return title.ZEBES if x <= 313 else title.RIBBON
+    return title.ZEBES if x <= 944 else title.RIBBON
 
 
 class Picture:
@@ -176,9 +177,9 @@ def main():
             for i in range(title.LEVELS):
                 halo(size, p, i * size, j * size, hexed(color), (i + 1) / title.LEVELS)
         out["t." + name] = p.done()
-    p = Picture(92 * 3, 92)
+    p = Picture(80 * 3, 80)
     for i in range(3):
-        halo(92, p, i * 92, 0, hexed("#4AA8FF"), .12 + .14 * i)
+        halo(80, p, i * 80, 0, hexed("#4AA8FF"), .12 + .14 * i)
     out["t.door"] = p.done()
     p = Picture(40, 6)
     for i in range(4):

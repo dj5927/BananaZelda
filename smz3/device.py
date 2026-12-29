@@ -5,6 +5,7 @@ import collections
 import ctypes as C
 import fcntl
 import glob
+import math
 import mmap
 import os
 import select
@@ -143,6 +144,8 @@ class Display:
                 pick = [m for m in modes if m.type & USERDEF] or [m for m in modes if m.type & PREFERRED] or modes
                 p.mode = ModeInfo.from_buffer_copy(pick[0])
                 p.w, p.h = p.mode.hdisplay, p.mode.vdisplay
+                rate = p.mode.clock * 1000 / max(1, p.mode.h[2] * p.mode.v[2])
+                p.every, p.at, p.sent = 1 / (rate if 40 < rate < 130 else 60), 0, 0
                 for e in range(k.count_encoders):
                     enc = d.drmModeGetEncoder(fd, k.encoders[e])
                     if not enc:
@@ -195,6 +198,9 @@ class Display:
                     for q in self.panels:
                         if q.crtc == who:
                             q.flying = False
+                            if size >= 28:
+                                sec, usec = struct.unpack_from("=II", d, at + 16)
+                                q.at = sec + usec / 1e6
                 if size < 16:
                     p.flying = False        # (not what a display says)
                     break
@@ -202,6 +208,11 @@ class Display:
             if len(d) < 16:
                 p.flying = False
         self.waited += time.monotonic() - start
+
+    def beat(self, p):
+        """p.at: when a picture reached the glass; the next ones do so whole beats later"""
+        known = p.at if 0 <= p.sent - p.at < 1 else 0       # (a display that doesn't say: beats of our own)
+        return known + math.ceil((p.sent - known) / p.every) * p.every, p.every
 
     def _light(self, p):
         p.flying = False
@@ -223,6 +234,7 @@ class Display:
             for y in range(p.h):
                 C.memmove(back["at"] + y * back["pitch"], pixels + y * pitch, row)
         p.front ^= 1
+        p.sent = time.monotonic()
         for _ in range(4):
             r = self.drm.drmModePageFlip(self.fd, p.crtc, back["fb"], int(self.tells), p.crtc)
             if r == 0:
@@ -333,8 +345,9 @@ class Painter:
     def __init__(self, w, h):
         self.linear = True
         self.smooth = collections.OrderedDict()     # pictures at another size: (name, part, w, h) -> surface
-        s = self.sdl = C.CDLL(os.environ.get("SMZ3_LIBSDL", "libSDL2-2.0.so.0"))
-        t = self.ttf = C.CDLL(os.environ.get("SMZ3_LIBTTF", "libSDL2_ttf-2.0.so.0"))
+        # PyDLL: with CDLL each of the many small calls lets the other threads in, and then waits for them
+        s = self.sdl = C.PyDLL(os.environ.get("SMZ3_LIBSDL", "libSDL2-2.0.so.0"))
+        t = self.ttf = C.PyDLL(os.environ.get("SMZ3_LIBTTF", "libSDL2_ttf-2.0.so.0"))
         S = P(Surface)
         for lib, name, res, args in (
                 (s, "SDL_CreateRGBSurfaceWithFormat", S, [u32, C.c_int, C.c_int, C.c_int, u32]),
@@ -363,6 +376,7 @@ class Painter:
         self.sheet = None           # the last sheet: (its ops, surface, w, h)
         self.copy = None            # the same with something on top, but where it is stale
         self.stale = self.covered = NOWHERE
+        self.swift = {}             # for _swift: (name, part, w, h) -> (surface, the part in it), and so on
         self.backs = {}             # backdrops at the panel's size, without alpha: quick to copy
 
     def _box(self, x, y, w, h):
@@ -409,9 +423,101 @@ class Painter:
             self.sheet = (None,) + self.sheet[1:]
         old = self.images.pop(name, None)
         if old:
+            self._forget()
             for k in [k for k in self.smooth if k[0] == name]:
                 self.sdl.SDL_FreeSurface(self.smooth.pop(k))
             self.sdl.SDL_FreeSurface(old[1])
+
+    def _forget(self):
+        for v in self.swift.values():
+            for s in v if isinstance(v, list) else ():      # (the others belong to someone else)
+                self.sdl.SDL_FreeSurface(s)
+        self.swift.clear()
+
+    def _between(self, name):
+        """a picture at the panel's size, moved by -3/8, -1/8, 1/8 and 3/8 of a pixel: what drifts slowly would tick
+        from pixel to pixel otherwise"""
+        pic = self.images[name][1]
+        w, h = round(pic.contents.w * self.k), round(pic.contents.h * self.k)
+        make = lambda h: self.sdl.SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, ARGB8888)
+        tall = make(h * 4)
+        out = [make(h) for _ in range(4)]
+        self.sdl.SDL_SoftStretchLinear(pic, C.byref(Rect(0, 0, pic.contents.w, pic.contents.h)), tall, None)
+        a, step = tall.contents.pixels, tall.contents.pitch
+        for n, s in enumerate(out):
+            b, pitch = s.contents.pixels, s.contents.pitch
+            for y in range(h):
+                C.memmove(b + y * pitch, a + (y * 4 + 3 - n) * step, w * 4)
+        self.sdl.SDL_FreeSurface(tall)
+        return out
+
+    def _swift(self, ops, whole):
+        """_draw for what moves all the time: as little as possible for each op, and it doesn't say what it touched"""
+        s, k, dx, dy, ready, clip = self.sdl, self.k, self.dx, self.dy, self.swift, whole
+        blit, fill, target, at, part = s.SDL_UpperBlit, s.SDL_FillRect, self.surface, Rect(), Rect()
+        to, of = C.byref(at), C.byref(part)
+        s.SDL_SetClipRect(target, None)
+        for op in ops:
+            kind = op[0]
+            if kind == "i" and op[10] == 2 and self.linear and op[1] in self.images:
+                _, name, sx, sy, sw, sh, x, y, w, h, _ = op
+                four = ready.get(name)
+                if not four:
+                    four = ready[name] = self._between(name)
+                top = int(y // 1)
+                move = (y - sy) * k + .5
+                by = int(move // 1)
+                at.x, at.y = round(x * k) + dx, round(top * k) + dy
+                part.x, part.y = round(sx * k), round(top * k) - by
+                part.w, part.h = round(sw * k), round((top + h) * k) - round(top * k)
+                blit(four[min(3, int((move - by) * 4))], of, target, to)
+            elif kind == "i" and not op[1].startswith("bg."):
+                x, y = op[6], op[7]
+                at.x, at.y = a, b = round(x * k) + dx, round(y * k) + dy
+                key = op[1:6], round((x + op[8]) * k) + dx - a, round((y + op[9]) * k) + dy - b, op[10]
+                have = ready.get(key)
+                if have is None:
+                    have = False
+                    if op[1] in self.images and key[1] > 0 and key[2] > 0:
+                        if key[1:3] == op[4:6]:
+                            have = self.images[op[1]][1], C.byref(Rect(*op[2:6]))
+                        elif self.linear and (op[10] or op[1] == "letters"):
+                            other = self._resized(op[1], op[2:6], key[1], key[2])
+                            have = (other, None) if other else False
+                    if len(ready) > 700:
+                        self._forget()
+                    if have and have[1]:                    # (_resized keeps its own, and may let go of them)
+                        ready[key] = have
+                if have:
+                    blit(have[0], have[1], target, to)
+                else:
+                    self._draw((op,), clip, False)
+            elif kind == "r" and not op[6]:
+                color = ready.get(op[5])
+                if color is None:
+                    color = ready[op[5]] = 0xFF000000 | int(op[5][1:], 16)
+                x, y = op[1], op[2]
+                at.x, at.y = a, b = round(x * k) + dx, round(y * k) + dy
+                at.w, at.h = round((x + op[3]) * k) + dx - a, round((y + op[4]) * k) + dy - b
+                fill(target, to, color)
+            elif kind == "s":
+                key = op[3:]
+                have = ready.get(key)
+                if have is None:
+                    pic = s.SDL_CreateRGBSurfaceWithFormat(0, round(op[3] * k), round(op[4] * k), 32, ARGB8888)
+                    self.surface, self.dx, self.dy = pic, -round(op[5] * k), -round(op[6] * k)
+                    try:
+                        self._draw(op[7], (0, 0, pic.contents.w, pic.contents.h), False)
+                    finally:
+                        self.surface, self.dx, self.dy = target, dx, dy
+                    have = ready[key] = [pic]
+                at.x, at.y = round(op[1] * k) + dx, round(op[2] * k) + dy
+                blit(have[0], None, target, to)
+            elif kind in "cu":
+                clip = _common(self._extent(op), whole) if kind == "c" else whole
+                s.SDL_SetClipRect(target, C.byref(Rect(clip[0], clip[1], max(0, clip[2] - clip[0]), max(0, clip[3] - clip[1]))))
+            else:
+                self._draw((op,), clip, False)
 
     def _resized(self, name, part, w, h):
         """a part of a picture at another size, without steps in it"""
@@ -501,8 +607,8 @@ class Painter:
             if area == was:
                 return area
 
-    def paint(self, ops, over=()):
-        """over: what lies on top and changes often; without the rest being drawn again"""
+    def paint(self, ops, over=(), swift=False):
+        """over: what lies on top and changes often; without the rest being drawn again. swift: all the time"""
         h, pitch = self.surface.contents.h, self.surface.contents.pitch
         whole = 0, 0, self.surface.contents.w, h
         if self.done is None or ops != self.done:
@@ -526,7 +632,11 @@ class Painter:
         self.stale = NOWHERE
         self.surface, self.copy = self.copy, self.surface
         try:
-            self.covered = _common(self._draw(over, whole, False), whole)
+            if swift:
+                self.covered = whole
+                self._swift(over, whole)
+            else:
+                self.covered = _common(self._draw(over, whole, False), whole)
         finally:
             self.surface, self.copy = self.copy, self.surface
         return self.copy.contents.pixels, pitch
@@ -881,8 +991,12 @@ class Backend:
         for n, ops, more in ((0, top, above), (1, bottom, over)):
             if ops is not None and (ops, more) != self.last[n]:
                 self.last[n] = ops, more
-                self.display.show(n, *self.painters[n].paint(ops, more))
+                self.display.show(n, *self.painters[n].paint(ops, more, n == 0))
         return self.display.waited - waited
+
+    def beat(self):
+        """-> (when the top panel shows, or will show, its last picture; the seconds between two of its pictures)"""
+        return self.display.beat(self.display.panels[0])
 
     def image(self, name, w, h, rgba, bottom=False):
         """bottom: only that panel shows it"""

@@ -1,6 +1,7 @@
 """BananaSMZ3: what is on screen, what a touch or a button does, and starting the game."""
 import hashlib
 import json
+import math
 import os
 import queue
 import threading
@@ -62,6 +63,7 @@ class App:
         self.voyage = None                  # voyage.Voyage: the player is on the way to another world
         self.hot = None                     # what a hotkey just did: (icon, words, until when it shows)
         self.slow = self.mute = False
+        self.unpacking = None       # the zip that is being unpacked: [name, how far, whether to stop]
         self.built_music, self.no_music = None, ""      # the pack chosen when the game started; why it has none
         self.built_look = None              # the look() the game that runs was built with
         self.flashes = {}                   # a hotkey's button looks pressed until then
@@ -86,6 +88,8 @@ class App:
         self.stack = [Home(self)]
         self.title = title.Title(self)
         self.above, self.above_due, self.above_cost = None, None, 0.02      # the top screen, when it moves again
+        self.above_calm = 0
+        self.above_at, self.above_beats = 0, 2      # when its next picture is seen, and how many of the panel's that is
         emulator.on_exit = lambda: self.post(self._game_ended)
         self.find_roms()
 
@@ -157,7 +161,7 @@ class App:
         def run():
             try:
                 r = fn()
-            except (net.NetError, rom.RomError, emu_mod.EmuError) as e:
+            except (net.NetError, rom.RomError, emu_mod.EmuError, music.PackError) as e:
                 text = str(e)
             except OSError as e:
                 text = "The card can't be written: %s" % (e.strerror or e)
@@ -329,13 +333,32 @@ class App:
         if self.game_up or not self.above or not self.above.tops:
             return
         start = self.now = time.monotonic()
+        if abs(self.above_at - start) < .2:
+            self.now = self.above_at            # (drawn as it is when it is seen: even steps, however long it takes)
         waited = self.backend.present(self.above.ops, None, (), self.above.over()) or 0
         self.above_cost += (time.monotonic() - start - waited - self.above_cost) / 8
         self._next_above()
 
     def _next_above(self):
-        """24 a second, fewer where that would take more than half of the time"""
-        self.above_due = self.now + max(1 / 24, min(.2, self.above_cost * 2)) if self.above and self.above.tops else None
+        """Each picture stays for as many of the panel's own as the one before, so that it moves evenly: for one or two,
+        or more where drawing would take over 80% of the time"""
+        self.above_due = None
+        if not self.above or not self.above.tops:
+            return
+        seen, every = self.backend.beat() if hasattr(self.backend, "beat") else (self.now, 1 / 60)
+        need = lambda cost: max(math.ceil(cost * 1.2 / every + .1), math.ceil(cost / every / .8))
+        beats = need(self.above_cost)
+        if beats > self.above_beats:
+            self.above_calm = self.now
+        elif beats < self.above_beats:          # (faster again only with room to spare for a while: a steady pace looks best)
+            beats = min(self.above_beats, need(self.above_cost * 1.3))
+            if beats == self.above_beats:
+                self.above_calm = self.now
+            elif self.now - self.above_calm < 3:
+                beats = self.above_beats
+        self.above_beats = beats = min(12, beats)
+        self.above_at = seen + beats * every
+        self.above_due = max(seen, self.above_at - math.ceil(self.above_cost * 1.2 / every + .1) * every) + .05 * every
 
     def draw(self):
         c = self.canvas = ui.Canvas(self.focus if self.pad else None, self.pressed)
@@ -830,7 +853,7 @@ class App:
                 self.game_up = False
                 self.backend.unlease()
                 return fail(str(e))
-            self.built_music = self.settings["music"]
+            self.built_music = self.chosen_music()
             if self.no_music:
                 self.toast(self.no_music, ORANGE, 6)
             self.keys.clear()
@@ -865,24 +888,37 @@ class App:
         """-> the ROM to start, with the chosen pack beside it. Whatever is wrong with the pack, the game starts."""
         self.no_music, self.emu.tuner = "", None
         music.clear()
-        key = self.settings["music"]
-        if not key:
+        keys = self.chosen_music()
+        if not any(keys):
             return path
         try:
-            pack = next((p for p in music.packs(self.music_folder())[0] if p.key == key), None)
-            if not pack or not pack.tracks:
+            have = {p.key: p for p in music.packs(self.music_folder(), self.settings["music_ways"])[0]}
+            tracks = music.both(*[have.get(k) for k in keys])
+            if not tracks:
                 self.no_music = "Your music pack isn't on the card: this is the game's own music"
             elif not music.knows(path):
                 self.no_music = "This seed is too old for music packs: this is the game's own music"
             elif music.ready_states(self.store.game_folder(room.guid), os.path.splitext(os.path.basename(path))[0]):
                 self.no_music = "Music would lose a save state of this game: this is the game's own music"
             else:
-                path = music.lend(path, pack)
-                self.emu.tuner = music.Tuner(pack.tracks)
+                path = music.lend(path, tracks)
+                self.emu.tuner = music.Tuner(tracks)
+                gone = [n for n, k in zip(("Zelda", "Metroid"), keys) if k and k not in have]
+                if gone:
+                    self.no_music = "%s's music pack isn't on the card: %s has its own music" % (gone[0], gone[0])
         except OSError as e:
             print("music:", e)
             self.no_music = "The music pack can't be read: this is the game's own music"
         return path
+
+    def chosen_music(self):
+        """-> (the pack for Zelda, the one for Metroid): their keys, "" for the game's own"""
+        z, m = self.settings["music"], self.settings["music_m"]
+        return z, z if m is None else m
+
+    def use_music(self, zelda, metroid):
+        self.settings["music"] = zelda
+        self.set("music_m", None if metroid == zelda else metroid)
 
     def music_folder(self):
         p = os.path.join(self.store.folder, music.FOLDER)
@@ -918,6 +954,8 @@ class App:
 
     def shutdown(self):
         self.atlas.stop()
+        if self.unpacking:
+            self.unpacking[2] = True
         self.emu.stop(6.0)
         if self.room:
             self.room.close()
@@ -1110,9 +1148,9 @@ class Home(Screen):
 
 class Ask(Screen):
     """A question with two answers"""
-    def __init__(self, app, title, text, yes, fn, danger=False):
+    def __init__(self, app, title, text, yes, fn, danger=False, no="Cancel"):
         super().__init__(app)
-        self.title, self.body, self.yes, self.fn, self.danger = title, text, yes, fn, danger
+        self.title, self.body, self.yes, self.fn, self.danger, self.no = title, text, yes, fn, danger, no
 
     def draw(self, c):
         lines = ui.wrap(self.body, 18, 0, W - 104) if self.body else []
@@ -1121,7 +1159,7 @@ class Ask(Screen):
         c.frame(28, y, W - 56, h)
         c.menu(52, round(y) + 24, self.title, c.th.tint, "l", W - 104)
         c.para(52, y + 58, W - 104, self.body, 18)
-        c.button("no", 52, y + h - 76, 256, 54, "Cancel", self.app.pop)
+        c.button("no", 52, y + h - 76, 256, 54, self.no, self.app.pop)
         c.button("yes", 332, y + h - 76, 256, 54, self.yes, self.go, kind="danger" if self.danger else "main")
 
     def go(self):
@@ -2630,13 +2668,18 @@ class Look(Rows):
             Look._lists = {"link": [("Link", "")] + [tuple(x) for x in d["link"]],
                            "samus": [("Samus", "")] + [tuple(x) for x in d["samus"]]}
 
+    def music(self):
+        z, m = [music.label(k) for k in self.app.chosen_music()]
+        return "The game's own" if not z and not m else z if z == m else "%s for %s" % (
+            (z, "Zelda") if z else (m, "Metroid")) if not z or not m else "Two packs"
+
     def rows(self):
         s, l = self.app.settings, self._lists
         name = lambda names, v: next((n for n, x in names if x == v), "?")
         onoff = lambda k: "On" if s[k] else "Off"
         a = self.app
         return [
-            ("Music", music.label(s["music"]) or "The game's own",
+            ("Music", self.music(),
              lambda: a.push(Music(a)), "Packs for both games, from your card"),
             ("Link's sprite", name(l["link"], s["link"]), lambda: self.sprite("Link's sprite", "link"),
              "%d to choose from" % len(l["link"]), ZELDA),
@@ -2670,23 +2713,34 @@ class Look(Rows):
     def draw(self, c):
         super().draw(c)
         a = self.app
-        if a.emu.running and (a.built_look not in (None, a.look()) or a.built_music not in (None, a.settings["music"])):
+        if a.emu.running and (a.built_look not in (None, a.look()) or a.built_music not in (None, a.chosen_music())):
             c.rect(0, H - 34, W, 34, c.th.raised)
             c.mid(W / 2, H - 34, 34, "Changes show the next time you start the game", 15, GOLD, 0, "c")
 
 
+def when_music_shows(c, a):
+    if a.emu.running and a.built_music not in (None, a.chosen_music()):
+        c.rect(0, H - 34, W, 34, c.th.raised)
+        c.mid(W / 2, H - 34, 34, "Changes show the next time you start the game", 15, GOLD, 0, "c")
+
+
 class Music(Rows):
-    """The packs on the card, and what is in each"""
+    """The packs on the card, what is in each, and the zips to unpack"""
     title = "Music"
 
     def __init__(self, app):
         super().__init__(app)
         self.packs = None
-        self.zips = 0
+        self.zips = []
         self.scan()
 
     def scan(self):
         a, self.packs = self.app, None
+
+        def look():
+            if not a.unpacking:
+                music.tidy(a.music_folder())
+            return music.packs(a.music_folder(), a.settings["music_ways"])
 
         def done(got):
             self.packs, self.zips = got
@@ -2695,40 +2749,141 @@ class Music(Rows):
         def fail(text):
             self.packs = []
             a.alert(text)
-        a.work(lambda: music.packs(a.music_folder()), done, fail)
+        a.work(look, done, fail)
 
     def rows(self):
-        chosen = self.app.settings["music"]
-        out = [("The game's own music", "" if chosen else "Chosen", lambda: self.pick(""), "Super Nintendo sound")]
+        a = self.app
+        keys = a.chosen_music()
+        used = lambda k: "Chosen" if keys == (k, k) else "For Zelda" if keys[0] == k else "For Metroid" if keys[1] == k else ""
+        out = [("The game's own music", used(""), lambda: a.use_music("", ""), "Super Nintendo sound")]
+        for name, size, there in self.zips if self.packs is not None else ():
+            now = a.unpacking and a.unpacking[0] == name
+            out.append((name, "%d%%" % (a.unpacking[1] * 100) if now else "Delete zip" if there else "Install",
+                        self.halt if now else (lambda n=name: self.drop(n)) if there else (lambda n=name: self.install(n)),
+                        "Unpacking: tap to stop" if now else music.megabytes(size) + (", unpacked already" if there else ", zipped")))
         for p in self.packs or ():
-            out.append((p.name, "Chosen" if p.key == chosen else "", lambda p=p: self.pick(p.key, p), p.says()))
-        if chosen and self.packs is not None and chosen not in [p.key for p in self.packs]:
-            out.append((music.label(chosen), "Chosen", self.scan, "Not on the card now"))
+            out.append((p.name, used(p.key), lambda p=p: a.push(OnePack(a, p, self)), p.says()))
+        for k in dict.fromkeys(keys):
+            if k and self.packs is not None and k not in [p.key for p in self.packs]:
+                out.append((music.label(k), used(k), self.scan, "Not on the card now"))
         return out
 
-    def pick(self, key, pack=None):
-        if pack and not pack.zelda + pack.metroid:
-            return self.app.alert("Nothing in this pack has a number SMZ3 plays: 1 to 59 for Zelda, 101 to 140 for Metroid.")
-        self.app.set("music", key)
+    def install(self, name):
+        a = self.app
+        if a.unpacking:
+            return a.toast("One at a time: %s is being unpacked" % a.unpacking[0])
+        a.unpacking = job = [name, 0, False]
+        folder, shown = a.music_folder(), [0]
+
+        def told(part):
+            job[1] = part
+            if time.monotonic() > shown[0] + .3:
+                shown[0] = time.monotonic()
+                a.changed()
+
+        def done(whole):
+            a.unpacking = None
+            self.scan()
+            if not whole:
+                a.toast("Stopped: nothing was installed")
+            elif a.stack[-1] is self:
+                self.drop(name, "%s is installed" % music.clean(name[:-4]))
+            else:
+                a.toast("%s is installed" % music.clean(name[:-4]))
+
+        def fail(text):
+            a.unpacking = None
+            self.scan()
+            a.alert(text)
+        a.work(lambda: music.unpack(folder, name, told, lambda: job[2]), done, fail)
+        a.dirty = True
+
+    def halt(self):
+        if self.app.unpacking:
+            self.app.unpacking[2] = True
+
+    def drop(self, name, title="Delete the zip?"):
+        a = self.app
+
+        def go():
+            a.work(lambda: os.unlink(os.path.join(a.music_folder(), name)), lambda _: self.scan())
+        a.push(Ask(a, title, "The zip isn't needed any more. Delete %s from the card? The unpacked pack stays." % name,
+                   "Delete zip", go, True, "Keep it"))
 
     def draw(self, c):
         super().draw(c)
-        a = self.app
-        c.button("again", W - 154, 6, 142, 42, "Look again", self.scan, size=16, off=self.packs is None)
         n = len(self.rows())
+        c.button("again", W - 154, 6, 142, 42, "Look again", self.scan, size=16, off=self.packs is None)
         if self.packs is None:
             c.text(W / 2, 80 + n * 58, "Looking at your packs", 17, DIM, 0, "c")
-        elif n < 4:
-            y = 72 + n * 58
-            if self.zips:
-                y = c.para(24, y, W - 48, "%d zipped file%s in the music folder: unzip %s first." % (
-                    self.zips, "" if self.zips == 1 else "s", "it" if self.zips == 1 else "them"), 17, ORANGE) + 6
-            c.para(24, y, W - 48, "Put each MSU-1 pack in a folder of its own in smz3/music on the card. It needs SMZ3's track "
-                   "numbers: Zelda's from 1, Metroid's from 101. Where a pack has no track, the game's own music plays.",
-                   17, DIM)
-        if a.emu.running and a.built_music not in (None, a.settings["music"]):
-            c.rect(0, H - 34, W, 34, c.th.raised)
-            c.mid(W / 2, H - 34, 34, "Changes show the next time you start the game", 15, GOLD, 0, "c")
+        elif n < 5:
+            c.para(24, 72 + n * 58, W - 48, "Copy an MSU-1 pack's zip into smz3/music on the card, then choose Install here. Where a "
+                   "pack has no track, the game's own music plays.", 17, DIM)
+        when_music_shows(c, self.app)
+
+
+class OnePack(Rows):
+    """One pack: which game it is for, how it is numbered, and taking it off the card"""
+    def __init__(self, app, pack, parent):
+        super().__init__(app)
+        self.pack, self.parent, self.title = pack, parent, pack.name
+        self.size = None
+
+        def done(n):
+            self.size = n
+            app.dirty = True
+        app.work(lambda: music.size(app.music_folder(), pack), done)
+
+    def rows(self):
+        p, keys = self.pack, self.app.chosen_music()
+        out = []
+        many = lambda n: "%d track%s" % (n, "" if n == 1 else "s") if n else "No tracks in this pack"
+        if p.zelda and p.metroid:
+            out.append(("Use it for both games", "Chosen" if keys == (p.key, p.key) else "",
+                        lambda: self.app.use_music(p.key, p.key), "Zelda and Metroid"))
+        for i, (game, n) in enumerate((("Zelda", p.zelda), ("Metroid", p.metroid))):
+            out.append(("%s's music" % game, "On" if keys[i] == p.key else "Off", lambda i=i, n=n: self.use(i, n), many(n)))
+        out.append(("Track numbers", "Metroid from 1" if p.other else "Zelda from 1", self.turn,
+                    "Change this if you hear one game's music in the other"))
+        out.append(("Delete this pack", music.megabytes(self.size) if self.size else "", self.ask, "Takes it off the card"))
+        return out
+
+    def use(self, i, n):
+        keys = list(self.app.chosen_music())
+        if keys[i] != self.pack.key and not n:
+            return self.app.alert("This pack has no tracks for %s." % ("Zelda", "Metroid")[i])
+        keys[i] = "" if keys[i] == self.pack.key else self.pack.key
+        self.app.use_music(*keys)
+
+    def turn(self):
+        p = self.pack
+        p.other = not p.other
+        ways = dict(self.app.settings["music_ways"])
+        ways[p.key] = p.other
+        if p.other == music.turned(p.files, p.key):     # (as it would be taken anyway)
+            del ways[p.key]
+        self.app.set("music_ways", ways)
+
+    def ask(self):
+        a, p = self.app, self.pack
+        if a.emu.running and p.key in (a.built_music or ()):
+            return a.alert("The game is playing this pack. Close the game first.")
+
+        def go():
+            def done(_):
+                keys = ["" if k == p.key else k for k in a.chosen_music()]
+                a.settings["music_ways"].pop(p.key, None)
+                a.use_music(*keys)
+                if a.stack[-1] is self:
+                    a.pop()
+                self.parent.scan()
+                a.toast("%s is deleted" % p.name)
+            a.work(lambda: music.delete(a.music_folder(), p), done)
+        a.push(Ask(a, "Delete this pack?", "%s goes off the card for good. Your saves stay." % p.name, "Delete pack", go, True))
+
+    def draw(self, c):
+        super().draw(c)
+        when_music_shows(c, self.app)
 
 
 class Emu(Rows):
