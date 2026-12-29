@@ -2252,7 +2252,9 @@ class Settings(Rows):
             ("Chat on the top screen", "On" if a.settings["chat_popups"] else "Off", lambda: self.switch("chat_popups"),
              "Messages show over the game"),
             ("Item fanfare", "On" if a.settings["fanfare"] else "Off", lambda: self.switch("fanfare"),
-             "A banner on this screen when an item comes or goes")]
+             "A banner on this screen when an item comes or goes"),
+            ("Trap warnings", "On" if a.settings["traps"] else "Off", lambda: self.switch("traps"),
+             "Red on Metroid's map: you could get stuck")]
 
     def name(self, t):
         self.app.set("name", t)

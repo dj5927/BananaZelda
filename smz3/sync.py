@@ -70,6 +70,9 @@ class Room:
         self.trouble_at = 0.0               # since when the game hasn't answered
         self.moved = self.changed           # called when only the player did
         self.where_at, self.asking = 0, 0.0     # when they were seen there; the seconds an answer takes
+        self.square, self.again = None, 0   # of Metroid's map: the last one, and how often to ask what they have seen
+        self.strolled = False               # there is more of that than the disk has
+        self.saved_at = 0.0
         self.resting = None                 # where.OVER or PICK, while the game is at that screen
         self.where = None                   # where.read()'s answer; the last one while there is none
         self.outdoors = None                # the last one on the world's map
@@ -364,6 +367,9 @@ class Room:
                 continue
             if not emu.running:
                 self.emu = None
+                if self.strolled:
+                    self.strolled = False
+                    self.store.save()
                 if self.linked:
                     self.linked = False
                     self.wake.set()
@@ -416,6 +422,9 @@ class Room:
             if items != self.items:
                 self.items = items
                 self.changed()
+            if self.strolled and time.monotonic() - self.saved_at > 60:
+                self.strolled, self.saved_at = False, time.monotonic()
+                self.store.save()
 
     def _taken(self, done):
         """what is taken now, or None. It counts, or counts no more, once seen twice: not a slip while the game
@@ -484,6 +493,7 @@ class Room:
                 self.changed()
             if rests:
                 continue
+            self._walk(emu, p)
             self.where_at = (start + end) / 2
             if p == self.where:
                 continue
@@ -491,6 +501,30 @@ class Room:
             self.outdoors = p if p and "w" in p else self.outdoors if p else None
             if self.watched:
                 self.moved()
+
+    def _walk(self, emu, p):
+        """keeps the squares of Metroid's map that the game has as seen; it counts a new one a moment later"""
+        if not p or p["g"] != "s":
+            self.square = None
+            return
+        was, self.square = self.square, (emu.loads, p["a"], round(p["x"]), round(p["y"]))
+        if was != self.square:
+            self.again = 3
+        if not self.again:
+            return
+        self.again -= 1
+        try:
+            got = where.walked(emu, game.GAME_FLAG, not was or was[:2] != self.square[:2])
+        except Exception:               # (no answer now)
+            got = None
+        if not got:
+            self.square = None
+            return
+        old = self.g.get("walked") or [""] * 6
+        new = [got[i].hex() if i in got else old[i] for i in range(6)]
+        if new != old or got["flags"].hex() != self.g.get("flags"):
+            self.g["walked"], self.g["flags"], self.strolled = new, got["flags"].hex(), True
+            self.changed()
 
     def exchange(self, emu):
         """One round of the mailbox. The session's list and the game's counters decide it all, so

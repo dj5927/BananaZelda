@@ -1,0 +1,61 @@
+"""What else is on Super Metroid's maps: stations, bosses, and the rooms that don't let one out again."""
+from .names import ROOMS
+
+# (what, area, x, y on its map, name); a station a warp has taken the place of is not among them
+STATIONS = [(k, a, x, y, n) for k, rows in (
+    ("ship", ((0, 27, 5, "Your ship: saves and refills all"),)),
+    ("save", ((0, 18, 7, "Save"), (1, 15, 5, "Save"), (1, 8, 6, "Save"), (1, 5, 12, "Save"), (1, 49, 19, "Save"),
+              (1, 38, 9, "Save"), (2, 12, 12, "Save"), (2, 21, 4, "Save"), (2, 11, 6, "Save"), (2, 16, 9, "Save"),
+              (2, 20, 11, "Save"), (2, 36, 13, "Save"), (3, 17, 15, "Save, once Phantoon is beaten"),
+              (4, 12, 20, "Save"), (4, 35, 5, "Save"), (4, 19, 12, "Save"), (4, 41, 7, "Save"),
+              (5, 21, 13, "Save"), (5, 16, 18, "Save"))),
+    ("map", ((1, 5, 5, "Map station"), (3, 13, 20, "Map station, once Phantoon is beaten"),
+             (4, 17, 18, "Map station"))),
+    ("energy", ((1, 9, 13, "Energy refill"), (1, 32, 19, "Energy refill"), (2, 20, 10, "Energy refill"),
+                (4, 42, 7, "Energy refill"))),
+    ("missile", ((1, 5, 8, "Missile refill"),)),
+    ("both", ((1, 54, 19, "Energy and missile refill"), (5, 11, 17, "Energy and missile refill"))),
+) for a, x, y, n in rows]
+BOSSES = (("kraid", 1, 56, 20), ("phantoon", 3, 19, 20), ("draygon", 4, 40, 11), ("ridley", 2, 23, 18))
+
+_blast = lambda h: h("morph") and (h("bombs") or h("pb"))
+_hurt = lambda h: h("missile") or h("super") or h("charge")
+_BLAST, _HURT = "Morph Ball, and Bombs or Power Bombs", "Missiles, Supers or Charge Beam"
+_never = lambda h: False
+# room: (area, x, y, w, h), what lets one out again in words, and asked of h(item); the doors that, once opened, stay
+# open; the bit that its boss is beaten (area, bit); and when there is no way in that far, so no danger
+TRAPS = {
+    0x9B9D: ((1, 6, 5, 3, 1), _BLAST, _blast, (0x25,), None, _never),
+    0x9BC8: ((1, 10, 4, 3, 2), _BLAST, _blast, (), None, _never),
+    0xA2CE: ((1, 23, 16, 2, 1), "Bombs or Power Bombs", _blast, (), None, lambda h: not h("morph")),
+    0xAA41: ((2, 8, 6, 2, 2), _BLAST, _blast, (), None, _never),
+    0xA9E5: ((2, 7, 7, 1, 1), _BLAST, _blast, (), None, lambda h: not h("morph")),
+    0xD2AA: ((4, 27, 1, 2, 3), "Screw Attack or Plasma Beam", lambda h: h("screw") or h("plasma"), (0x91,), None,
+             _never),
+    0xB6C1: ((2, 20, 15, 1, 3), "Bombs, Power Bombs or Screw Attack", lambda h: _blast(h) or h("screw"), (), None,
+             _never),
+    0xB62B: ((2, 30, 17, 3, 1), "Missiles, Supers or Plasma Beam",
+             lambda h: h("missile") or h("super") or h("plasma") or h("charge") and h("wave"), (0x60,), None, _never),
+    0xB283: ((2, 18, 16, 2, 2), "Supers or Charge Beam", lambda h: h("super") or h("charge"), (0x59,), (2, 4), _never),
+    0xA59F: ((1, 55, 19, 2, 2), _HURT, _hurt, (), (1, 1), _never),
+    0xCD13: ((3, 19, 20, 1, 1), _HURT, _hurt, (), (3, 1), _never),
+    0xA98D: ((2, 12, 11, 8, 1), _HURT, _hurt, (), (2, 2), _never),
+    0xD95E: ((4, 24, 9, 2, 1), _HURT, _hurt, (), (4, 2), _never),
+    0xB32E: ((2, 23, 17, 1, 2), _HURT, _hurt, (), (2, 1), _never),
+    0xDA60: ((4, 39, 10, 2, 2), "Gravity Suit, and Missiles, Supers or Charge", lambda h: h("gravity") and _hurt(h), (),
+             None, _never),
+}
+
+
+def traps(have, flags, area):
+    """the rooms of this area that would hold who has these items: [(room, its name, (x, y, w, h), what it takes)].
+    flags: the bytes at where.FLAGS, or nothing where they aren't known"""
+    h = lambda k: have.get(k, 0)
+    out = []
+    for r, (box, words, safe, doors, boss, shut) in TRAPS.items():
+        if box[0] != area or safe(h) or shut(h):
+            continue
+        if flags and (boss and flags[boss[0]] & boss[1] or any(flags[0x88 + (d >> 3)] >> (d & 7) & 1 for d in doors)):
+            continue
+        out.append((r, ROOMS[r], box[1:], words))
+    return out

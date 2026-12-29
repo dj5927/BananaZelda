@@ -60,6 +60,7 @@ D9D4 Maridia Energy Refill|D9FE West Cactus Alley|DA2B East Cactus Alley|DA60 Dr
 DAAE Tourian First Room|DAE1 Metroid Room 1|DB31 Metroid Room 2|DB7D Metroid Room 3|DBCD Metroid Room 4
 DC19 Blue Hopper Room|DC65 Dust Torizo Room|DCB1 Big Boy Room|DCFF Seaweed Room|DD2E Tourian Recharge Room
 DD58 Mother Brain's Room|DDC4 Tourian Eye Door Room|DDF3 Rinka Shaft|DE23 Mother Brain Save Room
+DF1B Upper Tourian Save Room
 DE4D Tourian Escape Room 1|DE7A Tourian Escape Room 2|DEA7 Tourian Escape Room 3|DEDE Tourian Escape Room 4
 """
 ROOMS = {int(r[:4], 16): r[5:] for line in _ROOMS.split("\n") for r in line.split("|") if r}

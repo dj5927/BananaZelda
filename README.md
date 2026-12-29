@@ -41,7 +41,11 @@ Store's installed, take the port's two out of `roms/ports`.
   shots, doors and who found what for whom. Done puts it away; a finished game's page has it again.
 - The **bar at the top** says where you are, with the floor, the world or the area. The dot in it is the connection: green
   all is well, yellow items are on their way, orange no internet. Tap it to have that in words.
-- On Zelda's game over screen and where you choose a start, the map is gray; tap it to look at it all the same.
+- Super Metroid's map has the squares you have been in in pink, as the game's own map does.
+- It also shows your ship, the save, map, energy and missile stations and the four bosses; tap one for its name.
+- **Red stripes** and a **!** mark a Metroid room you could get stuck in with the items you have; tap the sign for what
+  it takes to get out. It knows the rooms that lock or drop you, not every jump (Settings, Trap warnings).
+- On either game's game over screen and where you choose a start, the map is gray; tap it to look at it all the same.
 - When you find an item, get one or send one, a **banner** with it runs across the touch screen (Settings, Item fanfare).
 - The battery is at the top left, with a bolt while it charges; it turns orange at 20% and red at 10%.
 - The colours are those of the game you are in: green in A Link to the Past, purple in Super Metroid.

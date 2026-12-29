@@ -6,6 +6,7 @@ from .mapmaker import PLACES, is_out, mask
 
 SPECIAL = {0x80: (0, 10, 12)}       # the grove of the Master Sword; the others lie by the waterfall
 WATERFALL = (0, 247, 37)
+FLAGS = 0x7ED828, 0xA8              # Super Metroid's bosses beaten (a byte an area) and, 0x88 on, doors opened
 BRIDGE = (0, 181, 178)              # where the hobo sleeps: the right half of the grove's screen
 OVER, PICK = "Game over", "Choose where to start"
 _floors = {}                        # dungeon room -> [(place, floor, column, row)]
@@ -26,7 +27,7 @@ def ask(emu, flag):
 def read(ram, in_z3):
     """-> {"g": "z", "w": 0 or 1, "x", "y"} on a world's map (0..256), {"g": "z", "room", "door", "x", "y"}
     indoors (tiles of its 64x64; the door they came in by), {"g": "s", "a": area, "id": room, "x", "y"} on an area's map
-    (cells); OVER or PICK on those two screens of Zelda's; None: no game is being
+    (cells); OVER or PICK on those two screens; None: no game is being
     played; False: nothing to go by just now (a menu, a door, a text box)"""
     if in_z3:
         b = ram(0x7E0010, 0x92)
@@ -53,6 +54,8 @@ def read(ram, in_z3):
             return OVER if module == 0x12 else PICK
         return None if module < 5 and not menu else False       # (5: on the way into the game)
     state, = struct.unpack("<H", ram(0x7E0998, 2))
+    if state == 5 or 0x13 <= state <= 0x1A:             # the map with the save stations; from the death on
+        return PICK if state == 5 else OVER
     if state != 8 and not 0x0C <= state <= 0x12:        # playing, or its pause screen
         return None if state < 5 else False
     room, _, area, _, rx, _, ry = struct.unpack("<HH5B", ram(0x7E079B, 9))
@@ -60,6 +63,37 @@ def read(ram, in_z3):
     if area > 5 or x > 0x1000 or y > 0x1000:
         return False
     return {"g": "s", "a": area, "id": room, "x": rx + x / 256 - 0.5, "y": ry + 1 + y / 256 - 0.5}
+
+
+def walked(emu, flag, every):
+    """the squares of Super Metroid's map they have been in, by the game's own count: {area: 256 bytes}, a bit for each,
+    of the area they are in, or of all six; "flags": those at FLAGS. None while the game doesn't have them at hand"""
+    ask_for = [(0x7E0998, 2), (0x7E079F, 1), (0x7E07F7, 256), FLAGS] + \
+        [(0x7ECD52 + i * 512, 512) for i in range(3 * every)]
+    parts = list(emu.sram_parts(flag, 2))
+    got = emu.read_all(parts + ask_for)
+    state, area = got[ask_for[0]][0], got[ask_for[1]][0]
+    if b"".join(got[p] for p in parts) == b"\0\0" or got[ask_for[0]][1] or area > 5 or \
+            state != 8 and not 0x0C <= state <= 0x12:
+        return None
+    rest = b"".join(got[p] for p in ask_for[4:])
+    out = {i: rest[i * 256:][:256] for i in range(6 * every)}
+    out[area], out["flags"] = got[ask_for[2]], got[FLAGS]
+    return out
+
+
+def runs(seen):
+    """walked()'s bytes for one area -> [(x, y, how many squares in a row)]"""
+    out = []
+    for y in range(32):
+        row = "".join(format(b, "08b") for half in (0, 128) for b in seen[half + y * 4:half + y * 4 + 4])
+        x = row.find("1")
+        while x >= 0:
+            end = row.find("0", x)
+            end = 64 if end < 0 else end
+            out.append((x, y, end - x))
+            x = row.find("1", end)
+    return out
 
 
 def part(room, x, y):

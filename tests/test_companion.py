@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
     app, battery, emu, ending, fanfare, game, hotkeys, icons, logic, mapmaker, mapview, menus, names, net, players, rom,
-    store, sync, ui, where)
+    store, sync, ui, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
 SEED = json.load(open(HERE + "/seed.json"))
@@ -285,6 +285,8 @@ class Where(unittest.TestCase):
         self.assertEqual(where.read(ram, False), {"g": "s", "a": 1, "id": 0, "x": 13.0, "y": 7.0})
         self.assertIsNone(where.read(self.ram(a998=1), False))
         self.assertIs(where.read(self.ram(a998=0xB), False), False)
+        states = [where.read(self.ram(a998=s), False) for s in (0x13, 0x15, 0x1A, 5, 6, 7)]     # as the game went
+        self.assertEqual(states, [where.OVER] * 3 + [where.PICK, False, False])
         paused = self.ram(a998=0xF, a79F=1, a7A1=10, a7A3=5, aAF6=0x380, aAFA=0x180)
         self.assertEqual(where.read(paused, False), where.read(ram, False))
 
@@ -338,6 +340,112 @@ class Play(unittest.TestCase):
         self.assertNotIn("veil", look())
         room.resting = where.PICK                               # the next time it is there again
         self.assertIn("veil", look())
+
+    def test_the_rooms_they_walked_through(self):
+        """Metroid's map colours the squares the game has as seen; the app keeps them for when Zelda is on"""
+        bit = lambda *at: bytes(sum(0x80 >> (x & 7) for x, y in at if (x >> 5) * 128 + y * 4 + (x >> 3) % 4 == i)
+                                for i in range(256))
+        crateria, brinstar = bit((23, 5), (24, 5), (25, 5), (31, 7), (32, 7), (63, 31)), bit((5, 6))
+        self.assertEqual(where.runs(crateria), [(23, 5, 3), (31, 7, 2), (63, 31, 1)])
+        self.assertEqual((where.runs(bytes(256)), where.runs(b"\xff" * 256)[0]), ([], (0, 0, 64)))
+        a, r, room = screen()
+        m = bytearray(0x20000)
+        m[0x998], m[0x79F], m[0x7F7:0x8F7], m[0xCE52:0xCF52] = 8, 0, crateria, brinstar
+
+        class Emu:
+            loads, zelda, asked = 0, False, 0
+
+            def sram_parts(self, off, n):
+                return [(0x1000000, n)]
+
+            def read_all(self, parts):
+                self.asked += 1
+                return {(at, n): (b"\0\0" if self.zelda else b"\1\0") if at == 0x1000000 else
+                        bytes(m[at - 0x7E0000:][:n]) for at, n in parts}
+        emu, spot = Emu(), {"g": "s", "a": 0, "id": 0x92FD, "x": 23.2, "y": 5.1}
+        for _ in range(9):
+            room._walk(emu, spot)
+        self.assertEqual(emu.asked, 3)                      # only for a while after each new square
+        self.assertEqual([bytes.fromhex(h) for h in room.g["walked"][:3]], [crateria, brinstar, bytes(256)])
+        room.where = spot
+        a.dirty = True
+        a.tick(0)
+        self.assertEqual([o[2:6] for o in a.canvas.ops if o[:2] == ("i", "map.v0")],
+                         [(184, 40, 24, 8), (248, 56, 16, 8), (504, 248, 8, 8)])
+        kept = room.g["walked"]
+        emu.zelda = True                                    # its memory means something else then
+        room._walk(emu, dict(spot, x=24.4))
+        room._walk(emu, {"g": "z", "w": 0, "x": 5, "y": 5})
+        self.assertEqual(room.g["walked"], kept)
+        emu.zelda, m[0x7F7:0x8F7] = False, bytes(256)       # a state from before
+        emu.loads = 1
+        room._walk(emu, spot)
+        self.assertEqual(room.g["walked"][0], "00" * 256)
+        px = bytes((58, 38, 84, 255, 165, 255, 255, 255, 0, 0, 0, 0, 255, 0, 0, 255))
+        self.assertEqual(mapview.seen(px), bytes((200, 48, 124, 255, 255, 255, 255, 255, 0, 0, 0, 0, 255, 0, 0, 255)))
+
+    def test_rooms_that_would_hold_them(self):
+        held = lambda area, flags=b"", **have: {t[0] for t in zebes.traps(have, flags, area)}
+        premap, supers, xray = 0x9B9D, 0x9BC8, 0xA2CE
+        self.assertTrue({premap, supers} <= held(1))
+        self.assertIn(premap, held(1, morph=1))                 # the ball alone doesn't do
+        self.assertIn(premap, held(1, bombs=1))
+        self.assertFalse({premap, supers, xray} & held(1, morph=1, bombs=1))
+        self.assertNotIn(premap, held(1, morph=1, pb=5))
+        self.assertNotIn(xray, held(1))                         # no way in that far without the ball
+        self.assertIn(xray, held(1, morph=1))
+        flags = bytearray(where.FLAGS[1])
+        flags[0x88 + 0x25 // 8] = 1 << 0x25 % 8                 # its door was opened once
+        self.assertNotIn(premap, held(1, bytes(flags)))
+        self.assertIn(supers, held(1, bytes(flags)))
+        self.assertIn(0xA59F, held(1, bytes(flags)))
+        flags[1] = 1                                            # Kraid is beaten
+        self.assertNotIn(0xA59F, held(1, bytes(flags)))
+        self.assertNotIn(0xA59F, held(1, missile=5))
+        self.assertIn(0xDA60, held(4, missile=5))
+        self.assertNotIn(0xDA60, held(4, missile=5, gravity=1))
+        for r, ((area, x, y, w, h), *_) in zebes.TRAPS.items():
+            bx, by, ex, ey = mapview.BOUNDS[area]
+            self.assertTrue(r in names.ROOMS and bx <= x and by <= y and x + w - 1 <= ex and y + h - 1 <= ey, hex(r))
+        taken = {(on, x, y) for w in mapview.WARPS for _, on, x, y in w[1:]}
+        for _, area, x, y, _ in zebes.STATIONS:
+            bx, by, ex, ey = mapview.BOUNDS[area]
+            self.assertTrue(bx <= x <= ex and by <= y <= ey and (area, x, y) not in taken)
+
+    def test_stations_and_warnings_on_the_map(self):
+        a, r, room = screen()
+        room.items = dict(room.items or {}, have={}, done=set())
+        room.where = {"g": "s", "a": 1, "id": 0x9AD9, "x": 9.0, "y": 6.0}
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), [h["key"] for h in a.canvas.hits])[2]
+        keys = look()
+        self.assertTrue({"trap:9b9d", "boss:kraid"} <= set(keys))
+        self.assertTrue(any(o[:2] == ("i", "map.r1") for o in a.canvas.ops))
+        self.assertEqual(sum(k.startswith("station:") for k in keys), sum(q[1] == 1 for q in zebes.STATIONS))
+        for h in list(a.canvas.hits):                           # what each tells fits the bar
+            if h["key"].split(":")[0] in ("trap", "boss", "station"):
+                h["fn"]()
+                a.dirty = True
+                a.draw()
+                said = words(a)
+                for line in a.note_text.split("\n"):
+                    self.assertIn(line, said)
+        for area in range(6):
+            room.where = dict(room.where, a=area)
+            look()
+            for h in list(a.canvas.hits):
+                if h["key"].startswith("trap:"):
+                    h["fn"]()
+                    for line in a.note_text.split("\n"):
+                        self.assertLessEqual(ui.width(line, 14, 1), app.SAY, line)
+        room.where = dict(room.where, a=1)
+        room.items["have"] = {"morph": 1, "bombs": 1}
+        self.assertNotIn("trap:9b9d", look())
+        room.items["have"] = {}
+        a.settings["traps"] = False
+        self.assertFalse([k for k in look() if k.startswith("trap:")])
+        px = bytes((58, 38, 84, 255)) * (512 * 256)
+        red = mapview.striped(px, 1)
+        self.assertEqual((red[(40 * 512 + 48) * 4 + 3], red[(40 * 512 + 47) * 4 + 3], len(red)), (255, 0, len(px)))
 
     def test_the_game_is_watched_through_a_death(self):
         a, r, room = screen()

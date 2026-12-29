@@ -9,13 +9,13 @@ import sys
 import threading
 import time
 
-from . import ending, game, icons, mapmaker, players, ui, where
+from . import ending, game, icons, mapmaker, players, ui, where, zebes
 from .mapmaker import MARKS, PLACES
 from .ui import BG, BLACK, DIM, GOLD, INK, PANEL, RAISED
 
 DARK = "#05080D"                                # behind the Metroid maps; the Zelda ones lie on the screen's own
 AREAS = ("Crateria", "Brinstar", "Norfair", "Wrecked Ship", "Maridia", "Tourian")
-BOUNDS = ((5, 0, 58, 22), (4, 0, 58, 21), (1, 1, 38, 19), (9, 9, 23, 21), (8, 0, 44, 22), (13, 9, 22, 22))
+BOUNDS = ((5, 0, 58, 22), (4, 0, 58, 21), (1, 1, 38, 19), (9, 9, 23, 21), (8, 0, 44, 22), (11, 9, 22, 22))
 SHOWS = (("Unopened", "All chests", "Chests off", "Reachable"),
          ("Not taken", "All items", "Items off", "Reachable"))
 CAN = 3                                         # the last of these: what the player can get now
@@ -179,6 +179,9 @@ class Atlas:
                     d = mapmaker.unpack(self._read(os.path.join(self.folder, "world")))
                     for n in ("z0", "z1"):
                         d[n] = d[n][:2] + (cloudless(d[n][2]),)
+                    for n in range(6):
+                        d["v%d" % n] = d["s%d" % n][:2] + (seen(d["s%d" % n][2]),)
+                        d["r%d" % n] = d["s%d" % n][:2] + (striped(d["s%d" % n][2], n),)
                     self.app.post(lambda d=d: self._world(d))
                     continue
                 if job == "menus":
@@ -243,6 +246,29 @@ def cloudless(px):
     return b"".join(bytes(4) if px[i:i + 4] in CLOUDS else px[i:i + 4] for i in range(0, len(px), 4))
 
 
+def seen(px):
+    """an area's picture as the game colours the squares they have been in: pink, with white lines"""
+    out = bytearray(px)
+    for i, colors in enumerate((((58, 200), (165, 255)), ((38, 48),), ((84, 124),))):       # red, green and blue
+        table = bytearray(range(256))
+        for a, b in colors:
+            table[a] = b
+        out[i::4] = px[i::4].translate(bytes(table))
+    return bytes(out)
+
+
+def striped(px, area):
+    """the rooms of an area that can hold one, in stripes of red; the rest is clear"""
+    out, fill = bytearray(len(px)), bytes((58, 38, 84, 255))
+    for (a, x, y, w, h), *_ in zebes.TRAPS.values():
+        for j in range(y * 8, (y + h) * 8) if a == area else ():
+            for i in range(x * 8, (x + w) * 8):
+                at = (j * 512 + i) * 4
+                p = px[at:at + 4]
+                out[at:at + 4] = (b"\xf0\x30\x20\xff", b"\x70\x10\x14\xff")[(i + j) // 3 % 2] if p == fill else p
+    return bytes(out)
+
+
 def only(px, size, tiles):
     """a room's picture with everything but these tiles clear"""
     n, out = size // 64, bytearray(len(px))
@@ -285,6 +311,7 @@ class MapView:
         self.at = None                              # where they are drawn
         self.drawn = None                           # what the zoomed map was drawn around: (which, x, y)
         self.off = 0, 0                             # how far it has slid since, on the panel
+        self.strolls = None, []                     # what is kept of an area walked, and that in rows
 
     # -- the player ------------------------------------------------------
 
@@ -875,6 +902,71 @@ class MapView:
                 self._me(c, at, me if walks else own, ("z", k) if walks else None)
             c.unclip()
 
+    def _walked(self):
+        """the squares of this area they have been in, in rows"""
+        now = (self.room.g.get("walked") or [""] * 6)[self.area]
+        if self.strolls[0] != now:
+            self.strolls = now, where.runs(bytes.fromhex(now)) if now else []
+        return self.strolls[1]
+
+    def _traps(self):
+        have = (self.room.items or {}).get("have")
+        if have is None or not self.app.settings["traps"]:
+            return []
+        return zebes.traps(have, bytes.fromhex(self.room.g.get("flags", "")), self.area)
+
+    def _warning(self, c, at, trap):
+        """the sign over a room that would hold them; a tap tells what it takes"""
+        room, name, (x, y, w, _), words = trap
+        warps = [(i, j) for _, (_, on, i, j) in WARPS if on == self.area]
+        far = lambda i: min([4] + [math.hypot(i - p, y - 1 - q) for p, q in warps])     # clear of their numbers
+        x = max(range(x, x + w), key=lambda i: (far(i), -abs(i - x - (w - 1) / 2)))
+        x, y = map(round, at(x, y - 0.5))
+        r = 11 if self.zoom else 8
+        y -= r - 2
+        if self._seen(c, x, y, r):
+            c.rect(x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2, BLACK, 4)
+            c.rect(x - r, y - r, r * 2, r * 2, "#F03020", 4)
+            c.mid(x, y - r, r * 2, "!", r + 7, INK, 1, "c")
+            c.hit("trap:%x" % room, x - 15, y - 15, 30, 30, lambda: self.app.note(
+                "You could get stuck in %s\nBring %s" % (name, words), 6), near=True)
+
+    def _stations(self, c, at):
+        """where to save, to fill up and to see a map, and the four bosses: gray once beaten"""
+        r = 10 if self.zoom else 7
+        self.app.sheet("icons")
+        for n, (kind, area, x, y, name) in enumerate(zebes.STATIONS):
+            if area != self.area:
+                continue
+            x, y = map(round, at(x, y))
+            if not self._seen(c, x, y, r + 8):
+                continue
+            if kind == "ship":
+                k = 2 if self.zoom else 1
+                for a, b, w, h, color in ((-9, -2, 18, 6, BLACK), (-6, -6, 12, 5, BLACK), (-8, -1, 16, 4, "#E8963C"),
+                                          (-5, -5, 10, 4, "#F4C87A"), (-3, -4, 6, 2, "#5BE08A"),
+                                          (-7, 4, 3, 3, "#B8BEC8"), (4, 4, 3, 3, "#B8BEC8")):
+                    c.rect(x + a * k, y + b * k, w * k, h * k, color, 1)
+            else:
+                c.rect(x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2, BLACK, 3)
+                c.rect(x - r, y - r, r * 2, r * 2, {"save": "#6EE7A0", "map": "#F0F0F4"}.get(kind, "#D04860"), 3)
+                if kind in ("save", "map"):
+                    c.mid(x, y - r, r * 2, kind[0].upper(), r + 6, BLACK, 1, "c")
+                else:
+                    c.rect(x - r + 1, y - r + 1, r * 2 - 2, r * 2 - 2, BG, 2)
+                    c.image("icons", icons.source("missile" if kind == "missile" else "etank", True), x - r + 1,
+                            y - r + 1, r * 2 - 2, r * 2 - 2, True)
+            c.hit("station:%d" % n, x - 14, y - 14, 28, 28, lambda name=name: self.app.note(name, 4), near=True)
+        flags, r = bytes.fromhex(self.room.g.get("flags", "")), 16 if self.zoom else 11
+        for name, area, x, y in zebes.BOSSES:
+            if area == self.area:
+                x, y = map(round, at(x - 0.5 * (name in ("kraid", "draygon")), y - 0.5 * (name != "phantoon")))
+                dead = bool(flags and flags[area] & 1)
+                if self._seen(c, x, y, r):
+                    c.image("icons", icons.source(name, not dead), x - r, y - r, r * 2, r * 2, True)
+                    c.hit("boss:" + name, x - 15, y - 15, 30, 30, lambda name=name, dead=dead: self.app.note(
+                        name.title() + (", beaten" if dead else ""), 4), near=True)
+
     def _metroid(self, c, top, h):
         me = self.glide()
         own = me if me and me[0] == ("s", self.area) else None
@@ -886,10 +978,20 @@ class MapView:
         def paint(c, mx, my):
             ox, oy = round(320 - (mx + 0.5) * 8 * s), round(top + h / 2 - (my + 0.5) * 8 * s)
             c.image("map.s%d" % self.area, (0, 0, 512, 256), ox, oy, 512 * s, 256 * s)
+            for x, y, n in self._walked():
+                c.image("map.v%d" % self.area, (x * 8, y * 8, n * 8, 8), round(ox + x * 8 * s), round(oy + y * 8 * s),
+                        round(n * 8 * s), round(8 * s))
+            traps = self._traps()
+            for _, _, (x, y, wide, high), _ in traps:
+                c.image("map.r%d" % self.area, (x * 8, y * 8, wide * 8, high * 8), round(ox + x * 8 * s),
+                        round(oy + y * 8 * s), round(wide * 8 * s), round(high * 8 * s))
             at = lambda x, y: (ox + (x * 8 + 4) * s, oy + (y * 8 + 4) * s)
+            self._stations(c, at)
             self._marks(c, [at(q[1], q[2]) + (q[3], q[4], None) for q in PLACES["s"] if q[0] == self.area], True,
                         self.zoom)
             self._warps(c, 1, self.area, at)
+            for trap in traps:
+                self._warning(c, at, trap)
             self._pins(c, ("s", self.area), at)
             return at
         if self.zoom:
