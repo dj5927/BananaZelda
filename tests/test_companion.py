@@ -2034,8 +2034,28 @@ class Play(unittest.TestCase):
         c.menu(10, 40, "a very long name indeed", "g", "l", 60)
         self.assertEqual([o[0] for o in c.ops], ["t", "t"])
 
+    def test_a_new_game_shows_all(self):
+        a, r, room = screen(map_show=mapview.CAN)
+        a.emu.proc = None
+        path = os.path.join(a.store.folder, "rom")
+        open(path, "wb").close()
+        a.build = lambda room, say: path
+        a.work = lambda fn, done=None, fail=None: done(fn()) if fail and done else None
+        a.backend.lease, a.backend.leased = lambda: None, lambda: None
+        a.emu.start, a.have_players, real = lambda *q: None, lambda d: None, (logic.read_seed, players.make)
+        logic.read_seed, players.make, room.attach = lambda f: None, lambda p: {}, lambda *q: None
+        try:
+            for was, then in ((mapview.CAN, 1), (0, 0)):            # the first start, and every later one
+                a.settings["map_show"], a.game_up = was, False
+                a.play(lambda t: None, self.fail)
+                self.assertTrue(a.game_up and room.g["played"])
+                self.assertEqual(a.settings["map_show"], then)
+        finally:
+            logic.read_seed, players.make = real
+        self.assertEqual(store.Store(tempfile.mkdtemp()).settings["map_show"], 1)
+
     def test_marks(self):
-        a, r, room = screen()
+        a, r, room = screen(map_show=0)
         room.items = {"have": {}, "done": set(range(359, 365))}      # all of Eastern Palace
         a.dirty = True
         a.tick(0)
@@ -2043,7 +2063,7 @@ class Play(unittest.TestCase):
         self.assertNotIn("m:Eastern Palace", keys())
         tap(a, "show")
         self.assertEqual([h["key"] for h in a.canvas.hits if h["key"].startswith("shows:")],
-                         ["shows:%d" % n for n in (2, 1, mapview.OPEN, 0, mapview.CAN)])
+                         ["shows:%d" % n for n in (2, mapview.OPEN, 0, mapview.CAN, 1)])
         r.back()
         show(a, mapview.CAN)
         self.assertNotIn("m:Eastern Palace", keys())             # (nor among what they can get)

@@ -812,6 +812,8 @@ class App:
             self.keys.clear()
             self.leaving = self.slow = self.mute = False
             self.hot = None
+            if "played" not in room.g:      # a new game's map starts with everything on it
+                self.settings["map_show"] = 1
             room.g["played"] = time.time()
             self.store.save()
             room.attach(self.emu, table, rules)
@@ -1814,7 +1816,7 @@ class RoomScreen(Screen):
             c.th = self.app.theme()
             c.rect(x - 2, y - 2, w + 4, rh * 5 + 8, BLACK, 6)
             c.rect(x, y, w, rh * 5 + 4, c.th.edge, 6)
-        for i, v in enumerate((2, 1, mapview.OPEN, 0, mapview.CAN)):
+        for i, v in enumerate((2, mapview.OPEN, 0, mapview.CAN, 1)):
             k, at = "shows:%d" % v, y + 2 + i * rh
             if touch:
                 c.hit(k, x, at, w, rh, lambda v=v: m.set_show(v))
