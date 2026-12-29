@@ -9,8 +9,8 @@ import traceback
 
 from . import emu as emu_mod
 from . import (
-    battery, fanfare, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, qr, rom, summary, sync, ui,
-    where)
+    battery, fanfare, game, hotkeys, icons, logic, mapmaker, mapview, menus, names, net, players, qr, rom, summary, sync,
+    ui, where)
 from .ui import BLACK, BLUE, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RED, W, ZELDA
 
 NEWS = 3.0                  # seconds an item found shows on the status line
@@ -198,7 +198,7 @@ class App:
             self.news_text, self.news_until, self.dirty = news.popleft(), now + NEWS, True
             if self.settings["fanfare"] and self.game_up and isinstance(self.screen, RoomScreen) and \
                     isinstance(self.news_text, sync.News) and len(news) < fanfare.MANY:
-                self.party = self.news_text, now
+                self.party, self.news_until = (self.news_text, now), now + fanfare.LASTS     # (one after the other)
         if self.due is not None and now >= self.due:
             self.due, self.dirty = None, True
         ends = list(self.flashes.values()) + [t for t in (self.due, self.over_due) if t is not None]
@@ -470,13 +470,13 @@ class App:
         elif action == "shader":
             self.shader_on = not self.shader_on
             if self.shader_on and not s["shader"]:
-                names = emu_mod.shaders()
-                self.set("shader", s["last_shader"] or (names[1][1] if len(names) > 1 else ""))
+                known = emu_mod.shaders()
+                self.set("shader", s["last_shader"] or (known[1][1] if len(known) > 1 else ""))
             e.set_shader(s["shader"] if self.shader_on else "")
         elif action == "shader_next":
-            names = emu_mod.shaders()
-            at = next((i for i, n in enumerate(names) if n[1] == (s["shader"] if self.shader_on else "")), 0)
-            self.pick_shader(names[(at + 1) % len(names)][1])
+            known = emu_mod.shaders()
+            at = next((i for i, n in enumerate(known) if n[1] == (s["shader"] if self.shader_on else "")), 0)
+            self.pick_shader(known[(at + 1) % len(known)][1])
             e.message("Shader: " + self.shader_name())
         elif action == "pause":
             e.toggle_pause()
@@ -1291,8 +1291,7 @@ class RoomScreen(Screen):
         self.view = 0               # Items: Zelda's, Metroid's, summary, checks, keys
         self.playing = None         # which of the first two the player is in, when last looked
         self.area = None
-        self.scope = 0              # the activity's: this player's, only what was traded, everyone's
-        self.others_at = 0
+        self.others_at = 0          # when the activity last asked what the others found for each other
         self.spoiler = self.spheres = self.state = None
         self.spoiler_view, self.spoiler_busy, self.spoiler_error = 0, False, ""
         self.told, self.told_until = "", 0      # the name of the icon tapped last
@@ -1363,7 +1362,7 @@ class RoomScreen(Screen):
         if self.page == 2:
             if r.new_chat:
                 r.new_chat, self.app.dirty = 0, True
-            if self.scope == 2 and r.online and time.monotonic() - self.others_at > 12:
+            if r.online and time.monotonic() - self.others_at > 12:
                 self.others_at = time.monotonic()
                 self.app.work(r.poll_others, None, lambda t: None)
 
@@ -1508,13 +1507,25 @@ class RoomScreen(Screen):
         if r.credits:
             c.hit("end", x, 8, 512 - x, 36, self.show_end)
             say = say or "Game complete. Tap for the summary"
-        lines = (say or news or text).split("\n")
+        else:                                       # (the dot tells how the connection is; a tap puts it in words)
+            c.hit("status", x, 8, 512 - x, 36, lambda: a.note(self.status()[0]))
+        if a.party and news is a.party[0]:
+            news = ""                               # the banner has it
+        started = r.linked or not r.multiworld or not r.online
+        here = names.here(r.where) if r.where and started and not say and not news else None
+        lines = (say or news or (here[0] if here else text)).split("\n")
         size = 16 if len(lines) == 1 else 14
-        if len(lines) == 1 and ui.width(lines[0], 16, 1) > SAY:
+        if here:                                    # where they are, and the floor, the world or the area
+            wide = ui.width(here[1], 14, 1)
+            most = 512 - x - 58 - wide
+            size = next((n for n in (16, 15, 14, 13) if ui.width(here[0], n, 1) <= most), 13)
+            lines = [ui.fit(here[0], size, 1, most)]
+            c.mid(500 - wide, 8, 36, here[1], 14, DIM, 1)
+        elif len(lines) == 1 and ui.width(lines[0], 16, 1) > SAY:
             lines, size = ui.wrap(lines[0], 14, 1, SAY)[:2], 14
         for i, line in enumerate(lines):        # (two for a spot with two treasures)
             c.mid(x + 34, 8 + i * 16, 36 if len(lines) == 1 else 20, line, size,
-                  INK if say else color, 1, "l", SAY)
+                  INK if say or here else color, 1, "l", 466 - x if here else SAY)
         peek = bool(r.g.get("peek"))
         c.tool("eye", 518, 8, 52, 36, "eye" if peek else "eye_off", self.turn_eye, on=peek)
         if peek and self.treasures is None and not self.peeking:
@@ -1908,21 +1919,14 @@ class RoomScreen(Screen):
 
     def draw_activity(self, c):
         a, r = self.app, self.room
-        x = 12
-        if not r.multiworld:
-            self.header(c, "Activity")
-        else:
-            if not a.game_up:
-                c.button("back", 8, 6, 72, 42, "Back", self.back, size=16)
-                x = 88
-            c.segments("scope", x, 6, 428 - x, 42, ("Mine", "Traded", "Everyone"), self.scope, self.set_scope)
-            c.button("say", 436, 6, 192, 42, "Send a message", self.say, size=16)
-        ev = [e for e in r.activity(self.scope == 2, self.scope == 0) if e["type"] != net.STATUS]
+        self.header(c, "Activity")
+        if r.multiworld:
+            c.button("say", 436, 5, 192, 40, "Send a message", self.say, size=16)
+        ev = [e for e in r.activity() if e["type"] != net.STATUS]
         if not ev:
             c.para(16, 76, W - 32, "Nothing yet. What you find shows up here." if not r.multiworld else
                    r.error or "Connecting to samus.link" if not r.online else
-                   "Nothing yet. What you find and what others find for you shows up here." if not self.scope else
-                   "Nothing yet. Items found for another player show up here.", 17)
+                   "Nothing yet. What anyone finds shows up here, and what they say.", 17)
 
         def draw(i, x, y, w):
             e = ev[i]
@@ -1934,10 +1938,6 @@ class RoomScreen(Screen):
                   fn=(lambda: self.resend(e)) if mine else (lambda: a.push(Ask(
                       a, "Message", text, "Reply", self.say))) if e["type"] == net.CHAT else None)
         self.list(c, "activity", 56, 366, len(ev), 60, draw)
-
-    def set_scope(self, i):
-        self.scope, self.others_at = i, 0
-        self.app.scroll["activity"] = 0
 
     def say(self):
         a, r = self.app, self.room

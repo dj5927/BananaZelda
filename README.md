@@ -39,6 +39,8 @@ Store's installed, take the port's two out of `roms/ports`.
   and buttons to save, load, rewind, speed up, pause and take a screenshot. The gear has everything else.
 - When the credits start, a **summary** opens on the touch screen: the time in both games, what you found when, bosses,
   shots, doors and who found what for whom. Done puts it away; a finished game's page has it again.
+- The **bar at the top** says where you are, with the floor, the world or the area. The dot in it is the connection: green
+  all is well, yellow items are on their way, orange no internet. Tap it to have that in words.
 - When you find an item, get one or send one, a **banner** with it runs across the touch screen (Settings, Item fanfare).
 - The battery is at the top left, with a bolt while it charges; it turns orange at 20% and red at 10%.
 - The colours are those of the game you are in: green in A Link to the Past, purple in Super Metroid.
@@ -65,8 +67,8 @@ Store's installed, take the port's two out of `roms/ports`.
 - **Items** opens on the game you are in and changes with it. Each game has its own menu there, drawn from your ROMs
   (gray until you have a thing; tap for its name). **Summary** counts what is
   found in all, by game and by area (tap an area for its list). Checks lists the 316 places by area.
-- **Activity** has every item, those you found for yourself too, and the chat. **Spoiler** stays shut until you
-  open it, and Hide shuts it again.
+- **Activity** is one stream, the latest first: what you found, for yourself or others, what the others found for you
+  and for each other, and the chat. **Spoiler** stays shut until you open it, and Hide shuts it again.
   **Players** shows who is connected.
 - The bin beside a game on the main menu deletes its ROM and takes it off the list; saves and save states stay.
   **History** has every game you played, and rebuilds the ROM of a deleted one.

@@ -6,11 +6,12 @@ from .mapmaker import PLACES, is_out, mask
 
 SPECIAL = {0x80: (0, 10, 12)}       # the grove of the Master Sword; the others lie by the waterfall
 WATERFALL = (0, 247, 37)
+BRIDGE = (0, 181, 178)              # where the hobo sleeps: the right half of the grove's screen
 _floors = {}                        # dungeon room -> [(place, floor, column, row)]
 _caves = {}                         # cave room -> [(place, its cells)]
 _parts, _cells = {}, {}
 
-ASKS = (0x7E0010, 0x92), (0x7E010C, 1), (0x7E0998, 2), (0x7E079F, 5), (0x7E0AF6, 6)        # all that read() reads
+ASKS = (0x7E0010, 0x92), (0x7E010C, 3), (0x7E0998, 2), (0x7E079B, 9), (0x7E0AF6, 6)        # all that read() reads
 
 
 def ask(emu, flag):
@@ -22,8 +23,9 @@ def ask(emu, flag):
 
 
 def read(ram, in_z3):
-    """-> {"g": "z", "w": 0 or 1, "x", "y"} on a world's map (0..256), {"g": "z", "room", "x", "y"} indoors
-    (tiles of its 64x64), {"g": "s", "a": area, "x", "y"} on an area's map (cells); None: no game is being
+    """-> {"g": "z", "w": 0 or 1, "x", "y"} on a world's map (0..256), {"g": "z", "room", "door", "x", "y"}
+    indoors (tiles of its 64x64; the door they came in by), {"g": "s", "a": area, "id": room, "x", "y"} on an area's map
+    (cells); None: no game is being
     played; False: nothing to go by just now (a menu, a door, a text box)"""
     if in_z3:
         b = ram(0x7E0010, 0x92)
@@ -31,29 +33,30 @@ def read(ram, in_z3):
         module, x, y = b[0], word(0x22), word(0x20)
         menu = module == 0x0E           # or a text box; what is under it is kept beside
         if menu:
-            module = ram(0x7E010C, 1)[0]
+            module = ram(0x7E010C, 3)[0]
         if module == 0x07 and b[0x0B]:
             room = word(0xA0) & 0x1FF
             # on the way through a door, over stairs or down a hole the number is the next room's already, while Link's
             # place, which counts on through all rooms, is still in the last
             if b[1] and not menu and (y >> 9) * 16 + (x >> 9) != room:
                 return False
-            return {"g": "z", "room": room, "x": (x & 511) / 8 + 1, "y": (y & 511) / 8 + 1.5}
+            door = ram(0x7E010C, 3)[2]
+            return {"g": "z", "room": room, "door": door, "x": (x & 511) / 8 + 1, "y": (y & 511) / 8 + 1.5}
         if module in (0x09, 0x0B) and not b[0x0B]:
             area = b[0x7A]
             if area >= 0x80:
-                w, x, y = SPECIAL.get(area, WATERFALL)
+                w, x, y = BRIDGE if area == 0x80 and (x & 511) >= 256 else SPECIAL.get(area, WATERFALL)
                 return {"g": "z", "w": w, "x": x, "y": y}
             return {"g": "z", "w": area >> 6 & 1, "x": min(x / 16 + 0.5, 256), "y": min(y / 16 + 0.75, 256)}
         return None if module < 6 and not menu else False
     state, = struct.unpack("<H", ram(0x7E0998, 2))
     if state != 8 and not 0x0C <= state <= 0x12:        # playing, or its pause screen
         return None if state < 5 else False
-    area, _, rx, _, ry = struct.unpack("<5B", ram(0x7E079F, 5))
+    room, _, area, _, rx, _, ry = struct.unpack("<HH5B", ram(0x7E079B, 9))
     x, _, y = struct.unpack("<3H", ram(0x7E0AF6, 6))
     if area > 5 or x > 0x1000 or y > 0x1000:
         return False
-    return {"g": "s", "a": area, "x": rx + x / 256 - 0.5, "y": ry + 1 + y / 256 - 0.5}
+    return {"g": "s", "a": area, "id": room, "x": rx + x / 256 - 0.5, "y": ry + 1 + y / 256 - 0.5}
 
 
 def part(room, x, y):

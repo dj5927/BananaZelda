@@ -4,7 +4,7 @@ import math
 from . import game, icons, mapmaker, ui
 from .ui import BLACK, GOLD, INK, METROID, W, ZELDA
 
-LASTS, MIDDLE, HALF = 2.4, 224, 62      # seconds; the banner's middle and half its height
+LASTS, MIDDLE, HALF = 4.4, 224, 62      # seconds; the banner's middle and half its height
 MANY = 3                                # with more than these still to tell, the status line alone does
 _SPARKS = [(i * 2.39996, 150 + i * 53 % 230, 6 + i * 7 % 9, i % 3) for i in range(42)]     # angle, reach, size, colour
 

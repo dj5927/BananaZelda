@@ -300,27 +300,28 @@ class Room:
             if w["world"] == self.world:
                 continue
             got = self.others.get(w["world"], {})
-            after = max(got) + 1 if got else 0
+            open_ids = [i for i, e in got.items() if not e["confirmed"]]        # (looked at again till they arrived)
+            after = min(open_ids) if open_ids else max(got) + 1 if got else 0
             _, events = self.ask(net.get_report, self.seed["id"], after, w["world"], (net.ITEM_FOUND,))
             got.update({e["id"]: e for e in events})
             self.others[w["world"]] = got
         self.changed()
 
-    def activity(self, everyone=False, own=False):
-        """the session's events, the latest first; own: with what this player found for themselves"""
-        ev = dict(self.events)
-        if everyone:
-            for got in list(self.others.values()):
-                ev.update(got)
+    def activity(self):
+        """all there is to tell, the latest first: the session's events, what the others found for each other, and
+        what this player found for themselves"""
+        ev = {}
+        for got in list(self.others.values()):
+            ev.update(got)
+        ev.update(self.events)                  # (the fresher ones)
         rows, last = [], 0
         for i in sorted(ev):                    # (in the server's order, whatever their times say)
             last = max(last, moment(ev[i]["time"]) or 0)
             rows.append((last, ev[i]))
-        if own:
-            rows += [(int(at), {"id": -1 - n, "type": net.ITEM_FOUND, "from": self.world, "to": self.world,
-                                "item": item, "location": game.location_index(loc), "message": "", "confirmed": True,
-                                "time": time.strftime(STAMP, time.gmtime(at)) if at else ""})
-                     for n, (at, loc, item) in enumerate(self.g.get("own", ()))]
+        rows += [(int(at), {"id": -1 - n, "type": net.ITEM_FOUND, "from": self.world, "to": self.world, "item": item,
+                            "location": game.location_index(loc), "message": "", "confirmed": True,
+                            "time": time.strftime(STAMP, time.gmtime(at)) if at else ""})
+                 for n, (at, loc, item) in enumerate(self.g.get("own", ()))]
         return [e for _, e in sorted(rows, key=lambda r: r[0])][::-1]
 
     def chat(self, text):

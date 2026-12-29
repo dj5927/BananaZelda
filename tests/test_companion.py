@@ -18,7 +18,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, emu, ending, fanfare, game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, rom,
+    app, battery, emu, ending, fanfare, game, hotkeys, icons, logic, mapmaker, mapview, menus, names, net, players, rom,
     store, sync, ui, where)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
@@ -217,6 +217,7 @@ class Where(unittest.TestCase):
             else:
                 spots.append(None)
         self.assertEqual(spots, [393.5, None, None, 383.625, 374.5])
+        self.assertEqual(where.read(self.ram(a10=9, a8A=0x80, a22=22 * 16), True)["x"], 181)        # the hobo's
         there = where.read(self.ram(a10=0x0E, a10C=7, a1A=0x100, a11=1, aA0=97, a22=760, a20=3136), True)
         self.assertEqual(there["room"], 97)                     # (a text box has steps of its own)
 
@@ -225,6 +226,37 @@ class Where(unittest.TestCase):
         self.assertEqual(where.find({"room": 0x70, "x": 16, "y": 9})[0], "Hyrule Castle")
         self.assertEqual([f["l"] for f in where.floors("Hyrule Castle")][:4], ["B3", "B2", "B1", "1F"])
         self.assertIsNotNone(where.part(0x70, 16, 9))
+
+    def test_what_places_are_called(self):
+        z = lambda **at: names.here(where.read(self.ram(**at), True))
+        inside = lambda room, door, x=256, y=400: z(a10=7, a1A=0x100, aA0=room, a10E=door, a22=room % 16 * 512 + x,
+                                                    a20=(room >> 4) * 512 + y)
+        self.assertEqual(z(a10=9, a22=3106, a20=1329, a8A=0x16), ("Potion Shop Grounds", "Light World"))
+        self.assertEqual(z(a10=9, a22=0x700, a20=0x700, a8A=0x5B), ("Pyramid", "Dark World"))
+        self.assertEqual(z(a10=0x0B, a8A=0x80), ("Master Sword Grove", "Light World"))
+        self.assertEqual(z(a10=0x0B, a8A=0x81), ("Zora's Domain", "Light World"))
+        self.assertEqual(inside(0xC9, 8), ("Eastern Palace", "1F"))
+        self.assertEqual(inside(0x70, 4, 128, 72), ("Hyrule Castle", "B2"))
+        self.assertEqual(inside(0x12, 2), ("Sanctuary", ""))
+        self.assertEqual(inside(0x11, 2), ("Hyrule Castle Sewers", "B1"))
+        self.assertEqual(inside(0x104, 1), ("Link's House", ""))
+        self.assertEqual(names.cave({"room": 0x122, "door": 0x65}), "Fortune Teller")
+        self.assertEqual(names.cave({"room": 0x120, "door": 0x84}), "Good Bee Cave")        # two behind one number
+        self.assertEqual(names.cave({"room": 0x120, "door": 0}), "Cave or house")
+        self.assertEqual(names.cave({"room": 0xE4}), "Old Man's Home")
+        m = bytearray(0x20000)
+        struct.pack_into("<H", m, 0x998, 8)
+        struct.pack_into("<HH5B", m, 0x79B, 0x92FD, 0, 0, 0, 20, 0, 4)
+        ram = lambda a, n: bytes(m[a - 0x7E0000:][:n])
+        self.assertEqual(names.here(where.read(ram, False)), ("Parlor", "Crateria"))
+        struct.pack_into("<H", m, 0x79B, 0x8000)
+        self.assertEqual(names.here(where.read(ram, False)), ("Crateria", ""))
+        self.assertEqual([len(s) for s in names.SCREENS], [64, 64])
+        for r in range(0x128):          # every room has a name, whatever door it was
+            for door in (0, 0x5E):
+                p = min(where.part(r, 32, 32) or [(32, 32)])
+                self.assertTrue(all(isinstance(n, str) for n in names.here(
+                    {"g": "z", "room": r, "door": door, "x": p[0], "y": p[1]})))
 
     def test_every_room_and_check(self):
         for r in range(0x128):          # any room there is has a map, and the place in it is found again
@@ -247,7 +279,7 @@ class Where(unittest.TestCase):
 
     def test_samus(self):
         ram = self.ram(a998=8, a79F=1, a7A1=10, a7A3=5, aAF6=0x380, aAFA=0x180)
-        self.assertEqual(where.read(ram, False), {"g": "s", "a": 1, "x": 13.0, "y": 7.0})
+        self.assertEqual(where.read(ram, False), {"g": "s", "a": 1, "id": 0, "x": 13.0, "y": 7.0})
         self.assertIsNone(where.read(self.ram(a998=1), False))
         self.assertIs(where.read(self.ram(a998=0xB), False), False)
         paused = self.ram(a998=0xF, a79F=1, a7A1=10, a7A3=5, aAF6=0x380, aAFA=0x180)
@@ -285,6 +317,41 @@ class Play(unittest.TestCase):
         room.online = False
         self.assertEqual(r.status()[1], ui.ORANGE)
 
+    def test_the_bar_says_where_you_are(self):
+        a, r, room = screen()
+        room.where = {"g": "z", "room": 0x70, "door": 4, "x": 16, "y": 9}
+        dot = lambda: next(o[5] for o in a.canvas.ops if o[0] == "r" and o[2:5] == (20, 12, 12))
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), words(a))[2]
+        said = look()
+        self.assertTrue("Hyrule Castle" in said and "B2" in said and "All caught up" not in said)
+        self.assertEqual(dot(), ui.GREEN)
+        room.owed = [[1, 1, 2], [2, 1, 2]]                      # the dot alone tells of the connection
+        self.assertNotIn("2 items on the way to you", look())
+        self.assertEqual(dot(), ui.GOLD)
+        tap(a, "status")                                        # until it is asked
+        self.assertIn("2 items on the way to you", look())
+        a.note_text, room.online = "", False
+        self.assertIn("B2", look())
+        self.assertEqual(dot(), ui.ORANGE)
+        room.online, room.linked = True, False                  # there is something to do
+        self.assertIn("Start a new file in the game to connect", look())
+        room.linked = True
+        room.news.append("Mia: hello")                          # what has no banner still shows
+        self.assertIn("Mia: hello", look())
+        for power in (None, (100, True)):                       # every name fits, beside a battery too
+            a.power, a.news_text = power, ""
+            a.power_at = time.monotonic() + 99
+            every = [(n, w) for w, s in zip(("Light World", "Dark World"), names.SCREENS) for n in s]
+            every += [(n, "" if "Wrecked Ship" in n else "Wrecked Ship") for n in names.ROOMS.values()] + [(n, "") for _, n in names.DOORS.values()]
+            real = names.here
+            try:
+                for one in sorted(set(every)):
+                    names.here = lambda pos: one
+                    a.draw()
+                    self.assertIn(one[0], words(a))
+            finally:
+                names.here = real
+
     def test_news_one_at_a_time_in_the_connections_colour(self):
         a, r, room = screen()
         e = lambda i, frm, to: {"id": i, "from": frm, "to": to, "item": 0x0A, "type": net.ITEM_FOUND}
@@ -294,7 +361,7 @@ class Play(unittest.TestCase):
         room.online = False
         now = time.monotonic()
         seen = []
-        for t in (0, 1, 2.9, 3.1, 5, 6.2, 7):
+        for t in (0, 1, 4.3, 4.5, 8, 8.9, 9.1):          # (each as long as its banner)
             a._clock(now + t)
             a.draw()
             seen.append(a.news_text)
@@ -461,17 +528,25 @@ class Play(unittest.TestCase):
                                      "message": "", "confirmed": True,
                                      "time": time.strftime(sync.STAMP, time.gmtime(t))}, **k)
         room.events = {1: ev(1, at - 60), 2: ev(2, at + 60), 3: ev(3, at - 90), 4: ev(4, 0, time="?")}
-        self.assertEqual([e["id"] for e in room.activity(own=True)], [4, 3, 2, -2, 1, -1])
-        self.assertEqual([e["id"] for e in room.activity()], [4, 3, 2, 1])
+        self.assertEqual([e["id"] for e in room.activity()], [4, 3, 2, -2, 1, -1])
+        room.others = {1: {5: ev(5, at + 90, to=2), 2: ev(2, at + 60, confirmed=False)}}
+        self.assertEqual([e["id"] for e in room.activity()], [5, 4, 3, 2, -2, 1, -1])
+        self.assertTrue(all(e["confirmed"] for e in room.activity()))           # (mine are the fresher ones)
         r.go(2)
         a.tick(0)
         self.assertIn("You found Missile", words(a))
         self.assertIn(game.LOCATIONS[256][0], words(a))                 # (no time to show)
-        tap(a, "scope:1")
-        self.assertNotIn("You found Missile", words(a))
         self.assertIn("Bow from Mia", words(a))
-        room.events, room.seed["mode"] = {}, "singleplayer"
-        r.scope = 0
+        self.assertIn("Mia found Bow for Boss", words(a))
+        asked, real = [], net.get_report
+        net.get_report = lambda token, seed, after, world, types: (asked.append((world, after)), ([], []))[1]
+        room.token, room.seed["id"], room.others = "t", 1, {1: {7: ev(7, at, confirmed=False), 9: ev(9, at)}}
+        try:
+            room.poll_others()
+        finally:
+            net.get_report = real
+        self.assertEqual(asked, [(1, 7), (2, 0)])               # what was still on its way is asked for again
+        room.events, room.others, room.seed["mode"] = {}, {}, "singleplayer"
         a.dirty = True
         a.tick(0)
         self.assertIn("You found Missile", words(a))
@@ -533,6 +608,10 @@ class Play(unittest.TestCase):
         a.tick(0)
         self.assertGreater(big()[0][4], 30)
         self.assertEqual([h["key"] for h in a.canvas.hits], hits)               # nothing is in the way of a finger
+        a.party = a.party[0], a.party[1] - 2
+        a.dirty = True
+        a.tick(0)
+        self.assertTrue(big())                                                  # (it stays for over four seconds)
         a.party = a.party[0], a.party[1] - 2
         a.dirty = True
         a.tick(0)
