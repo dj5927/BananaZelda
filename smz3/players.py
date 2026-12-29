@@ -1,6 +1,7 @@
 """Link and Samus as they look in this game, chosen sprites and all, out of the ROM that was built: the player's mark
 on the map, standing. make() -> their pictures, a row for each mail or suit."""
 import struct
+import time
 
 LINK, SAMUS = (18, 26), (40, 50)        # a cell of each picture; Samus's is made smaller, see SMALL
 SMALLER = (28, 35)                      # a cell once it is
@@ -25,6 +26,20 @@ class _Rom:
 
     def word(self, a):
         return struct.unpack("<H", self.sm(a, 2))[0]
+
+
+class _Own(_Rom):
+    """the two games as they are, before any seed: either may be None"""
+    def __init__(self, sm, z3):
+        self.games = sm, z3
+
+    def sm(self, a, n):
+        a = (a >> 16 & 0x7F) * 0x8000 + (a & 0x7FFF)
+        return self.games[0][a:a + n]
+
+    def z3(self, a, n):
+        a = (a >> 16 & 0x7F) * 0x8000 + (a & 0x7FFF)
+        return self.games[1][a:a + n]
 
 
 def _colors(b):
@@ -100,6 +115,77 @@ def _smaller(px, k):
             if len(got) * 2 > n * n:
                 out[x, y] = bytes(sum(c[q] for c in got) // len(got) for q in range(3)) + b"\xff"
     return out
+
+
+def _soft(px, w, h, k):
+    """{(x, y): RGBA}, which starts at 0, 0, as a picture of w x h, k times the size, with soft edges"""
+    out, n = bytearray(w * h * 4), 3
+    steps = [(i + .5) / n for i in range(n)]
+    for y in range(h):
+        for x in range(w):
+            got = [c for c in (px.get((int((x + i) / k), int((y + j) / k))) for j in steps for i in steps) if c]
+            if got:
+                at = (y * w + x) * 4
+                out[at:at + 4] = bytes([sum(c[q] for c in got) // len(got) for q in range(3)] + [255 * len(got) // (n * n)])
+    return bytes(out)
+
+
+# the little ones of the title screen, out of the two games. Link: his head and his bodies in a step's four pictures, a 1
+# where one is turned round; Samus: her pose and its pictures. In their sheets a row for each of these, then the same turned
+LITTLE, BIT, BITS = (.75, .62), ((14, 20), (32, 32)), (4, 10)       # (how much smaller; a cell; cells in a row)
+_WALKS = ((1, 0), ((3, 1, 0), (4, 1, 0), (3, 1, 0), (4, 1, 1))), ((2, 0), ((1, 2, 0), (0, 2, 0), (1, 2, 0), (0, 2, 1))), \
+    ((0, 0), ((0, 1, 0), (1, 1, 0), (0, 1, 0), (2, 1, 0)))          # down, up, to the right
+_MOVES = (1, (0,)), (9, range(10)), (0x19, range(1, 9))             # stands, runs, spins
+
+
+def little(sm, z3):
+    """-> {name: (w, h, RGBA)}: t.link and t.samus, of each game that is there"""
+    rom, out = _Own(sm, z3), {}
+    for name, game, make, size, wide in (("t.link", z3, _walks, BIT[0], BITS[0]), ("t.samus", sm, _moves, BIT[1], BITS[1])):
+        if not game:
+            continue
+        try:
+            rows = make(rom)
+        except (ValueError, IndexError, struct.error):
+            continue
+        (w, h), k = size, LITTLE[name == "t.samus"]
+        sheet = bytearray(w * h * 4 * wide * 2 * len(rows))
+        for r, row in enumerate(rows):
+            for n, px in enumerate(row):
+                pic = _soft(px, w, h, k)
+                time.sleep(.004)                                    # (the title moves meanwhile)
+                for y in range(h):
+                    line = pic[y * w * 4:(y + 1) * w * 4]
+                    turned = b"".join(line[x:x + 4] for x in range(w * 4 - 4, -1, -4))
+                    for at, d in ((r, line), (r + len(rows), turned)):
+                        i = ((at * h + y) * wide + n) * w * 4
+                        sheet[i:i + w * 4] = d
+        out[name] = w * wide, h * 2 * len(rows), bytes(sheet)
+    return out
+
+
+def _walks(rom):
+    ink, rows = _colors(rom.z3(_MAILS, 30)), []
+    for head, bodies in _WALKS:
+        row = []
+        for n, (col, line, turned) in enumerate(bodies):
+            body = _link(rom, (((col, line), 9),))
+            if turned:
+                body = {(17 - x, y): v for (x, y), v in body.items()}
+            body.update(_link(rom, ((head, 1 + n % 2),)))           # (the head goes up and down)
+            row.append({p: ink[v] for p, v in body.items()})
+        rows.append(row)
+    return rows
+
+
+def _moves(rom):
+    ink = _colors(rom.sm(_SUITS[0] + 2, 30))
+    w, h = (round(v / LITTLE[1]) for v in BIT[1])
+    rows = [[{(x + w // 2, y + (24 if pose != 0x19 else h // 2 + 3)): ink[v] for (x, y), v in _pose(rom, pose, n).items()}
+             for n in frames] for pose, frames in _MOVES]
+    if not all(all(row) for row in rows):
+        raise ValueError("no pictures of Samus")
+    return rows
 
 
 def _sheet(rows, w, h, line=True):

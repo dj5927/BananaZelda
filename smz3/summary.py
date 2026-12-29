@@ -63,10 +63,7 @@ class Pages:
         n = self.names[self.page]
         c.th = METROID if n == "Metroid" else BOTH if n == "Players" else ZELDA
         {"Summary": self.summary, "Zelda": self.zelda, "Metroid": self.metroid, "Players": self.players}[n](c)
-        power = self.app.power
-        each = (408 if power else 500) // len(self.names)
-        if power:
-            ui.battery(c, 420, 435, *power)
+        each = 500 // len(self.names)
         for i, name in enumerate(self.names):
             c.th = METROID if name == "Metroid" else ZELDA
             c.chip("end:%d" % i, 12 + i * each, 434, each - 6, 38, name, i == self.page)

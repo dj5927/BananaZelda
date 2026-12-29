@@ -10,8 +10,8 @@ import traceback
 
 from . import emu as emu_mod
 from . import (
-    battery, fanfare, game, hints, hotkeys, icons, logic, mapmaker, mapview, menus, music, names, net, players, qr, rom, summary, sync, title,
-    ui, voyage, where)
+    battery, fanfare, game, hints, hotkeys, icons, launch, logic, mapmaker, mapview, menus, music, names, net, players, qr, rom,
+    summary, sync, title, ui, voyage, where)
 from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED,
                  W, ZELDA)
 
@@ -60,6 +60,7 @@ class App:
         self.news_text, self.news_until = "", 0     # and the items found, one after the other
         self.party = None                           # the one the fanfare is for, and since when
         self.dark = False                   # the player is in the Dark World, as far as the panel shows it
+        self.launch = None                  # launch.Launch: from the Play button until their place is known
         self.voyage = None                  # voyage.Voyage: the player is on the way to another world
         self.hot = None                     # what a hotkey just did: (icon, words, until when it shows)
         self.slow = self.mute = False
@@ -85,6 +86,8 @@ class App:
             with open(os.path.join(ui.HERE, "data", pack), "rb") as f:
                 for name, p in mapmaker.unpack(f.read()).items():
                     backend.image(name, *p)
+        self.sketching = False              # they are being made: all else is slower meanwhile
+        self.little = set()                 # the title's little Link and Samus, out of the games that are there
         self.stack = [Home(self)]
         self.title = title.Title(self)
         self.above, self.above_due, self.above_cost = None, None, 0.02      # the top screen, when it moves again
@@ -245,13 +248,21 @@ class App:
             if not to:
                 if self.voyage:
                     self.voyage.ends = self.voyage.ends or now
-            elif to in voyage.KINDS and self.settings["voyage"] and self.game_up and isinstance(self.screen, RoomScreen):
+            elif to in voyage.KINDS and not self.launch and self.settings["voyage"] and self.game_up and isinstance(self.screen, RoomScreen):
                 self.voyage, self.dirty = voyage.Voyage(to, now), True
                 if self.worn:                       # the page stays as it was last seen, all that moved on it, too
                     still = [o for o in self.over if o[0] != "v"]
                     self.canvas.tops = [(None, self.worn, lambda c: c.ops.extend(still), False)]
                     self.canvas.on_top(self._voyage)
                     self.over_due = now
+        if self.launch:
+            s = self.screen
+            if not isinstance(s, RoomScreen) or s.room is not r:
+                self.launch, self.dirty = None, True
+            else:
+                was = self.launch.ends
+                self.launch.step(now, s.busy, self.game_up, r, self.atlas.world)
+                self.dirty = self.dirty or was != self.launch.ends      # (the page as it is now lies beneath)
         if self.voyage and not self.game_up:
             self.voyage, self.dirty = None, True
         elif self.voyage and r and r.where and self.voyage.there(r.where):
@@ -279,7 +290,7 @@ class App:
 
     def plain(self):
         """something can't be drawn: the game's page anew, without all that was open or on the way"""
-        self.party = self.voyage = self.touch = self.focus = self.pressed = None
+        self.party = self.launch = self.voyage = self.touch = self.focus = self.pressed = None
         if self.room:
             self.stack = self.stack[:1] + [RoomScreen(self, self.room)]
         self.dirty = True
@@ -336,7 +347,9 @@ class App:
         if abs(self.above_at - start) < .2:
             self.now = self.above_at            # (drawn as it is when it is seen: even steps, however long it takes)
         waited = self.backend.present(self.above.ops, None, (), self.above.over()) or 0
-        self.above_cost += (time.monotonic() - start - waited - self.above_cost) / 8
+        cost = time.monotonic() - start - waited
+        if not self.sketching:                  # (one that took long by itself, as with new pictures, says little)
+            self.above_cost += (min(cost, self.above_cost * 1.5) - self.above_cost) / 8
         self._next_above()
 
     def _next_above(self):
@@ -368,6 +381,8 @@ class App:
         self.screen.draw(c)
         if self.voyage:
             c.on_top(self._voyage)
+        if self.launch:
+            c.on_top(self._launch)
         if self.toast_text:
             lines = ui.wrap(self.toast_text, 16, 1, W - 60)[:3]
 
@@ -400,6 +415,12 @@ class App:
             self.animate()
         else:
             self.voyage = None
+
+    def _launch(self, c):
+        if self.launch and self.launch.draw(c, self.now):
+            self.animate()
+        else:
+            self.launch = None
 
     def _party(self, c):
         if self.party and fanfare.draw(c, self.party[0], self.now - self.party[1], self.atlas.world):
@@ -444,7 +465,7 @@ class App:
     def on_touch(self, phase, x, y):
         if phase != "move" or not self.touch or not self.touch["pan"]:
             self.dirty = True
-        if phase == "down" and self.voyage and self.voyage.covers(time.monotonic()):
+        if phase == "down" and any(v and v.covers(time.monotonic()) for v in (self.voyage, self.launch)):
             return                          # (nothing of what lies there is to be seen)
         if phase == "down":
             self.pad = False
@@ -494,7 +515,7 @@ class App:
             for action, on in self.keys.feed(code, down):
                 self.act(action, on)
             return
-        if not down:
+        if not down or self.launch and code != 304:
             return
         self.dirty = True
         if code in DPAD:
@@ -652,6 +673,7 @@ class App:
                 self.sheets.discard("icons")    # (drawn again with Super Metroid's own)
                 self.store.save()
             self.atlas.start()
+            self.work(self.draw_little, self.have_little, lambda text: self.have_little({}))    # (else a dot will do)
             if again and len(found) == 2:
                 self.toast("Both games found", GREEN)
 
@@ -659,6 +681,18 @@ class App:
             self.finding = False
             self.alert(text)
         self.work(lambda: rom.find_games(self.folders, self.store.roms), done, fail)
+
+    def draw_little(self):
+        self.sketching = True
+        games = [None if "t." + name in self.little or k not in self.store.roms else rom.read_game(*self.store.roms[k])[1]
+                 for k, name in (("sm", "samus"), ("z3", "link"))]
+        return players.little(*games)
+
+    def have_little(self, d):
+        self.sketching = False
+        for name, p in d.items():
+            self.backend.image(name, *p)
+        self.little |= set(d)
 
     def missing(self):
         return [n for k, n in (("sm", "Super Metroid"), ("z3", "A Link to the Past")) if k not in self.store.roms]
@@ -983,25 +1017,30 @@ class Screen:
     def idle(self):
         pass
 
+    @property
+    def edge(self):
+        """where the top's right side ends: at the battery, while no game runs; then it is at the left, as on the tabs"""
+        return W - 92 if self.app.power and not self.app.game_up else W
+
     def header(self, c, title=None, right="", color=DIM):
         c.rect(0, 0, W, 52, c.th.panel)
         c.rect(0, 50, W, 2, c.th.edge)
         x = 16
         if len(self.app.stack) > 1:
             c.button("back", 8, 5, 72, 40, "Back", self.back, size=16)
-            x = 88
-        x = self.battery(c, x if x > 16 else 12) + (4 if self.app.power else 6 if x > 16 else 0)
+            x = 94
+        self.battery(c, 12 if x == 16 else 88)
+        if self.app.power and self.app.game_up:
+            x += 92 if x > 16 else 90
         rw = max(self.beside, ui.width(right, 16, 0) if right else 0)
-        c.menu(x, 16, title or self.title, c.th.tint, "l", W - x - rw - 30)
+        c.menu(x, 16, title or self.title, c.th.tint, "l", self.edge - x - rw - 30)
         if right:
-            c.mid(W - 16, 2, 46, right, 16, color, 0, "r")
+            c.mid(self.edge - 16, 2, 46, right, 16, color, 0, "r")
 
     def battery(self, c, x=12):
-        """-> where there is room again"""
-        if not self.app.power:
-            return x if x > 12 else 16
-        ui.battery(c, x, 8, *self.app.power)
-        return x + 92
+        """at the right, or at x while a game runs"""
+        if self.app.power:
+            ui.battery(c, x if self.app.game_up else W - 92, 8, *self.app.power)
 
     def list(self, c, key, y, h, n, rh, draw, x=12, w=W - 24):
         """n rows of the height rh; draw(i, x, y, w) for those in sight"""
@@ -1211,7 +1250,7 @@ class Choose(Screen):
         self.header(c)
         names = [(i, n) for i, n in enumerate(self.names) if self.find.lower() in n[0].lower()]
         if len(self.names) > 40:
-            c.button("find", W - 196, 6, 184, 42, 'Find: "%s"' % self.find if self.find else "Find by name",
+            c.button("find", self.edge - 196, 6, 184, 42, 'Find: "%s"' % self.find if self.find else "Find by name",
                      lambda: a.push(Keyboard(a, "Find", self.find, self.found, most=20, empty=True)), size=16)
         ready = self.sheet and a.sheet(self.sheet)
         cell = (16, 24) if self.sheet == "link" else (32, 48)
@@ -1437,6 +1476,8 @@ class RoomScreen(Screen):
         self.need = None            # of it, what one can't do without: hints.needed()
         self.spoiler_open = False   # hidden again, it stays here: showing it once more asks nobody
         self.who, self.where, self.find = -1, "", ""
+        if not voyage.known("play"):    # (there by the time Play is pressed)
+            app.work(voyage.ready)
         self.code = None
         self.map = mapview.MapView(app, room)
         self.map.treasure = self.treasure
@@ -2021,6 +2062,7 @@ class RoomScreen(Screen):
             self.busy = ""
             self.app.alert(t)
         self.busy = "Getting ready"
+        self.app.launch, self.app.dirty = launch.Launch(time.monotonic()), True
 
         def started():
             for _ in range(600):
@@ -2234,7 +2276,7 @@ class RoomScreen(Screen):
         else:
             self.header(c, "Activity")
         if r.multiworld:
-            c.button("say", 400 if a.game_up else 460, 6, 168, 38, "Send a message", self.say, size=16)
+            c.button("say", 400 if a.game_up else self.edge - 180, 6, 168, 38, "Send a message", self.say, size=16)
         ev = [e for e in r.activity() if e["type"] != net.STATUS]
         if not ev:
             c.para(16, 76, W - 32, "Nothing yet. What you find shows up here." if not r.multiworld else
@@ -2726,7 +2768,6 @@ def when_music_shows(c, a):
 class Music(Rows):
     """The packs on the card, what is in each, and the zips to unpack"""
     title = "Music"
-    beside = 146
 
     def __init__(self, app):
         super().__init__(app)
@@ -2734,7 +2775,8 @@ class Music(Rows):
         self.zips = []
         self.scan()
 
-    def scan(self):
+    def scan(self, fresh=None):
+        """fresh: the folder of a pack just installed. It plays where the game's own music would"""
         a, self.packs = self.app, None
 
         def look():
@@ -2744,6 +2786,10 @@ class Music(Rows):
 
         def done(got):
             self.packs, self.zips = got
+            new = [p for p in self.packs if fresh and p.key.split("/")[0] == fresh]
+            if new:
+                keys, best = a.chosen_music(), max(new, key=lambda p: len(p.tracks))
+                a.use_music(*[k or (best.key if n else "") for k, n in zip(keys, (best.zelda, best.metroid))])
             a.dirty = True
 
         def fail(text):
@@ -2783,7 +2829,7 @@ class Music(Rows):
 
         def done(whole):
             a.unpacking = None
-            self.scan()
+            self.scan(music.clean(name[:-4]) if whole else None)
             if not whole:
                 a.toast("Stopped: nothing was installed")
             elif a.stack[-1] is self:
@@ -2813,7 +2859,6 @@ class Music(Rows):
     def draw(self, c):
         super().draw(c)
         n = len(self.rows())
-        c.button("again", W - 154, 6, 142, 42, "Look again", self.scan, size=16, off=self.packs is None)
         if self.packs is None:
             c.text(W / 2, 80 + n * 58, "Looking at your packs", 17, DIM, 0, "c")
         elif n < 5:
@@ -2927,7 +2972,7 @@ class Keys(Screen):
             c.button("clear", 332, 294, 256, 56, "Take it off", lambda: self.bind([]))
             return
         self.header(c)
-        c.button("defaults", W - 212, 6, 200, 42, "Defaults", lambda: a.push(
+        c.button("defaults", self.edge - 212, 6, 200, 42, "Defaults", lambda: a.push(
             Ask(a, "Put all hotkeys back?", "", "Put back", self.defaults)), size=16)
 
         def draw(i, x, y, w):

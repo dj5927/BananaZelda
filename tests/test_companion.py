@@ -20,8 +20,8 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, device, emu, ending, fanfare, game, hotkeys, hints, icons, logic, mapmaker, mapview, menus, music, names, net, players,
-    rom, route, store, sync, title, ui, voyage, where, zebes)
+    app, battery, device, emu, ending, fanfare, game, hotkeys, hints, icons, launch, logic, mapmaker, mapview, menus, music, names, net,
+    players, rom, route, store, sync, title, ui, voyage, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
 SEED = json.load(open(HERE + "/seed.json"))
@@ -466,6 +466,12 @@ class Music(unittest.TestCase):
         self.assertEqual(led, {"SMZ3-x-1.pcm": "One/t-1.pcm", "SMZ3-x-2.pcm": "One/t-2.pcm", "SMZ3-x-99.pcm": "One/t-99.pcm",
                                "SMZ3-x-101.pcm": "Super Metroid/t-1.pcm", "SMZ3-x-103.pcm": "Super Metroid/t-3.pcm"})
         self.assertEqual(a.no_music, "")
+        dots = os.path.join(a.store.folder, "SMZ3-V11.3.2-7-Me.sfc")
+        os.rename(self.rom, dots)
+        d = os.path.dirname(a.with_music(self.room, dots))              # the emulator looks for the second of these names
+        for name in ("SMZ3-V11.3.2-7-Me", "SMZ3-V11.3"):
+            self.assertLessEqual({name + ".msu", name + "-1.pcm", name + "-103.pcm"}, set(os.listdir(d)))
+        os.rename(dots, self.rom)
         a.use_music("", "Super Metroid/t")
         d = os.path.dirname(a.with_music(self.room, self.rom))
         self.assertEqual(sorted(f for f in os.listdir(d) if f.endswith("pcm")), ["SMZ3-x-%d.pcm" % n for n in (101, 103, 99)])
@@ -578,7 +584,9 @@ class Music(unittest.TestCase):
         self.assertEqual(a.chosen_music(), ("", "Both/t"))              # nothing in it to play
         tap(a, "back")
         shutil.rmtree(os.path.join(a.music_folder(), "Both"))
-        tap(a, "again")
+        self.assertNotIn("Look again", words(a))
+        tap(a, "back")
+        a.push(app.Music(a))                                            # (it looks each time the page opens)
         a.tick(0)
         self.assertIn("Not on the card now", words(a))
         tap(a, "r:0")
@@ -594,6 +602,7 @@ class Music(unittest.TestCase):
         a.tick(0)
         self.assertIn("New is installed", [o[3] for o in a.canvas.ops if o[0] == "t"] + [a.stack[-1].title])
         self.assertTrue(os.path.exists(path))                           # (only once it is said)
+        self.assertEqual(a.chosen_music(), ("New/t", "New/t"))          # and it plays without another word
         tap(a, "yes")
         a.tick(0)
         self.assertFalse(os.path.exists(path))
@@ -658,9 +667,34 @@ class TitleScreen(unittest.TestCase):
 
     def test_one_dot_from_world_to_world(self):
         places = [p[2] for p in title.TOUR]
-        self.assertEqual([p for p, q in zip(places, places[-1:] + places[:-1]) if p != q], [1, 0, 1, 2])
+        self.assertEqual([p for p, q in zip(places, places[-1:] + places[:-1]) if p != q], [0, 1, 2, 1])
+        middle = lambda p: (p[0], p[1] - title.MIDDLE[p[2]])
         for a, b in zip(title.TOUR, title.TOUR[1:] + title.TOUR[:1]):
-            self.assertLess(math.dist(a[:2], b[:2]), 14)                # it never jumps
+            self.assertLess(math.dist(middle(a), middle(b)), 14)        # it never jumps
+            if a[2] != 1 != b[2]:
+                continue
+            world = a if a[2] != 1 else b
+            if a[2] != b[2]:                                            # by the house's door, and by the round one
+                self.assertLess(math.dist(middle(world), (title.DOOR, None, title.RING)[world[2]]), 7)
+
+    def test_a_little_link_and_samus(self):
+        self.assertEqual(players.little(None, None), {})
+        self.assertEqual(players.little(bytes(0x300000), bytes(0x8000)), {})    # (not what it should be)
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        for little in (set(), {"t.link"}, {"t.link", "t.samus"}):
+            a.little = little
+            for at, (x, y, where, row, n) in enumerate(title.TOUR):
+                c, t = ui.Canvas(), (at + .1) / 30
+                a.title.traveller(c, t, (0, lambda y: 0, 0), where != 1)
+                self.assertEqual(c.ops, [])                             # it is drawn once
+                a.title.traveller(c, t, (0, lambda y: 0, 0), where == 1)
+                seen = {o[1] for o in c.ops if o[0] == "i"} - {"t.glow", "t.small"}
+                self.assertEqual(seen, little & {("t.link", "", "t.samus")[where]})
+                for o in c.ops:
+                    if o[1] in little:                                  # a picture of its sheet
+                        w, h = (4 * 14, 6 * 20) if o[1] == "t.link" else (10 * 32, 6 * 32)
+                        self.assertTrue(o[2] + o[4] <= w and o[3] + o[5] <= h)
+        a.title.traveller(c, 1e6, (0, lambda y: 0, 0), False)           # and after many rounds
 
     def test_the_battery_before_a_game(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
@@ -672,9 +706,20 @@ class TitleScreen(unittest.TestCase):
             for power in (None, (64, False)):
                 a.power, a.power_at = power, time.monotonic() + 99
                 a.draw()
-                for ops in (a.canvas.ops, a.above.over()):              # on both screens
-                    ops = [p for o in ops for p in (o[7] if o[0] == "s" else (o,))]
-                    self.assertEqual("64%" in [o[3] for o in ops if o[0] == "t"], bool(power), type(s).__name__)
+                self.assertEqual("64%" in words(a), bool(power), type(s).__name__)
+                self.assertTrue(all(o[1] > ui.W - 92 for o in a.canvas.ops if o[0] == "t" and o[3] == "64%"))   # at the right
+                self.assertNotIn("64%", [o[3] for o in a.above.ops + a.above.over() if o[0] == "t"])    # only below
+
+    def test_no_battery_on_a_finished_game(self):
+        a, r, room = screen()
+        a.power, a.power_at, a.game_up = (64, False), time.monotonic() + 99, False
+        room.g["end"] = collections.defaultdict(lambda: 7, {"at": 1.7e9, "places": [100, 90]})
+        s = app.End(a, room)
+        a.push(s)
+        for i in range(len(s.pages.names)):
+            s.pages.go(i)
+            a.draw()
+            self.assertNotIn("64%", words(a))
 
     def test_a_tap_on_play_goes_off(self):
         a, r, room = screen()
@@ -691,6 +736,85 @@ class TitleScreen(unittest.TestCase):
         a.title.struck -= 1
         self.assertFalse(look())
         self.assertIn("Building", words(a))
+
+    def test_from_play_to_the_map(self):
+        room = type("R", (), {"where": None, "resting": None, "menu_at": None})()
+        new = lambda: launch.Launch(100)
+        k = new()
+        k.step(101, "Building the game", False, room, False)
+        k.step(160, "Building the game", False, room, False)
+        self.assertEqual((k.ends, k.words), (None, "Building the game"))        # however long that takes
+        k.step(161, "", True, room, True)
+        k.step(170, "", True, room, True)
+        self.assertIsNone(k.ends)                                       # it runs, but doesn't say where they are
+        room.where = {"g": "z"}
+        k.step(171, "", True, room, False)
+        self.assertIsNone(k.ends)                                       # the maps aren't there yet
+        k.step(172, "", True, room, True)
+        self.assertEqual(k.ends, 172)
+        k = new()
+        k.step(100.5, "", True, room, True)
+        self.assertEqual(k.ends, 100 + launch.LEAST)                    # not over before one sees it
+        k = new()
+        k.step(101, "", True, room, False)
+        k.step(102 + launch.MAPS, "", True, room, False)
+        self.assertTrue(k.ends)                                         # maps that never come
+        room.where, room.menu_at = None, 90
+        k = new()
+        k.step(105, "", True, room, True)
+        self.assertIsNone(k.ends)
+        k.step(106 + launch.MENU, "", True, room, True)
+        self.assertTrue(k.ends)                                         # the game waits at its own menu
+        room.menu_at = None
+        k = new()
+        k.step(105, "", True, room, True)
+        k.step(106 + launch.MOST, "", True, room, True)
+        self.assertTrue(k.ends)                                         # a game that says nothing
+        k = new()
+        k.step(105, "Building the game", False, room, True)
+        k.step(105.5, "", False, room, True)
+        self.assertEqual(k.ends, 105.5)                                 # it couldn't be started
+        k = new()
+        k.step(105, "", True, room, True)
+        k.step(106, "", False, room, True)
+        self.assertEqual(k.ends, 106)                                   # it closed again
+        k = new()
+        k.up = 101
+        for n in range(400):
+            now = 100 + n / 30
+            k.ends = 110 if now >= 110 else None
+            c = ui.Canvas()
+            more = k.draw(c, now)
+            self.assertEqual(more, now < 110 + launch.ENDS)
+            self.assertTrue(all(min(o[2:6]) >= 0 for o in c.ops if o[0] == "i"))
+            self.assertTrue(k.covers(now) or now < 100.5 or now >= 110)
+
+    def test_play_shows_the_way_to_the_game(self):
+        a, r, room = screen()
+        a.game_up, a.emu.proc, a.missing = False, None, lambda: []
+        said = []
+        a.play = lambda say, fail: said.append((say, fail))
+        r.play()
+        a.tick(0)
+        self.assertEqual(a.launch.words, "Getting ready")
+        self.assertEqual([o[0] for o in a.over if o[0] == "v"], ["v"])  # over everything
+        a.launch.began -= 1
+        a.on_touch("down", 100, 350)
+        self.assertIsNone(a.touch)                                      # what lies beneath can't be touched
+        said[0][1]("The seed can't be read")                            # it fails: the page is back, and says why
+        a.tick(0)
+        self.assertTrue(a.launch.ends)
+        a.launch.ends -= 5
+        a.dirty = True
+        a.tick(0)
+        a.tick(0)
+        self.assertIsNone(a.launch)
+        self.assertIn("The seed can't be read", words(a))
+        r.play()
+        a.tick(0)
+        a.on_key(304, True)                                             # B goes back meanwhile
+        a.tick(0)
+        self.assertIsNone(a.launch)
 
     def test_an_even_pace(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])

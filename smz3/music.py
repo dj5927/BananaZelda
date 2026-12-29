@@ -283,15 +283,17 @@ def knows(rom):
 
 def lend(rom, tracks):
     """-> the ROM to start: a copy in memory with the tracks beside it under its name. The emulator goes by names,
-    and so do the saves: this way neither the card's pack nor the saves are touched."""
+    and so do the saves: this way neither the card's pack nor the saves are touched. It takes what follows the last dot off
+    a name twice, though, and SMZ3-V11.3.2-1-Me.sfc has more of them: the tracks are there under both names."""
     clear()
     os.makedirs(spot())
     stem = os.path.join(spot(), os.path.splitext(os.path.basename(rom))[0])
     shutil.copyfile(rom, stem + ".sfc")
-    with open(stem + ".msu", "wb"):
-        pass
-    for n, path in tracks.items():
-        os.symlink(os.path.abspath(path), "%s-%d.pcm" % (stem, n))
+    for name in {stem, os.path.splitext(stem)[0]}:
+        with open(name + ".msu", "wb"):
+            pass
+        for n, path in tracks.items():
+            os.symlink(os.path.abspath(path), "%s-%d.pcm" % (name, n))
     return stem + ".sfc"
 
 

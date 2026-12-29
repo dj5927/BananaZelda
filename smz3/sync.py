@@ -82,6 +82,7 @@ class Room:
         self.square, self.again = None, 0   # of Metroid's map: the last one, and how often to ask what they have seen
         self.strolled = False               # there is more of that than the disk has
         self.saved_at = 0.0
+        self.menu_at = None                 # since when the game is at its own menu, or before it: nobody plays there
         self.resting = None                 # where.OVER or PICK, while the game is at that screen
         self.where = None                   # where.read()'s answer; the last one while there is none
         self.outdoors = None                # the last one on the world's map
@@ -361,7 +362,7 @@ class Room:
         self.seen = self.had = None
         self.items = self.reach = self.player = self.counted = self.mail = self.where = self.outdoors = self._side = None
         self.resting = self.crossing = self.about = self.place = self.ride = self.leapt = None
-        self.leap = False
+        self.leap, self.menu_at = False, None
         self.game_error = ""
         self.trouble_at = 0.0
         self.linked = False
@@ -511,7 +512,10 @@ class Room:
                 continue
             if p is None or isinstance(p, str):         # (from there they may start anywhere)
                 self.about, self.leap = None, True
-            if p is False or emu is not self.emu:
+            if emu is not self.emu:
+                continue
+            self.menu_at = None if p is not None else self.menu_at or end
+            if p is False:
                 continue
             rests = p if isinstance(p, str) else None
             if rests != self.resting:

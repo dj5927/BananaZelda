@@ -44,48 +44,77 @@ def _curve(knots, steps=10):
 
 
 PATH = _curve(KNOTS)
-# the way through each world, from the ribbon's end and back to it; it waits a moment at the places with a 1
-HYRULE_WAY = ((424, 124), (438, 108), (429, 99, 1), (449, 92), (440, 82), (404, 81, 1), (372, 90), (338, 100), (299, 96, 1),
-              (268, 110), (236, 104, 1), (196, 100), (170, 86), (200, 72), (244, 66), (290, 58, 1), (344, 62), (378, 84),
-              (396, 106), (412, 124))
-ZEBES_WAY = ((186, 344), (170, 318, 1), (146, 300), (126, 280), (121, 243, 1), (118, 206), (140, 182), (182, 188, 1),
-             (216, 206), (222, 236), (196, 258, 1), (206, 284), (238, 270), (262, 226), (280, 206, 1), (272, 246), (282, 290, 1),
-             (250, 306), (226, 316, 1), (212, 336))
-PACE = 165                      # pixels a second on the way, 0.4 seconds at each of those places
+# what travels: a dot on the ribbon, Link in Hyrule and Samus on Zebes, once their games are there; it is where their feet are.
+# Link comes through the house's door, as the ribbon does behind the land; a place with a 1 he stays at for a moment
+DOOR, RING = (299, 80), (240, 285)
+HYRULE_WAY = ((296, 91), (290, 101), (256, 107, 1), (278, 120), (316, 107), (356, 99), (388, 102), (411, 107, 1), (402, 95),
+              (378, 93), (355, 80), (362, 70, 1), (354, 86), (349, 99), (318, 103), (297, 97))
+# Samus: by foot to x, y; or, with a third number, in a leap that goes so high, and so far aside with a fourth
+ZEBES_WAY = ((228, 315, 10), (217, 317), (), (208, 270, 26), (177, 261), (), (163, 195, 22, -18), (197, 201),
+             (246, 217, 13), (276, 213), (), (249, 217), (232, 313, 14, -16), (222, 317))
+PACE, WALK, RUN = 165, 62, 84   # pixels a second: the dot, Link, Samus
+LINK, SAMUS = (14, 20, 17), (32, 32, 30)        # a cell of players.little()'s sheets, and how far down the feet are
+MIDDLE = 9, 0, 14               # how far above their feet the dot is, by where
 
 
 def _tour(steps=30):
-    """where the one dot is, steps times a second, until it all starts again: [(x, y, 0 in Hyrule, 1 on the ribbon, 2 on
-    Zebes)]"""
-    runs, run = [], []
-    ends = PATH[0], PATH[-1]
-    for where, way, before, after in ((0, HYRULE_WAY, ends[0], ends[0]), (1, None, 0, 0), (2, ZEBES_WAY, ends[1], ends[1]),
-                                      (1, None, 1, 1)):
-        if way is None:
-            run += [(x, y, 1) for x, y in (PATH[::-1] if before else PATH)]
-            continue
-        knots = [before] + [k[:2] for k in way] + [after]
-        points, stops = _curve(knots), {(n + 1) * 10 for n, k in enumerate(way) if len(k) > 2}
-        for n, (x, y) in enumerate(points):
-            run.append((x, y, where))
-            if n in stops:
-                runs.append(run)
-                run = [(x, y, where)]
-    runs[0] = run + runs[0]                             # (round: from the last place on Zebes to the first in Hyrule)
+    """where the one that travels is, steps times a second, until it all starts again: [(x, y of the feet, 0 in Hyrule, 1 on
+    the ribbon, 2 on Zebes, the row in their sheet, which of the row)]"""
     out = []
-    for run in runs:
+
+    def along(points, pace, look, soft=False):
         far = [0]
-        for a, b in zip(run, run[1:]):
-            far.append(far[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
-        count, at = max(1, round(far[-1] / PACE * 1.25 * steps)), 0
+        for a, b in zip(points, points[1:]):
+            far.append(far[-1] + math.dist(a, b))
+        count, at = max(1, round(far[-1] / pace * steps)), 0
         for n in range(count):
             u = n / count
-            d = far[-1] * (u + (ease(u) - u) * min(1, 60 / far[-1] + .35))     # (it sets off and arrives gently)
+            d = far[-1] * (u + (ease(u) - u) * .3 if soft else u)
             while far[at + 1] < d:
                 at += 1
-            a, b, k = run[at], run[at + 1], (d - far[at]) / max(.001, far[at + 1] - far[at])
-            out.append((a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2]))
-        out += [run[-1]] * int(.4 * steps)
+            a, b = points[at], points[at + 1]
+            k = (d - far[at]) / max(.001, far[at + 1] - far[at])
+            out.append((a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k) + look(d, b[0] - a[0], b[1] - a[1]))
+
+    def link(d, x, y):
+        return 0, (2 if x > 0 else 5) if abs(x) > abs(y) * .8 else 0 if y > 0 else 1, int(d / 6) % 4
+
+    stay = lambda seconds, look: out.extend([out[-1][:2] + look] * round(seconds * steps))
+    feet = DOOR[0], DOOR[1] + MIDDLE[0]
+    points = _curve((feet,) + tuple(k[:2] for k in HYRULE_WAY) + (feet,))
+    start = 0
+    out.append(feet + (0, 0, 0))
+    stay(.25, (0, 0, 0))
+    for n, k in enumerate(HYRULE_WAY + ((0, 0, 1),)):
+        if len(k) > 2:
+            end = (n + 1) * 10
+            along(points[start:end + 1] if n < len(HYRULE_WAY) else points[start:] + [feet], WALK, link)
+            if n < len(HYRULE_WAY):
+                stay(.55, (0, 0, 0))                    # (he looks at us)
+            start = end
+    dot = lambda *_: (1, 0, 0)
+    ribbon = PATH[:PATH.index(KNOTS[-3]) + 1]           # (the rest of it only fades away)
+    ribbon = [DOOR] + ribbon + [RING]
+    along(ribbon, PACE, dot, True)
+    at = RING[0], RING[1] + MIDDLE[2]
+    turned = 3
+    for k in ZEBES_WAY + (at + (12,),):
+        if not k:
+            stay(.5, (2, turned, 0))
+            continue
+        x, y = k[:2]
+        turned = 0 if x > at[0] else 3
+        if len(k) == 2:
+            along((at, (x, y)), RUN, lambda d, *_: (2, turned + 1, int(d / 4.5) % 10))
+        else:
+            aside = k[3] if len(k) > 3 else 0
+            count = round((.42 + (abs(y - at[1]) + k[2]) / 260) * steps)
+            for n in range(count):
+                u = n / count
+                out.append((at[0] + (x - at[0]) * u + aside * math.sin(u * math.pi),
+                            at[1] + (y - at[1]) * u - 4 * k[2] * u * (1 - u), 2, turned + 2, n // 2 % 8))
+        at = x, y
+    along(ribbon[::-1], PACE, dot, True)
     return out
 
 
@@ -169,10 +198,6 @@ class Title:
         for k in self.checks:
             self.check(c, k, now, t)
         c.th = ui.BOTH
-        power = self.app.power
-        if power:
-            x, y = W - EDGE - 94, EDGE + 10
-            self.panel(c, x, y, 84, 36, power, lambda c: ui.battery(c, x, y, *power))
 
     # -- the parts -------------------------------------------------------
 
@@ -239,6 +264,7 @@ class Title:
         x, y, w, h = ZEBES
         c.image("t.zebes", (0, 0, w, h), x, y + low, w, h, 2)
         c.image("t.door", (min(2, int(1.5 + 1.5 * math.sin(t * 3))) * 80, 0, 80, 80), 82, round(199 + low), 80, 80)
+        self.traveller(c, t, (up, sway, low), True)     # (behind the land)
         x, y, w, h = HYRULE
         c.image("t.hyrule", (0, 0, w, h), x, y + up, w, h, 2)
         for i, (x, y) in enumerate(WATER):
@@ -247,20 +273,41 @@ class Title:
             if n > 2:
                 c.rect(int(x + u * 8), round(y + up), n, 1, "#BFEAFA")
         spot = lambda u: PATH[int(max(0, min(1, u)) * (len(PATH) - 1))]
-        now_at = t * 30
-        for n in range(4, -1, -1):                      # one goes from world to world, and about in each
-            i, k = divmod(now_at - n * 1.6, 1)
-            (x, y, where), (x2, y2, _) = TOUR[int(i) % len(TOUR)], TOUR[int(i + 1) % len(TOUR)]
-            x, y = x + (x2 - x) * k, y + (y2 - y) * k
-            y += (up, sway(y), low)[where]
-            glow(c, x, y, PURPLE if where == 2 or where and y > 215 else GOLD, 1 if not n else .75 * (1 - n / 5), n > 0)
-        c.rect(round(x) - 2, round(y) - 2, 4, 4, "#FFFFFF")
+        self.traveller(c, t, (up, sway, low), False)
         if all(k.good and k.over is not None for k in self.checks):
             burst = (now - max(k.over for k in self.checks) - .4) / 1.1
             if 0 < burst < 1:                           # both are there: a flash runs down the ribbon
                 for n in range(12):
                     x, y = spot(burst - n * .02)
                     glow(c, x, y + sway(y), WHITE, .9 * (1 - n / 12))
+
+    def traveller(self, c, t, moved, behind):
+        """one goes from world to world, and about in each. behind: draws it if it is on the ribbon, else if it isn't"""
+        at, k = divmod(t * 30, 1)
+        at = int(at)
+        x, y, where, row, n = TOUR[at % len(TOUR)]
+        x2, y2, where2 = TOUR[(at + 1) % len(TOUR)][:3]
+        if (where == 1) != behind:
+            return
+        name = ("t.link", "", "t.samus")[where]
+        by = lambda y, where: moved[1](y) if where == 1 else moved[where]
+        if where2 == where:
+            x, y = x + (x2 - x) * k, y + (y2 - y) * k
+        y += by(y, where)
+        if name in self.app.little:
+            w, h, feet = SAMUS if where else LINK
+            c.image(name, (n * w, row * h, w, h), x - w / 2, round((y - feet) * 4) / 4, w, h, 2)
+        else:                                           # (and in a world whose game isn't there)
+            for i in range(4, -1, -1):
+                x3, y3, where3 = TOUR[int(t * 30 - i * 1.6) % len(TOUR)][:3] if i else (x, 0, where)
+                y3 = y3 - MIDDLE[where3] + by(y3, where3) if i else y - MIDDLE[where]
+                if where3 == where and not (where == 1 and 243 < x3 < 268 and y3 > 270):    # (behind the round door's frame)
+                    glow(c, x3, y3, PURPLE if where == 2 or where and y3 > 215 else GOLD, 1 if not i else .75 * (1 - i / 5), i > 0)
+                    if not i:
+                        c.rect(round(x) - 2, round(y3) - 2, 4, 4, "#FFFFFF")
+        since = next((i for i in range(10) if TOUR[(at - i - 1) % len(TOUR)][2] != where), 10)
+        if where != 1 and since < 10:                   # a flash where they come out
+            glow(c, x, y - MIDDLE[where], GOLD if not where else CYAN, 1 - since / 10)
 
     def logo(self, c, t):
         by, (x, y, w, h) = 1.5 * math.sin(t * 1.6), LOGO

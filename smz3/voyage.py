@@ -19,6 +19,8 @@ KINDS = {
                              (58, "#5A1840")), "Dark World"),
     "light": ("spiral", 44, ((0, "#0A2A55"), (16, "#1F6BB0"), (32, "#58B8E8"), (46, "#C8F0FF"), (54, "#FFFFFF"),
                              (58, "#FFE48A")), "Light World"),
+    "play": ("spiral", 40, ((0, "#081640"), (14, "#1D4BB8"), (26, "#2FB4FF"), (33, "#F2FFFF"), (37, "#FFD95A"),
+                            (44, "#EE4B2E"), (54, "#8A1220"), (60, "#2A0710")), "Play"),     # (launch.py's)
 }
 # where an elevator goes: the wall's own colour, that of its lamps
 AREAS = {"Crateria": ("#4A5A78", "#BFE4FF"), "Green Brinstar": ("#2C6E3A", "#B8FF7A"),
@@ -76,6 +78,10 @@ def ready():
     for kind in KINDS:
         shape(KINDS[kind][0])
         _table(kind)
+
+
+def known(kind):
+    return KINDS[kind][0] in _shapes and kind in _tables
 
 
 def _table(kind):

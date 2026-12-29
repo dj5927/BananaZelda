@@ -428,6 +428,9 @@ def big(c, x, y, s, tint="g", k=2):
     s = s.upper()
     x, row = round(x - k * menu_width(s) / 2), _L["tints"].index(tint) * 18
     for ch in s:
+        if ch == " ":
+            x += k * 10
+            continue
         at, cw = _L["at"][ch]
         c.image("letters", (at, row, cw + 2, 18), x, y, k * (cw + 2), k * 18)
         x += k * cw
