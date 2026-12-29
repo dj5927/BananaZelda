@@ -11,6 +11,7 @@ MENU, MAPS, MOST = 3.0, 8.0, 25.0       # seconds at the game's own menu, where 
 # a game that says nothing
 LIGHTS = [(26 + k * 42, 2, k) for k in range(15)] + [(W - 10, 24 + k * 43, 15 + k) for k in range(11)] + \
     [(W - 38 - k * 42, H - 9, 26 + k) for k in range(15)] + [(-2, H - 32 - k * 43, 41 + k) for k in range(11)]
+WORDS = "Entering World"
 FLASH = 70                              # how far the flash reaches, as voyage.shape() counts
 MID = 212                               # the core's height
 
@@ -19,7 +20,7 @@ class Launch:
     def __init__(self, now):
         self.began = self.last = now
         self.up = self.ends = self.placed = None    # since when the game runs; when it ends; since when their place is known
-        self.turn, self.speed, self.words = 0.0, 2.4, "Getting ready"
+        self.turn, self.speed = 0.0, 2.4
 
     def step(self, now, busy, running, room, maps):
         """busy: what is being done to start it, "" once that is over; maps: whether they are drawn"""
@@ -28,13 +29,10 @@ class Launch:
         if not running:
             if self.up is not None or not busy and now - self.began > .3:   # (closed again, or it never started)
                 self.ends = now
-            self.words = busy or self.words
             return
         self.up = self.up or now
-        self.words = "Starting the game"
         if room.where or room.resting:
             self.placed = self.placed or now
-            self.words = "Finding your place"
         if self.placed and (maps or now - self.placed > MAPS) or now - self.up > MOST or \
                 not self.placed and room.menu_at is not None and now - max(room.menu_at, self.up) > MENU:
             self.ends = max(now, self.began + LEAST)
@@ -139,9 +137,4 @@ class Launch:
         c.rect(13, y - half, W - 26, 2 * half, BLACK)
         if half < 20:
             return
-        words = self.words
-        wide = ui.menu_width(words.upper())
-        if wide is not None and wide * 2 < W - 60:
-            ui.big(c, W // 2, y - 18, words)
-        else:
-            c.menu(W // 2, y - 9, words, "g", "c", W - 60)
+        ui.big(c, W // 2, y - 18, WORDS)

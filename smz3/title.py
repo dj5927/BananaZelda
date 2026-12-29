@@ -54,6 +54,7 @@ ZEBES_WAY = ((228, 315, 10), (217, 317), (), (208, 270, 26), (177, 261), (), (16
              (246, 217, 13), (276, 213), (), (249, 217), (232, 313, 14, -16), (222, 317))
 PACE, WALK, RUN = 165, 62, 84   # pixels a second: the dot, Link, Samus
 LINK, SAMUS = (14, 20, 17), (32, 32, 30)        # a cell of players.little()'s sheets, and how far down the feet are
+CHANGE = .6                     # seconds the dot takes to become one of them
 MIDDLE = 9, 0, 14               # how far above their feet the dot is, by where
 
 
@@ -84,7 +85,7 @@ def _tour(steps=30):
     points = _curve((feet,) + tuple(k[:2] for k in HYRULE_WAY) + (feet,))
     start = 0
     out.append(feet + (0, 0, 0))
-    stay(.25, (0, 0, 0))
+    stay(CHANGE, (0, 0, 0))
     for n, k in enumerate(HYRULE_WAY + ((0, 0, 1),)):
         if len(k) > 2:
             end = (n + 1) * 10
@@ -93,7 +94,7 @@ def _tour(steps=30):
                 stay(.55, (0, 0, 0))                    # (he looks at us)
             start = end
     dot = lambda *_: (1, 0, 0)
-    ribbon = PATH[:PATH.index(KNOTS[-3]) + 1]           # (the rest of it only fades away)
+    ribbon = PATH[:PATH.index(KNOTS[-4]) + 1]           # (as far as the round door; the rest of it only fades away)
     ribbon = [DOOR] + ribbon + [RING]
     along(ribbon, PACE, dot, True)
     at = RING[0], RING[1] + MIDDLE[2]
@@ -272,14 +273,7 @@ class Title:
             n = round(7 * math.sin(u * math.pi))
             if n > 2:
                 c.rect(int(x + u * 8), round(y + up), n, 1, "#BFEAFA")
-        spot = lambda u: PATH[int(max(0, min(1, u)) * (len(PATH) - 1))]
         self.traveller(c, t, (up, sway, low), False)
-        if all(k.good and k.over is not None for k in self.checks):
-            burst = (now - max(k.over for k in self.checks) - .4) / 1.1
-            if 0 < burst < 1:                           # both are there: a flash runs down the ribbon
-                for n in range(12):
-                    x, y = spot(burst - n * .02)
-                    glow(c, x, y + sway(y), WHITE, .9 * (1 - n / 12))
 
     def traveller(self, c, t, moved, behind):
         """one goes from world to world, and about in each. behind: draws it if it is on the ribbon, else if it isn't"""
@@ -294,8 +288,14 @@ class Title:
         if where2 == where:
             x, y = x + (x2 - x) * k, y + (y2 - y) * k
         y += by(y, where)
+        since = 0
+        while since < CHANGE * 30 and TOUR[(at - since - 1) % len(TOUR)][2] == where:
+            since += 1
+        since = (since + k) / 30
         if name in self.app.little:
             w, h, feet = SAMUS if where else LINK
+            if since < CHANGE:
+                return self.change(c, name, where, row, n, x, y, since)
             c.image(name, (n * w, row * h, w, h), x - w / 2, round((y - feet) * 4) / 4, w, h, 2)
         else:                                           # (and in a world whose game isn't there)
             for i in range(4, -1, -1):
@@ -305,9 +305,36 @@ class Title:
                     glow(c, x3, y3, PURPLE if where == 2 or where and y3 > 215 else GOLD, 1 if not i else .75 * (1 - i / 5), i > 0)
                     if not i:
                         c.rect(round(x) - 2, round(y3) - 2, 4, 4, "#FFFFFF")
-        since = next((i for i in range(10) if TOUR[(at - i - 1) % len(TOUR)][2] != where), 10)
-        if where != 1 and since < 10:                   # a flash where they come out
-            glow(c, x, y - MIDDLE[where], GOLD if not where else CYAN, 1 - since / 10)
+        if where != 1 and since < .33:                  # a flash where it comes out
+            glow(c, x, y - MIDDLE[where], CYAN if where else GOLD, 1 - since * 3)
+
+    @staticmethod
+    def change(c, name, where, row, n, x, y, since):
+        """the dot becomes Link or Samus: they grow out of its light, all bright, and flicker until their colours stay"""
+        w, h, feet = SAMUS if where else LINK
+        rows, mid, u = 6, y - MIDDLE[where], since / CHANGE
+        glow(c, x, mid, CYAN if where else GOLD, 1.2 - u * 1.2)
+        size = .2 + .8 * leap(since / .32)
+        bright = since < .2 or since < .46 and int(since * 22) % 2
+        c.image(name, (n * w, (row + rows * bright) * h, w, h), x - w / 2 * size,
+                mid + (y - feet - mid) * size, w * size, h * size, 2)
+        far = 1 - (1 - u) ** 2
+        if where:                                       # a scan from her middle up and down, as at a save station
+            for way in (-1, 1):
+                wide = round(26 * (1 - u))
+                if wide > 1:
+                    c.rect(round(x) - wide // 2, round(mid + way * 20 * far), wide, 2, "#FFFFFF" if u < .3 else "#7DF0FF")
+        else:                                           # the Triforce's pieces whirl away from him
+            for i in range(3):
+                turn, k = i * 2.094 - 1.571 + far * 2.6, 9 * (1 - u * u)
+                if k > 1:
+                    c.image("em.z", (0, 10, 11, 10), x + math.cos(turn) * 24 * far - k / 2, mid + math.sin(turn) * 20 * far - k / 2,
+                            k, k, 2)
+        for i in range(8):                              # and sparks
+            turn, out = i * .785 + .4, (30 if where else 25) * far * (.7 + i % 3 * .2)
+            k = 3 if u < .4 else 2 if u < .75 else 1
+            c.rect(round(x + math.cos(turn) * out), round(mid + math.sin(turn) * out), k, k,
+                   "#FFFFFF" if i % 2 else "#C9A0FF" if where else "#FFE48A")
 
     def logo(self, c, t):
         by, (x, y, w, h) = 1.5 * math.sin(t * 1.6), LOGO
@@ -340,7 +367,9 @@ class Title:
         if bad and u < .4:
             x += round(math.sin(u * 70) * 5 * (1 - u / .4))
         c.th = th
-        name, tx, tint = ("Super Metroid", "Link to the Past")[i], x + 58, "sz"[i]
+        name, tint = ("Super Metroid", "Link to the Past")[i], "sz"[i]
+        mid = x + (52 + w) // 2                         # of what the picture leaves free: the words are about it
+        tx = mid - ui.menu_width(name.upper()) // 2
         em = "em." + tint
         done = u is not None and u >= 1
 
@@ -351,7 +380,7 @@ class Title:
             if done:
                 c.menu(tx, y + 8, name, "d" if bad else tint)
                 if not bad:
-                    c.menu(tx, y + 31, "Ready", "g")
+                    c.menu(mid, y + 31, "Ready", "g", "c")
         if x == (18, 326)[i]:
             self.panel(c, x, y, w, h, (i, u is None, bad, done), box)
         else:
@@ -370,7 +399,7 @@ class Title:
                 c.menu(tx, y + 8, name, tint)
                 c.unclip()
             for n in range(22):
-                c.rect(tx + n * 10, y + 34, 8, 10, th.lit if n / 22 < scan else BLACK)
+                c.rect(mid - 109 + n * 10, y + 34, 8, 10, th.lit if n / 22 < scan else BLACK)
             if bar > 0:
                 glow(c, x + bar, y + 18, LIME if i else PURPLE, .9)
                 glow(c, x + bar, y + 38, LIME if i else PURPLE, .9)
@@ -382,7 +411,7 @@ class Title:
             if not done:
                 c.menu(tx, y + 8, name, "d")
             if int(u * 2.2) % 4 or u < .4:
-                c.menu(tx, y + 31, "Not found", "r")
+                c.menu(mid, y + 31, "Not found", "r", "c")
         else:
             glow(c, x + 30, y + 28, GOLD if i else PURPLE, .5 + .2 * math.sin(t * 3))
             if i:                                       # three pieces fly together
@@ -401,7 +430,7 @@ class Title:
                     c.menu(at, round(y + 8 - 7 * math.sin(wave * math.pi)), ch, tint)
                     at += ui.menu_width(ch)
             if u > .08 and not done:
-                c.menu(tx, y + 31 - (0 if u > .22 else 3), "Ready", "g")
+                c.menu(mid, y + 31 - (0 if u > .22 else 3), "Ready", "g", "c")
             if u < .5:
                 for n in range(18):
                     a, r = n * 2.4, u * 150 * (.5 + n % 5 / 6)

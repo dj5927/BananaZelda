@@ -96,7 +96,8 @@ Store's installed, take the port's two out of `roms/ports`.
 - The bin beside a game on the main menu deletes its ROM and takes it off the list; saves and save states stay.
   **History** has every game you played, and rebuilds the ROM of a deleted one.
 - **Music** (Settings, Look and sound) plays MSU-1 packs from your card. Copy a pack's zip into `smz3/music` and choose
-  **Install**: it plays from the next start of the game. Or put it there unzipped, in a folder of its own, and choose it. (7z and rar files need a computer.) A pack can be for both
+  **Install**, or put it there unzipped, in a folder of its own, and choose it. While a game runs, **Reset** in its Settings
+  starts it with the new music, from the title screen. (7z and rar files need a computer.) A pack can be for both
   games, or take Zelda's music from one and Metroid's from another. Where a pack has no track, the game's own music plays.
   SMZ3 numbers Zelda's tracks from 1 and Metroid's from 101; older packs, and those for Super Metroid alone, are recognised
   and put right as they play, without changing their files. **Track numbers** on a pack's page changes that by hand.

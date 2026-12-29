@@ -561,6 +561,7 @@ class Music(unittest.TestCase):
 
     def test_the_screen(self):
         a = self.a
+        a.settings["resume"] = False                                    # (else a word after each change)
         self.pack("Both", [1, 101])
         self.pack("Odd", [70])
         a.push(app.Music(a))
@@ -592,8 +593,76 @@ class Music(unittest.TestCase):
         tap(a, "r:0")
         self.assertEqual(a.chosen_music(), ("", ""))
 
+    def test_a_word_after_a_change(self):
+        a = self.a
+        said = lambda: isinstance(a.stack[-1], app.Ask) and a.stack[-1].title == "Music changed"
+        a.use_music("One/t", "One/t")
+        self.assertIn("save first", a.stack[-1].body)
+        a.draw()
+        self.assertEqual([h["key"] for h in a.canvas.hits], ["yes"])    # there is only OK
+        tap(a, "yes")
+        self.assertFalse(said())
+        a.use_music("One/t", "One/t")                                   # no other than before
+        self.assertFalse(said())
+        a.emu.proc, a.built_music, a.built_ways = type("P", (), {"poll": lambda s: None})(), a.chosen_music(), {}
+        self.assertFalse(a.music_waits())
+        a.use_music("", "One/t")
+        self.assertTrue(said() and a.music_waits())
+        self.assertIn("then Reset", a.stack[-1].body)
+        a.pop()
+        a.use_music("One/t", "One/t")                                   # what it plays, after all
+        self.assertFalse(said() or a.music_waits())
+        a.emu.proc = None
+
+    def test_reset_brings_the_new_music(self):
+        fake = os.path.join(os.path.dirname(HERE), "tools", "fake_retroarch.py")
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator([sys.executable, fake]), [])
+        self.addCleanup(lambda: a.emu.stop(2))
+        room = sync.Room(a.store, GUID)
+        room.seed, room.world = {"mode": "singleplayer", "number": 1, "hash": "x", "version": "11.3.2"}, 0
+        room.worlds = [{"world": 0, "name": "Me", "state": 6, "settings": ""}]
+        rom_file = os.path.join(a.store.folder, "SMZ3-V11.3.2-1-Me.sfc")
+        with open(rom_file, "wb") as f:
+            f.write(bytes(0x600000))
+        a.room, a.build = room, lambda r, say: rom_file
+        room.attach = lambda *x: None
+        a.atlas.start = lambda: None
+        r = app.RoomScreen(a, room)
+        a.push(r)
+
+        def until(what):
+            end = time.monotonic() + 15
+            while not what() and time.monotonic() < end:
+                a.tick(.01)
+            self.assertTrue(what())
+        cfg = lambda: open(os.path.join(a.store.game_folder(GUID), "companion.cfg")).read()
+        r.play()
+        until(lambda: a.emu.running)
+        first = a.emu.proc
+        self.assertIn('savestate_auto_load = "true"', cfg())
+        resets = []
+        a.emu.reset = lambda: resets.append(1)
+        a.act("reset")
+        self.assertEqual((len(resets), a.emu.proc), (1, first))         # the same music: only the console's button
+        a.use_music("One/t", "One/t")
+        a.act("reset")
+        until(lambda: a.emu.proc is not first and a.emu.running)
+        self.assertEqual((len(resets), a.built_music, a.music_waits(), a.anew), (1, ("One/t", "One/t"), False, False))
+        self.assertIn('savestate_auto_load = "false"', cfg())           # from the title screen
+        self.assertIs(a.stack[-1], r)                                   # what was open over it is closed
+        second = a.emu.proc
+        a.act("quit")
+        until(lambda: not a.game_up)
+        for _ in range(20):
+            a.tick(.01)
+        self.assertIs(a.emu.proc, second)                               # closed is closed
+        r.play()
+        until(lambda: a.emu.proc is not second and a.emu.running)
+        self.assertIn('savestate_auto_load = "true"', cfg())
+
     def test_install_and_delete_on_the_screen(self):
         a = self.a
+        a.settings["resume"] = False                                    # (else a word after each change)
         path = self.zip("New.zip", {"t-1.pcm": b"MSU1" + bytes(9), "t-101.pcm": b"MSU1" + bytes(9)})
         a.push(app.Music(a))
         a.tick(0)
@@ -677,6 +746,61 @@ class TitleScreen(unittest.TestCase):
             if a[2] != b[2]:                                            # by the house's door, and by the round one
                 self.assertLess(math.dist(middle(world), (title.DOOR, None, title.RING)[world[2]]), 7)
 
+    def test_into_zebes_without_turning_back(self):
+        way = [title.TOUR[k][0] for k in range(len(title.TOUR)) if title.TOUR[k][2] == 1 and title.TOUR[k][1] > 285]
+        come = next(k for k, p in enumerate(title.TOUR) if p[2] == 2)
+        last = [p[0] for p in title.TOUR[come - 20:come + 8]]
+        self.assertEqual(last, sorted(last, reverse=True))              # on to the left, and out of the door
+        self.assertGreaterEqual(min(way), title.RING[0] - 1)
+
+    def test_the_dot_becomes_link_and_samus(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.little = {"t.link", "t.samus"}
+        for where, name, cell in ((0, "t.link", title.LINK), (2, "t.samus", title.SAMUS)):
+            come = next(k for k, p in enumerate(title.TOUR) if p[2] == where)
+            sizes, light = [], []
+            for k in range(24):
+                c = ui.Canvas()
+                a.title.traveller(c, (come + k + .01) / 30, (0, lambda y: 0, 0), False)
+                (o,) = [o for o in c.ops if o[1] == name]
+                sizes.append(o[8] / cell[0])
+                light.append(o[3] >= 6 * cell[1])
+            self.assertLess(sizes[0], .4)                               # small and all light at first
+            self.assertTrue(light[0] and not light[-1])
+            self.assertEqual(sizes[-5:], [1] * 5)
+            self.assertGreater(sum(p != q for p, q in zip(light, light[1:])), 2)
+
+    def test_the_words_are_in_the_middle_of_their_box(self):
+        said = []
+
+        class Pen(ui.Canvas):
+            def menu(self, x, y, s, tint="g", align="l", room=None):
+                said.append((s, x + (ui.menu_width(s.upper()) / 2 if align == "l" else 0)))
+        for good, word in ((True, "Ready"), (False, "Not found")):
+            for i, name in enumerate(("Super Metroid", "Link to the Past")):
+                k = type("K", (), {"i": i, "since": 0, "over": 4, "good": good})
+                a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+                said.clear()
+                t = title.Title(a)
+                pen, panel = Pen(), t.panel
+                t.panel = lambda c, x, y, w, h, key, draw: draw(pen)
+                t.check(pen, k, 9, 9)
+                about = (18, 326)[i] + (52 + 296) / 2
+                self.assertTrue({name, word} <= {s for s, _ in said}, said)
+                for s, at in said:
+                    if s in (name, word):
+                        self.assertAlmostEqual(at, about, delta=1)
+
+    def test_nothing_else_in_the_warp(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.little, a.missing, a.finding = {"t.link", "t.samus"}, lambda: [], False
+        born = a.title.born
+        for n in range(240):                                            # from the start, while Link walks about
+            c = ui.Canvas()
+            a.title.draw(c, born + n / 30)
+            lights = [(o[6] + o[8] / 2, o[7] + o[9] / 2) for o in c.ops if o[0] == "i" and o[1] in ("t.glow", "t.small")]
+            self.assertFalse([p for p in lights if 325 < p[0] < 490 and 150 < p[1] < 345])
+
     def test_a_little_link_and_samus(self):
         self.assertEqual(players.little(None, None), {})
         self.assertEqual(players.little(bytes(0x300000), bytes(0x8000)), {})    # (not what it should be)
@@ -688,11 +812,11 @@ class TitleScreen(unittest.TestCase):
                 a.title.traveller(c, t, (0, lambda y: 0, 0), where != 1)
                 self.assertEqual(c.ops, [])                             # it is drawn once
                 a.title.traveller(c, t, (0, lambda y: 0, 0), where == 1)
-                seen = {o[1] for o in c.ops if o[0] == "i"} - {"t.glow", "t.small"}
+                seen = {o[1] for o in c.ops if o[0] == "i"} - {"t.glow", "t.small", "em.z"}
                 self.assertEqual(seen, little & {("t.link", "", "t.samus")[where]})
                 for o in c.ops:
                     if o[1] in little:                                  # a picture of its sheet
-                        w, h = (4 * 14, 6 * 20) if o[1] == "t.link" else (10 * 32, 6 * 32)
+                        w, h = (4 * 14, 12 * 20) if o[1] == "t.link" else (10 * 32, 12 * 32)
                         self.assertTrue(o[2] + o[4] <= w and o[3] + o[5] <= h)
         a.title.traveller(c, 1e6, (0, lambda y: 0, 0), False)           # and after many rounds
 
@@ -721,6 +845,58 @@ class TitleScreen(unittest.TestCase):
             a.draw()
             self.assertNotIn("64%", words(a))
 
+    def test_one_height_in_the_top_line(self):
+        a, r, room = screen()
+        a.power, a.power_at = (64, False), time.monotonic() + 99
+        r.spoiler, r.steps = [], []
+        pages = [(r, page, opened) for page in range(5) for opened in (False, True)] + \
+            [(p, 0, False) for p in (app.Settings(a), app.Music(a), app.Keys(a), app.Look(a), app.Emu(a),
+                                     app.Choose(a, "Link's sprite", [("Link %d" % i, i) for i in range(60)], 0, print))]
+        for s, page, r.spoiler_open in pages:
+            a.stack[2:] = [] if s is r else [s]
+            r.page = page
+            a.draw()
+            line = [a.canvas.box(h) for h in a.canvas.hits if h["key"] not in ("route",) and a.canvas.box(h)[1] < 44]
+            self.assertTrue(line)
+            for _, y, _, h in line:
+                self.assertEqual((y, h), (app.TOP, app.TALL), (type(s).__name__, page))
+
+    def test_one_gap_between_the_buttons(self):
+        a, r, room = screen()
+        a.power, a.power_at = (64, False), time.monotonic() + 99
+        room.worlds = [dict(w, settings='{"keyshuffle":"keysanity"}') for w in room.worlds]     # (all five views)
+        r.spoiler, r.steps = [], []
+
+        def look(name, gaps, y, h):
+            a.dirty = True
+            a.tick(0)
+            row = sorted({(b[0], b[0] + b[2]) for b in map(a.canvas.box, (
+                x for x in a.canvas.hits if x["key"] not in ("route", "tools"))) if (b[1], b[3]) == (y, h)})
+            for (_, end), (start, _) in list(zip(row, row[1:]))[:gaps]:
+                self.assertAlmostEqual(start - end, app.GAP, 3, "%s: %s" % (name, row))
+            return row
+        self.assertEqual(look("top", 9, app.TOP, app.TALL)[0][0], 12 + 84 + app.GAP)
+        for view in "zs":
+            r.map.game(view)
+            row = look("map", 9, 50, 36)
+            self.assertEqual((row[0][0], row[-1][1], len(row)), (12, 628, 5))
+        row = look("tools", 0, 362, 60)
+        gaps = [b[0] - e[1] for e, b in zip(row, row[1:])]              # (the slot's arrows touch; without a state there is no Load)
+        self.assertEqual((gaps[:2], set(gaps[2:])), ([0, app.GAP], {app.GAP, 64 + 2 * app.GAP}))
+        self.assertEqual(row[-1][1] + app.GAP, 608)                     # (where the row's tab is)
+        r.go(1)
+        look("views", 4, app.TOP, app.TALL)
+        r.spoiler_open = True
+        r.go(3)
+        look("spoiler", 9, app.TOP, app.TALL)
+        self.assertEqual([look("refine", 9, 50, 42)[k][k and 1] for k in (0, -1)], [12, 628])
+        r.gear = True
+        r.go(1)
+        r.gear = True
+        look("settings", 9, 58, 86)
+        a.push(app.Keyboard(a, "Find", "", print))
+        look("letters", 9, 166, 56)
+
     def test_a_tap_on_play_goes_off(self):
         a, r, room = screen()
         a.game_up, a.emu.proc, r.play, a.missing, tapped = False, None, lambda: tapped.append(1), lambda: [], []
@@ -743,7 +919,7 @@ class TitleScreen(unittest.TestCase):
         k = new()
         k.step(101, "Building the game", False, room, False)
         k.step(160, "Building the game", False, room, False)
-        self.assertEqual((k.ends, k.words), (None, "Building the game"))        # however long that takes
+        self.assertIsNone(k.ends)        # however long that takes
         k.step(161, "", True, room, True)
         k.step(170, "", True, room, True)
         self.assertIsNone(k.ends)                                       # it runs, but doesn't say where they are
@@ -796,7 +972,7 @@ class TitleScreen(unittest.TestCase):
         a.play = lambda say, fail: said.append((say, fail))
         r.play()
         a.tick(0)
-        self.assertEqual(a.launch.words, "Getting ready")
+        self.assertLess(2 * ui.menu_width(launch.WORDS.upper()), app.W - 60)     # (it can be written, and fits)
         self.assertEqual([o[0] for o in a.over if o[0] == "v"], ["v"])  # over everything
         a.launch.began -= 1
         a.on_touch("down", 100, 350)
@@ -1136,7 +1312,7 @@ class Play(unittest.TestCase):
         room.online = False
         now = time.monotonic()
         seen = []
-        for t in (0, 1, 4.3, 4.5, 8, 8.9, 9.1):          # (each as long as its banner)
+        for t in (0, 1, 4.3, 4.5, 8, 8.95, 9.1):          # (each as long as its banner)
             a._clock(now + t)
             a.draw()
             seen.append(a.news_text)
@@ -2014,7 +2190,7 @@ class Play(unittest.TestCase):
                          "Start the game: then this shows what is reachable"):
                 a.note_text, a.note_until, a.dirty = text, time.monotonic() + 9, True
                 a.tick(0)
-                said = [o for o in a.canvas.ops if o[0] == "t" and o[1] == 134 and o[2] < 40]
+                said = [o for o in a.canvas.ops if o[0] == "t" and o[1] == 136 and o[2] < 40]
                 self.assertEqual(" ".join(o[3] for o in said), text)        # (all of it, on two lines if need be)
                 self.assertTrue(all(ui.width(o[3], o[4], 1) <= app.SAY for o in said))
             a.note_text = ""

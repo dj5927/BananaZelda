@@ -168,7 +168,8 @@ class Emulator:
             "sort_savefiles_by_content_enable": "false", "sort_savestates_by_content_enable": "false",
             "savefiles_in_content_dir": "false", "savestates_in_content_dir": "false",
             "state_slot": "0", "savestate_auto_index": "false", "savestate_file_compression": "true",
-            "savestate_auto_save": _b(options.get("resume")), "savestate_auto_load": _b(options.get("resume")),
+            "savestate_auto_save": _b(options.get("resume")), "savestate_auto_load":
+                _b(options.get("resume") and not options.get("anew")),
             "rewind_enable": _b(options.get("rewind")), "rewind_buffer_size": "67108864", "rewind_granularity": "2",
             "fastforward_ratio": str(options.get("ff_speed", "0")) + ".0",
             "video_shader_enable": "true", "auto_shaders_enable": "false", "autosave_interval": "15",

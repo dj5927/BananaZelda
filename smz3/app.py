@@ -22,6 +22,8 @@ STATES = {net.DISCONNECTED: ("Away", FAINT), net.REGISTERING: ("Joining", DIM), 
           net.IDENTIFYING: ("Connecting", DIM), net.PATCHING: ("Connecting", DIM), net.READY: ("Ready", GOLD),
           net.PLAYING: ("Playing", GREEN), net.COMPLETED: ("Released", ORANGE)}
 
+TOP, TALL = 8, 36                # where all that is in the top line starts, and its height: the same on every page
+GAP = 6                         # between any two things beside or under each other; 12 to the edge of the screen
 SAY = 368                   # the status line's room for words, beside the battery
 
 
@@ -66,6 +68,8 @@ class App:
         self.slow = self.mute = False
         self.unpacking = None       # the zip that is being unpacked: [name, how far, whether to stop]
         self.built_music, self.no_music = None, ""      # the pack chosen when the game started; why it has none
+        self.built_ways = {}                # and how its packs were numbered
+        self.anew = False                   # it starts once more when it has ended, from its title screen
         self.built_look = None              # the look() the game that runs was built with
         self.flashes = {}                   # a hotkey's button looks pressed until then
         self.due = None                     # when to draw again at the latest
@@ -635,7 +639,11 @@ class App:
             self.mute = not self.mute
             self.did("gear", "Sound off" if self.mute else "Sound on")
         elif action == "reset":
-            e.reset()
+            if self.music_waits():          # (the emulator takes a pack only as it starts)
+                self.anew = True
+                self.close_game()
+            else:
+                e.reset()
             self.did("play", "The game starts anew")
         elif action == "panel":
             self.screen.tab(1)
@@ -865,6 +873,7 @@ class App:
 
     def play(self, say, fail):
         room = self.room
+        anew, self.anew = self.anew, False
         if self.emu.running or self.game_up:
             return
 
@@ -880,14 +889,14 @@ class App:
                 self.game_up = True
                 self.work(voyage.ready)
                 try:
-                    self.emu.start(path, self.store.game_folder(room.guid), self.settings, fd)
+                    self.emu.start(path, self.store.game_folder(room.guid), dict(self.settings, anew=anew), fd)
                 finally:
                     self.backend.leased()
             except (emu_mod.EmuError, OSError) as e:
                 self.game_up = False
                 self.backend.unlease()
                 return fail(str(e))
-            self.built_music = self.chosen_music()
+            self.built_music, self.built_ways = self.chosen_music(), self.music_ways()
             if self.no_music:
                 self.toast(self.no_music, ORANGE, 6)
             self.keys.clear()
@@ -950,9 +959,33 @@ class App:
         z, m = self.settings["music"], self.settings["music_m"]
         return z, z if m is None else m
 
+    def music_ways(self):
+        """how the chosen packs' tracks are numbered, where the player said so"""
+        ways = self.settings["music_ways"]
+        return {k: ways[k] for k in self.chosen_music() if k in ways}
+
+    def music_waits(self):
+        """whether the game that runs has other music than the chosen"""
+        return self.emu.running and self.built_music is not None and \
+            (self.built_music, self.built_ways) != (self.chosen_music(), self.music_ways())
+
     def use_music(self, zelda, metroid):
+        was = self.chosen_music()
         self.settings["music"] = zelda
         self.set("music_m", None if metroid == zelda else metroid)
+        if self.chosen_music() != was:
+            self.tell_music()
+
+    def tell_music(self):
+        """after a change: what it takes to hear it"""
+        if self.music_waits():
+            text = "To hear it, reset the game: go to Settings, then Reset. The game goes back to its title screen, so save first."
+        elif not self.emu.running and self.settings["resume"]:
+            text = "A game in progress needs to be reset before you hear the new music. Once it is running, save first, then go to " \
+                "Settings and Reset."
+        else:
+            return
+        self.push(Ask(self, "Music changed", text, "OK", lambda: None, no=""))
 
     def music_folder(self):
         p = os.path.join(self.store.folder, music.FOLDER)
@@ -982,8 +1015,14 @@ class App:
             self.alert("The game closed by itself (%d). Its log is in %s" % (
                 code, self.store.game_folder(self.room.guid) if self.room else self.store.folder))
         self.leaving = False
+        if self.anew:
+            while len(self.stack) > 1 and not isinstance(self.stack[-1], RoomScreen):
+                self.pop()
         if isinstance(self.stack[-1], RoomScreen):
             self.stack[-1].go(0)
+            if self.anew:
+                self.stack[-1].play()
+        self.anew = False
         self.dirty = True
 
     def shutdown(self):
@@ -1020,27 +1059,27 @@ class Screen:
     @property
     def edge(self):
         """where the top's right side ends: at the battery, while no game runs; then it is at the left, as on the tabs"""
-        return W - 92 if self.app.power and not self.app.game_up else W
+        return W - 90 if self.app.power and not self.app.game_up else W
 
     def header(self, c, title=None, right="", color=DIM):
         c.rect(0, 0, W, 52, c.th.panel)
         c.rect(0, 50, W, 2, c.th.edge)
         x = 16
         if len(self.app.stack) > 1:
-            c.button("back", 8, 5, 72, 40, "Back", self.back, size=16)
-            x = 94
-        self.battery(c, 12 if x == 16 else 88)
+            c.button("back", 12, TOP, 72, TALL, "Back", self.back, size=16)
+            x = 98
+        self.battery(c, 12 if x == 16 else 90)
         if self.app.power and self.app.game_up:
-            x += 92 if x > 16 else 90
+            x += 90
         rw = max(self.beside, ui.width(right, 16, 0) if right else 0)
-        c.menu(x, 16, title or self.title, c.th.tint, "l", self.edge - x - rw - 30)
+        c.menu(x, 17, title or self.title, c.th.tint, "l", self.edge - x - rw - 30)
         if right:
-            c.mid(self.edge - 16, 2, 46, right, 16, color, 0, "r")
+            c.mid(self.edge - 16, TOP, TALL, right, 16, color, 0, "r")
 
     def battery(self, c, x=12):
         """at the right, or at x while a game runs"""
         if self.app.power:
-            ui.battery(c, x if self.app.game_up else W - 92, 8, *self.app.power)
+            ui.battery(c, x if self.app.game_up else W - 96, TOP, *self.app.power)
 
     def list(self, c, key, y, h, n, rh, draw, x=12, w=W - 24):
         """n rows of the height rh; draw(i, x, y, w) for those in sight"""
@@ -1080,7 +1119,7 @@ class Home(Screen):
         self.header(c, "BananaSMZ3", "Looking for your games" if a.finding and miss else
                     "Missing a source game" if miss else "Both games found", ORANGE if miss else GREEN)
         left = lambda *b, **k: self.half(c, METROID, 12, *b, **k)
-        right = lambda *b, **k: self.half(c, ZELDA, 324, *b, **k)
+        right = lambda *b, **k: self.half(c, ZELDA, 323, *b, **k)
         left("new", 60, 76, "New game", lambda: a.enter(METROID, NewGame(a)), sub="Make a seed", emblem="em.s")
         right("join", 60, 76, "Join a game", self.join, sub="With a friend's code", emblem="em.z")
         every = sorted(a.store.games.items(), key=lambda g: -max(g[1].get("opened", 0), g[1].get("played", 0)))
@@ -1167,7 +1206,7 @@ class Home(Screen):
     def half(c, theme, x, key, y, h, label, fn, **k):
         """a button on one game's side"""
         c.th = theme
-        c.button(key, x, y, 304, h, label, fn, menu=True, **k)
+        c.button(key, x, y, 305, h, label, fn, menu=True, **k)
         c.th = BOTH
 
     def back(self):
@@ -1208,8 +1247,10 @@ class Ask(Screen):
         c.frame(28, y, W - 56, h)
         c.menu(52, round(y) + 24, self.title, c.th.tint, "l", W - 104)
         c.para(52, y + 58, W - 104, self.body, 18)
-        c.button("no", 52, y + h - 76, 256, 54, self.no, self.app.pop)
-        c.button("yes", 332, y + h - 76, 256, 54, self.yes, self.go, kind="danger" if self.danger else "main")
+        if self.no:                         # (else there is only something to know)
+            c.button("no", 52, y + h - 76, 256, 54, self.no, self.app.pop)
+        c.button("yes", *((332, y + h - 76, 256) if self.no else (52, y + h - 76, W - 104)), 54, self.yes, self.go,
+                 kind="danger" if self.danger else "main")
 
     def go(self):
         self.app.pop()
@@ -1250,7 +1291,7 @@ class Choose(Screen):
         self.header(c)
         names = [(i, n) for i, n in enumerate(self.names) if self.find.lower() in n[0].lower()]
         if len(self.names) > 40:
-            c.button("find", self.edge - 196, 6, 184, 42, 'Find: "%s"' % self.find if self.find else "Find by name",
+            c.button("find", self.edge - 196, TOP, 184, TALL, 'Find: "%s"' % self.find if self.find else "Find by name",
                      lambda: a.push(Keyboard(a, "Find", self.find, self.found, most=20, empty=True)), size=16)
         ready = self.sheet and a.sheet(self.sheet)
         cell = (16, 24) if self.sheet == "link" else (32, 48)
@@ -1299,7 +1340,7 @@ class Keyboard(Screen):
         c.mid(28, 58, 64, shown, size, INK, 1)
         c.rect(30 + ui.width(shown, size, 1), 74, 3, 32, GOLD)
         c.text(16, 134, self.problem or self.hint, 16, RED if self.problem else DIM, 0, "l", W - 32)
-        kw = (W - 24) / 10
+        kw = (W - 24 + GAP) / 10
         for r, row in enumerate(self.ROWS):
             for i, ch in enumerate(row):
                 if self.code and not ch.isalnum():
@@ -1307,7 +1348,7 @@ class Keyboard(Screen):
                     if row[i] in ".?":
                         continue
                 big = ch.upper() if self.shift or self.lock else ch
-                c.button("k:%d:%d" % (r, i), 12 + i * kw, 166 + r * 62, kw - 5, 56, big, lambda b=big: self.type(b),
+                c.button("k:%d:%d" % (r, i), 12 + i * kw, 166 + r * 62, kw - GAP, 56, big, lambda b=big: self.type(b),
                          size=22)
         y = 166 + 4 * 62
         c.button("shift", 12, y, 118, 58, "ABC" if not self.lock else "abc", self.flip, on=self.shift or self.lock)
@@ -1605,13 +1646,13 @@ class RoomScreen(Screen):
             c.rect(0, 0, W, 52, c.th.panel)
             c.rect(0, 50, W, 2, c.th.edge)
         if a.power:
-            ui.battery(c, x, 8, *a.power)
-            x = 104
-        c.tool("gear", 576, 8, 52, 36, "gear", self.turn_gear, on=self.gear)
+            ui.battery(c, x, TOP, *a.power)
+            x = 102                                 # (as on the first of them)
+        c.tool("gear", 576, TOP, 52, TALL, "gear", self.turn_gear, on=self.gear)
         if title:
-            c.menu(x, 17, title, c.th.tint)
+            c.menu(x + 4, 17, title, c.th.tint)
         if right:
-            c.mid(564, 8, 36, right, 16, color, 0, "r")
+            c.mid(564, TOP, TALL, right, 16, color, 0, "r")
         return x
 
     # -- before joining
@@ -1688,15 +1729,15 @@ class RoomScreen(Screen):
             c.text(36, 102, a.news_text or text, 16, color, 0, "l", wide)
             miss = a.missing()
             if miss:
-                c.frame(12, 146, W - 24, 100)
+                c.frame(12, 148, W - 24, 100)
                 c.para(32, 160, W - 260, "%s not found. Copy your ROM to roms/snes." % " and ".join(miss), 17, ORANGE)
                 c.button("again", W - 212, 168, 180, 56, "Looking" if a.finding else "Look again",
                          lambda: a.find_roms(True), off=a.finding)
             else:
                 if self.busy and not title.bursting(a):
-                    c.button("play", 12, 146, W - 24, 100, self.busy, kind="main", off=True, size=20)
+                    c.button("play", 12, 148, W - 24, 100, self.busy, kind="main", off=True, size=20)
                 else:
-                    title.play(c, a, 12, 146, W - 24, 100, self.busy and (lambda: None) or self.play)
+                    title.play(c, a, 12, 148, W - 24, 100, self.busy and (lambda: None) or self.play)
             if r.g.get("end"):
                 c.button("end", W - 152, 72, 128, 54, "Summary", self.show_end)
             for i, (k, name, fn, sub) in enumerate(q for q in (
@@ -1709,25 +1750,25 @@ class RoomScreen(Screen):
                      "Items and messages" if r.multiworld else "What you found"))
                     if r.multiworld or q[0] not in ("share", "players")):
                 c.th = ZELDA if i % 2 else METROID
-                c.button(k, 12 + i % 2 * 312, 254 + i // 2 * 75, 304, 69, name, fn, sub=sub, menu=True)
+                c.button(k, 12 + i % 2 * 311, 254 + i // 2 * 75, 305, 69, name, fn, sub=sub, menu=True)
             c.th = BOTH
             return
         say, news = a.note_text, a.news_text
         x = 12                                      # (in line with the map's buttons beneath)
         if a.power:
-            ui.battery(c, x, 8, *a.power)
-            x = 100
+            ui.battery(c, x, TOP, *a.power)
+            x = 102
         doing = a.doing()
-        c.plate(x, 8, 512 - x, 36, GOLD if doing else c.th.panel, "#FFF3B8" if doing else None)
+        c.plate(x, TOP, 512 - x, TALL, GOLD if doing else c.th.panel, "#FFF3B8" if doing else None)
         if doing:
             c.glyph(doing[0], x + 6, 8, 36, 36, BLACK)
         else:
             c.rect(x + 12, 20, 12, 12, color, 4)
         if r.credits:
-            c.hit("end", x, 8, 512 - x, 36, self.show_end)
+            c.hit("end", x, TOP, 512 - x, TALL, self.show_end)
             say = say or "Game complete. Tap for the summary"
         else:                                       # (the dot tells how the connection is; a tap puts it in words)
-            c.hit("status", x, 8, 512 - x, 36, lambda: a.note(self.status()[0]))
+            c.hit("status", x, TOP, 512 - x, TALL, lambda: a.note(self.status()[0]))
         if a.party and news is a.party[0]:
             news = ""                               # the banner has it
         started = r.linked or not r.multiworld or not r.online
@@ -1761,10 +1802,10 @@ class RoomScreen(Screen):
             c.mid(469, 13, 26, "Route", 15, BLACK if on or c.pressed == "route" else INK, 1, "c")
             c.hit("route", 424, 4, 90, 44, m.turn_route)
         peek = bool(r.g.get("peek"))
-        c.tool("eye", 518, 8, 52, 36, "eye" if peek else "eye_off", self.turn_eye, on=peek)
+        c.tool("eye", 518, TOP, 52, TALL, "eye" if peek else "eye_off", self.turn_eye, on=peek)
         if peek and self.treasures is None and not self.peeking:
             self.get_treasures()
-        c.tool("gear", 576, 8, 52, 36, "gear", self.turn_gear, on=self.gear)
+        c.tool("gear", 576, TOP, 52, TALL, "gear", self.turn_gear, on=self.gear)
         if self.gear:
             return self.draw_gear(c)
         self.draw_map(c)
@@ -1819,57 +1860,57 @@ class RoomScreen(Screen):
         a = self.app
         e, lit, states = a.emu, a.lit, a.states()
         c.th = a.theme()
-        c.plate(12 + off, 362, 172, 60)
-        for key, x, icon, by in (("slot_down", 12 + off, "down", -1), ("slot_up", 98 + off, "up", 1)):
+        c.plate(12 + off, 362, 170, 60)
+        for key, x, icon, by in (("slot_down", 12 + off, "down", -1), ("slot_up", 97 + off, "up", 1)):
             on = c.pressed == key or lit(key)
             if on:
-                c.rect(x if by < 0 else x + 38, 362, 48, 60, INK, 6)
-            c.glyph(icon, x if by < 0 else x + 38, 362, 48, 60, BLACK if on else INK)
-            c.hit(key, x, 362, 86, 60, lambda by=by: e.set_slot(e.slot + by))
+                c.rect(x if by < 0 else x + 37, 362, 48, 60, INK, 6)
+            c.glyph(icon, x if by < 0 else x + 37, 362, 48, 60, BLACK if on else INK)
+            c.hit(key, x, 362, 85, 60, lambda by=by: e.set_slot(e.slot + by))
         if off < 490:                                       # (words stay on the panel)
-            c.mid(98 + off, 368, 26, "Slot %d" % e.slot, 18, INK, 1, "c")
-            c.mid(98 + off, 392, 22, ago(states[e.slot]) if e.slot in states else "empty", 13,
+            c.mid(97 + off, 368, 26, "Slot %d" % e.slot, 18, INK, 1, "c")
+            c.mid(97 + off, 392, 22, ago(states[e.slot]) if e.slot in states else "empty", 13,
                   GREEN if e.slot in states else DIM, 0, "c", 88)
-        hold, x = a.settings["ff_hold"], 190 + off
+        hold, x = a.settings["ff_hold"], 188 + off
         rewinds = a.settings["rewind"]
-        c.tool("save", x, 362, 65, 60, "save", lambda: a.act("save"), lit=lit("save"))
-        c.tool("load", x + 69, 362, 65, 60, "load", lambda: a.act("load"), off=e.slot not in states, lit=lit("load"))
-        c.tool("rewind", x + 138, 362, 65, 60, "rewind", hold=lambda d: a.act("rewind", d), on="REWIND" in e.held,
+        c.tool("save", x, 362, 64, 60, "save", lambda: a.act("save"), lit=lit("save"))
+        c.tool("load", x + 70, 362, 64, 60, "load", lambda: a.act("load"), off=e.slot not in states, lit=lit("load"))
+        c.tool("rewind", x + 140, 362, 64, 60, "rewind", hold=lambda d: a.act("rewind", d), on="REWIND" in e.held,
                off=not rewinds)
         if not rewinds:
-            c.hit("rewind", x + 138, 362, 65, 60, lambda: a.act("rewind"))
-        c.tool("fast", x + 207, 362, 65, 60, "fast", None if hold else lambda: a.act("fast"),
+            c.hit("rewind", x + 140, 362, 64, 60, lambda: a.act("rewind"))
+        c.tool("fast", x + 210, 362, 64, 60, "fast", None if hold else lambda: a.act("fast"),
                hold=(lambda d: a.act("fast", d)) if hold else None, on=e.fast)
-        c.tool("pause", x + 276, 362, 65, 60, "play" if e.paused else "pause", lambda: a.act("pause"), on=e.paused)
-        c.tool("shot", x + 345, 362, 65, 60, "shot", lambda: a.act("screenshot"), lit=lit("screenshot"))
+        c.tool("pause", x + 280, 362, 64, 60, "play" if e.paused else "pause", lambda: a.act("pause"), on=e.paused)
+        c.tool("shot", x + 350, 362, 64, 60, "shot", lambda: a.act("screenshot"), lit=lit("screenshot"))
 
     def draw_map(self, c):
         a, m = self.app, self.map
         m.done = (self.room.items or {}).get("done", set())
         self.draw_game(c, m)
-        x = 172
+        x = 174
         if m.view == "s":
             name, left = mapview.AREAS[m.area], m.left_of(m.area)
         else:
             name, left = "World map", m.left()
             if m.inside is not None:
-                x, left = 212, m.left_in(m.inside)
+                x, left = 216, m.left_in(m.inside)
                 name = m.inside if isinstance(m.inside, str) else "Cave or house"
-                c.tool("leave", 172, 50, 36, 36, "left_s", m.leave)
+                c.tool("leave", 174, 50, 36, 36, "left_s", m.leave)
             elif m.zoom and not m.picking:
                 name, left = ("Light World", "Dark World")[m.world], m.left(m.world)
         on = c.pressed == "places"
         ink = BLACK if on else INK
-        c.plate(x, 50, 384 - x, 36, INK if on else c.th.raised, INK if on else c.th.edge)
-        c.mid(x + 10, 51 if left else 50, 20 if left else 36, name, 14, ink, 1, "l", 346 - x)
+        c.plate(x, 50, 386 - x, 36, INK if on else c.th.raised, INK if on else c.th.edge)
+        c.mid(x + 10, 51 if left else 50, 20 if left else 36, name, 14, ink, 1, "l", 348 - x)
         show = a.settings["map_show"]
         if left:
             can = m.can(m.shown())
             known = show == mapview.CAN and self.room.reach
             c.mid(x + 10, 68, 15, "%d reachable" % can if known else "%d left" % left, 12,
                   ink if on else mapview.NOW if known and can else DIM)
-        c.glyph("up_s" if m.picking else "down_s", 354, 50, 26, 36, ink)
-        c.hit("places", x, 50, 384 - x, 36, m.turn_places)
+        c.glyph("up_s" if m.picking else "down_s", 356, 50, 26, 36, ink)
+        c.hit("places", x, 50, 386 - x, 36, m.turn_places)
         down, can = c.pressed == "show", show == mapview.CAN
         c.plate(392, 50, 120, 36, INK if down else c.th.raised, INK if down else mapview.NOW if can else c.th.edge if
                 m.choosing else None)
@@ -2048,7 +2089,7 @@ class RoomScreen(Screen):
             ("quit", "Close the game", self.ask_close,
              "Goes on from there next time" if a.settings["resume"] else "Save first")]
         for i, (k, name, fn, sub) in enumerate(tiles):
-            c.button(k, 12 + i % 2 * 312, 54 + i // 2 * 92, 304, 84, name, fn, sub=sub, menu=True,
+            c.button(k, 12 + i % 2 * 311, 58 + i // 2 * 92, 305, 86, name, fn, sub=sub, menu=True,
                      kind="danger" if k == "quit" else "plain", off=k == "share" and not self.room.multiworld)
 
     def play(self):
@@ -2130,10 +2171,10 @@ class RoomScreen(Screen):
         for i, n in enumerate(("Zelda", "Metroid", "Summary", "Checks", "Keys")[:5 if keys else 4]):
             c.th = (a.hyrule, METROID)[i] if i < 2 else BOTH       # (the others are about both games)
             w = (58, 72, 80, 66, 48)[i]
-            c.chip("view:%d" % i, x, 6, w, 38, n, self.view == i, 14)
-            c.hit("view:%d" % i, x, 6, w, 38, lambda i=i: self.set_view(i))
-            c.ring("view:%d" % i, x, 6, w, 38)
-            x += w + 3
+            c.chip("view:%d" % i, x, TOP, w, TALL, n, self.view == i, 14)
+            c.hit("view:%d" % i, x, TOP, w, TALL, lambda i=i: self.set_view(i))
+            c.ring("view:%d" % i, x, TOP, w, TALL)
+            x += w + GAP
         c.th = a.theme()
         done = len(it["done"]) if it else 0
         told = bool(self.told) and (self.view == 1 or self.view == 0 and not a.atlas.menus)
@@ -2183,7 +2224,7 @@ class RoomScreen(Screen):
                 c.row("a:%d" % i, x, y, w, 50, name, "%d / %d" % (n, len(ids)), lambda: self.set_area(name),
                       color=DIM if n < len(ids) else c.th.lit, mark=c.th.edge)
                 c.rect(x + 16, y + 39, (w - 32) * n / len(ids), 3, c.th.lit)
-            self.list(c, "areas", 52, 370, len(rows), 50, draw)
+            self.list(c, "areas", 50, 372, len(rows), 50, draw)
         else:
             ids = game.AREAS[self.area]
             c.th = METROID if ids[0] < 256 else a.hyrule
@@ -2276,7 +2317,7 @@ class RoomScreen(Screen):
         else:
             self.header(c, "Activity")
         if r.multiworld:
-            c.button("say", 400 if a.game_up else self.edge - 180, 6, 168, 38, "Send a message", self.say, size=16)
+            c.button("say", 402 if a.game_up else self.edge - 180, TOP, 168, TALL, "Send a message", self.say, size=16)
         ev = [e for e in r.activity() if e["type"] != net.STATUS]
         if not ev:
             c.para(16, 76, W - 32, "Nothing yet. What you find shows up here." if not r.multiworld else
@@ -2295,7 +2336,7 @@ class RoomScreen(Screen):
                   wait="" if e["type"] != net.ITEM_FOUND or e["confirmed"] else "On its way",
                   fn=(lambda: self.resend(e)) if mine else (lambda: a.push(Ask(
                       a, "Message", text, "Reply", self.say))) if e["type"] == net.CHAT else None)
-        self.list(c, "activity", 56, 366, len(ev), 60, draw)
+        self.list(c, "activity", *((50, 372) if a.game_up else (58, 364)), len(ev), 60, draw)
 
     def say(self):
         a, r = self.app, self.room
@@ -2431,34 +2472,34 @@ class RoomScreen(Screen):
         if not self.spoiler_open:
             self.bar(c)
             h = self.hint
-            c.frame(12, 60, W - 24, 214, edge=c.th.lit)
-            c.rect(28, 76, W - 56, 122, c.th.line, 5)                       # what a hint is written on
-            c.rect(29, 77, W - 58, 120, c.th.raised, 4)
+            c.frame(12, 50, W - 24, 222, edge=c.th.lit)
+            c.rect(28, 66, W - 56, 130, c.th.line, 5)                       # what a hint is written on
+            c.rect(29, 67, W - 58, 128, c.th.raised, 4)
             text = "A nudge past the step you are on: where to look, and only for what you can't go on without." \
                 if not h else h if isinstance(h, str) else self.hint_words(h)
             size = next((n for n in (18, 17, 16) if len(ui.wrap(text, n, 0, W - 80)) <= 3), 15)
-            c.para(40, 84, W - 80, text, size, INK)
+            c.para(40, 76, W - 80, text, size, INK)
             if h and not isinstance(h, str):
-                c.mid(40, 170, 24, "Step %d, hint %d of %d" % ((h.step + 1,) + self.hint_of), 15, DIM)
-                c.button("hinted", 28, 206, 280, 52, "Show on the map", self.show_hint)
-            c.button("hint", 332, 206, 280, 52, "Get a hint", self.get_hint, kind="second", off=self.spoiler_busy)
-            c.frame(12, 282, W - 24, 138)
-            c.para(36, 296, W - 72, self.spoiler_error or "Shows where every item in this seed is, and the order it can "
+                c.mid(40, 168, 24, "Step %d, hint %d of %d" % ((h.step + 1,) + self.hint_of), 15, DIM)
+                c.button("hinted", 28, 204, 280, 52, "Show on the map", self.show_hint)
+            c.button("hint", 332, 204, 280, 52, "Get a hint", self.get_hint, kind="second", off=self.spoiler_busy)
+            c.frame(12, 278, W - 24, 144)
+            c.para(36, 294, W - 72, self.spoiler_error or "Shows where every item in this seed is, and the order it can "
                    "be finished in. Hide puts it away again.", 17, RED if self.spoiler_error else DIM)
             c.button("show", 332, 354, 280, 52, "Asking samus.link" if self.spoiler_busy else "Show the spoiler",
                      self.get_spoiler, kind="main", off=self.spoiler_busy)
             return
         x = self.bar(c)
-        c.segments("sv", x, 6, 486 - x, 38, ("Locations", "Playthrough", "Dungeons"), self.spoiler_view, self.set_sv)
-        c.button("hide", 488, 6, 80, 38, "Hide", self.hide_spoiler, size=16)
+        c.segments("sv", x, TOP, 484 - x, TALL, ("Locations", "Playthrough", "Dungeons"), self.spoiler_view, self.set_sv)
+        c.button("hide", 490, TOP, 80, TALL, "Hide", self.hide_spoiler, size=16)
         if self.spoiler_view == 0:
             players = [("All players", -1)] + [(w["name"], w["world"]) for w in r.worlds]
             areas = [("All areas", "")] + [(n, n) for n in game.AREA_ORDER]
-            c.button("who", 12, 52, 200, 42, players[self.who + 1][0] if self.who + 1 < len(players) else "All players",
+            c.button("who", 12, 50, 201, 42, players[self.who + 1][0] if self.who + 1 < len(players) else "All players",
                      lambda: a.push(Choose(a, "Whose world", players, self.who, lambda v: self.refine(who=v))), size=16)
-            c.button("where", 220, 52, 200, 42, self.where or "All areas",
+            c.button("where", 219, 50, 202, 42, self.where or "All areas",
                      lambda: a.push(Choose(a, "Area", areas, self.where, lambda v: self.refine(where=v))), size=16)
-            c.button("find", 428, 52, 200, 42, 'Find: "%s"' % self.find if self.find else "Find an item", lambda: a.push(
+            c.button("find", 427, 50, 201, 42, 'Find: "%s"' % self.find if self.find else "Find an item", lambda: a.push(
                 Keyboard(a, "Find an item or a place", self.find, lambda t: (a.pop(), self.refine(find=t))[1],
                          most=24, empty=True)), size=16)
             f = self.find.lower()
@@ -2472,7 +2513,7 @@ class RoomScreen(Screen):
                 c.row("s:%d" % i, x, y, w, 54, l["itemName"] + (" for " + self.owner(l["itemWorldId"]) if many else ""),
                       sub=l["locationName"] + (", in %s's world" % self.owner(l["worldId"]) if many else ""),
                       mark=c.th.edge, fn=lambda: self.show_place(l["worldId"], l["locationId"]))
-            self.list(c, "spoiler", 100, 322, len(rows), 54, draw)
+            self.list(c, "spoiler", 98, 324, len(rows), 54, draw)
             if not rows:
                 c.text(W / 2, 200, "Nothing matches", 18, DIM, 0, "c")
         elif self.spoiler_view == 1:
@@ -2487,7 +2528,7 @@ class RoomScreen(Screen):
                 else:
                     c.row("p:%d" % i, x, y, w, 54, item, sub=place,
                           fn=(lambda: self.show_place(*at[place])) if place in at else None)
-            self.list(c, "sphere", 52, 370, len(rows), 54, draw)
+            self.list(c, "sphere", 50, 372, len(rows), 54, draw)
         else:
             names = ("Eastern Palace", "Desert Palace", "Tower of Hera", "Dark Palace", "Swamp Palace", "Skull Woods",
                      "Thieves' Town", "Ice Palace", "Misery Mire", "Turtle Rock", "Kraid", "Phantoon", "Draygon",
@@ -2511,7 +2552,7 @@ class RoomScreen(Screen):
                     c.menu(x + 6, y + 14, rows[i][0], "g", "l", w)
                 else:
                     c.row("d:%d" % i, x, y, w, 44, rows[i][0], rows[i][1], color=INK)
-            self.list(c, "dungeon", 52, 370, len(rows), 44, draw)
+            self.list(c, "dungeon", 50, 372, len(rows), 44, draw)
 
     def set_sv(self, i):
         self.spoiler_view = i
@@ -2548,7 +2589,7 @@ class RoomScreen(Screen):
                     sum(e["to"] == p["world"] and e["from"] == r.world for e in ev))
             c.row("p:%d" % i, x, y, w, 64, p["name"], word, (lambda: self.player(p)) if r.multiworld else None,
                   sub=sub, color=color, mark=color)
-        self.list(c, "players", 56, 300, len(r.worlds), 64, draw)
+        self.list(c, "players", *((50, 308) if a.game_up else (58, 300)), len(r.worlds), 64, draw)
         c.button("share", 12, 364, W - 24, 54, "Show the code for the others", self.share, off=not r.multiworld)
 
     def player(self, p):
@@ -2754,15 +2795,17 @@ class Look(Rows):
     def draw(self, c):
         super().draw(c)
         a = self.app
-        if a.emu.running and (a.built_look not in (None, a.look()) or a.built_music not in (None, a.chosen_music())):
+        if a.music_waits():
+            when_music_shows(c, a)
+        elif a.emu.running and a.built_look not in (None, a.look()):
             c.rect(0, H - 34, W, 34, c.th.raised)
             c.mid(W / 2, H - 34, 34, "Changes show the next time you start the game", 15, GOLD, 0, "c")
 
 
 def when_music_shows(c, a):
-    if a.emu.running and a.built_music not in (None, a.chosen_music()):
+    if a.music_waits():
         c.rect(0, H - 34, W, 34, c.th.raised)
-        c.mid(W / 2, H - 34, 34, "Changes show the next time you start the game", 15, GOLD, 0, "c")
+        c.mid(W / 2, H - 34, 34, "Reset the game in Settings to hear the new music", 15, GOLD, 0, "c")
 
 
 class Music(Rows):
@@ -2828,11 +2871,11 @@ class Music(Rows):
                 a.changed()
 
         def done(whole):
-            a.unpacking = None
+            a.unpacking, here = None, a.stack[-1] is self
             self.scan(music.clean(name[:-4]) if whole else None)
             if not whole:
                 a.toast("Stopped: nothing was installed")
-            elif a.stack[-1] is self:
+            elif here:
                 self.drop(name, "%s is installed" % music.clean(name[:-4]))
             else:
                 a.toast("%s is installed" % music.clean(name[:-4]))
@@ -2908,6 +2951,8 @@ class OnePack(Rows):
         if p.other == music.turned(p.files, p.key):     # (as it would be taken anyway)
             del ways[p.key]
         self.app.set("music_ways", ways)
+        if p.key in self.app.chosen_music():
+            self.app.tell_music()
 
     def ask(self):
         a, p = self.app, self.pack
@@ -2918,9 +2963,9 @@ class OnePack(Rows):
             def done(_):
                 keys = ["" if k == p.key else k for k in a.chosen_music()]
                 a.settings["music_ways"].pop(p.key, None)
-                a.use_music(*keys)
                 if a.stack[-1] is self:
                     a.pop()
+                a.use_music(*keys)
                 self.parent.scan()
                 a.toast("%s is deleted" % p.name)
             a.work(lambda: music.delete(a.music_folder(), p), done)
@@ -2972,7 +3017,7 @@ class Keys(Screen):
             c.button("clear", 332, 294, 256, 56, "Take it off", lambda: self.bind([]))
             return
         self.header(c)
-        c.button("defaults", self.edge - 212, 6, 200, 42, "Defaults", lambda: a.push(
+        c.button("defaults", self.edge - 212, TOP, 200, TALL, "Defaults", lambda: a.push(
             Ask(a, "Put all hotkeys back?", "", "Put back", self.defaults)), size=16)
 
         def draw(i, x, y, w):

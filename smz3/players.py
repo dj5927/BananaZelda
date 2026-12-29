@@ -139,7 +139,7 @@ _MOVES = (1, (0,)), (9, range(10)), (0x19, range(1, 9))             # stands, ru
 
 
 def little(sm, z3):
-    """-> {name: (w, h, RGBA)}: t.link and t.samus, of each game that is there"""
+    """-> {name: (w, h, RGBA)}: t.link and t.samus, of each game that is there; the lower half is them in white"""
     rom, out = _Own(sm, z3), {}
     for name, game, make, size, wide in (("t.link", z3, _walks, BIT[0], BITS[0]), ("t.samus", sm, _moves, BIT[1], BITS[1])):
         if not game:
@@ -160,7 +160,9 @@ def little(sm, z3):
                     for at, d in ((r, line), (r + len(rows), turned)):
                         i = ((at * h + y) * wide + n) * w * 4
                         sheet[i:i + w * 4] = d
-        out[name] = w * wide, h * 2 * len(rows), bytes(sheet)
+        light = bytearray(b"\xff") * len(sheet)                         # and all of it once more as light, beneath
+        light[3::4] = sheet[3::4]
+        out[name] = w * wide, h * 4 * len(rows), bytes(sheet + light)
     return out
 
 

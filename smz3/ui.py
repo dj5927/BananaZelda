@@ -401,13 +401,13 @@ class Canvas:
         self.mid(x + w / 2, y, h, label, size, BLACK if down else INK if on else DIM, int(on), "c", w - 12)
 
     def segments(self, key, x, y, w, h, names, current, pick):
-        each = w / len(names)
+        each = (w + 6) / len(names)
         for i, n in enumerate(names):
             k, on = "%s:%d" % (key, i), i == current
             bx = x + i * each
-            self.chip(k, bx, y, each - 4, h, n, on)
-            self.hit(k, bx, y, each - 4, h, lambda i=i: pick(i))
-            self.ring(k, bx, y, each - 4, h)
+            self.chip(k, bx, y, each - 6, h, n, on)
+            self.hit(k, bx, y, each - 6, h, lambda i=i: pick(i))
+            self.ring(k, bx, y, each - 6, h)
 
 
 # ---- the menu's letters and pictures ----------------------------------------
