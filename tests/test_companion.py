@@ -597,6 +597,37 @@ class Play(unittest.TestCase):
         finally:
             net.spoiler = old
 
+    def test_all_of_a_place_shows_on_the_way_in(self):
+        """and outside the zoom is what it was, whatever they did with it in there"""
+        out, metroid = {"g": "z", "w": 0, "x": 100, "y": 100}, {"g": "s", "a": 2, "x": 20, "y": 8}
+        cave, hall = {"g": "z", "room": 0x11B, "x": 16, "y": 50}, {"g": "z", "room": 0xC9, "x": 32, "y": 50}
+        for before in (True, False):
+            a, r, room = screen(map_zoom=before)
+
+            def go(p):
+                room.where, a.dirty = p, True
+                a.tick(0)
+                self.assertEqual(a.settings["map_zoom"], before)        # (kept, should the app close in there)
+                return r.map.zoom
+            self.assertEqual(go(out), before)
+            for place in (cave, hall):
+                self.assertFalse(go(place))
+                self.assertIsNotNone(r.map.inside)
+                self.assertFalse(go(None))                              # (between two rooms)
+                self.assertFalse(go(place))
+                tap(a, "zoom")
+                self.assertTrue(r.map.zoom)
+                self.assertTrue(go(dict(place, y=48)))                  # their own choice stays, in there
+                self.assertEqual(go(out), before)
+            self.assertFalse(go(cave))
+            self.assertEqual(go(metroid), before)
+            self.assertFalse(go(cave))
+            self.assertEqual(go(out), before)
+            tap(a, "zoom")
+            self.assertEqual(a.settings["map_zoom"], not before)        # outside it is the setting's
+            before = not before
+            self.assertEqual(go(out), before)
+
     def test_the_player_glides(self):
         a, r, room = screen(map_zoom=False)
         a.players = True
@@ -663,6 +694,10 @@ class Play(unittest.TestCase):
             for walk in (lambda t: {"g": "z", "w": 0, "x": 20 + t * 6, "y": 20 + t * 6},
                          lambda t: {"g": "s", "a": 2, "x": 4 + t * .7, "y": 8},
                          lambda t: {"g": "z", "room": 0xC9, "x": 32, "y": 50 - t * 5}):
+                room.where = walk(0)
+                a.dirty = True
+                a.tick(0)
+                m.set_zoom(True)                    # (indoors it isn't at first)
                 start, spots[:], base[:] = now[0], [], []
                 while now[0] < start + 30:
                     room.where, room.where_at = walk(now[0] - start), now[0]

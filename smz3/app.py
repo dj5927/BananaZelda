@@ -1559,7 +1559,7 @@ class RoomScreen(Screen):
                 x, left = 232, m.left_in(m.inside)
                 name = m.inside if isinstance(m.inside, str) else "Cave or house"
                 c.tool("leave", 192, 50, 36, 36, "left_s", m.leave)
-            elif a.settings["map_zoom"] and not m.picking:
+            elif m.zoom and not m.picking:
                 x, name, left = 232, ("Light World", "Dark World")[m.world], m.left(m.world)
                 c.tool("other", 192, 50, 36, 36, ("sun", "moon")[m.world], m.turn_world)
         on = c.pressed == "places"
@@ -1583,8 +1583,8 @@ class RoomScreen(Screen):
         c.glyph("follow" if m.follow else "look", 518, 50, 52, 36,
                 BLACK if c.pressed == "follow" else ui.BLUE if m.follow else INK)
         c.hit("follow", 518, 50, 52, 36, self.follow)
-        zoom = a.settings["map_zoom"]
-        c.tool("zoom", 576, 50, 52, 36, "zoom_out" if zoom else "zoom_in", lambda: a.set("map_zoom", not zoom), on=zoom)
+        zoom = m.zoom
+        c.tool("zoom", 576, 50, 52, 36, "zoom_out" if zoom else "zoom_in", lambda: m.set_zoom(not zoom), on=zoom)
         m.draw(c, 92, 264)
         if a.game_up and not a.settings["told_pins"] and not a.note_text and self.room.where:
             a.set("told_pins", True)

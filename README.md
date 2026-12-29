@@ -45,7 +45,8 @@ Store's installed, take the port's two out of `roms/ports`.
   in your game, chosen sprites, mail and suits too. Zoomed in, you are always in the middle. On Zelda's
   worlds a castle is a dungeon, an arch a cave and a red roof a house, with the number of chests left inside; a chest
   lies out in the open. Tap a place to look inside, or choose one from the
-  list above the map. Tap either world to zoom in there; the sun or moon
+  list above the map. Going indoors shows all of the place; outside again, the zoom is as it was before.
+  Tap either world to zoom in there; the sun or moon
   beside its name goes to the same spot in the other one. Drag the zoomed map to look around, and press the arrow beside the zoom button to come back. The
   button before it picks which chests or items show. The pictures are drawn from your own games, once, in the
   background: the first start takes some minutes for all of them, and the room you are in comes first.

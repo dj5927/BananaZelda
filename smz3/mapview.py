@@ -272,6 +272,7 @@ class MapView:
         self.loads = 0                              # states loaded, when last looked at
         self.stood = None                           # me(), when last looked at
         self.was = None                             # the map the player was on
+        self.near = None                            # the zoom while they are indoors; None: outside, the setting's
         self.middle, self.per = (0, 0), (1, 1)
         self.done = set()
         self.picking, self.group = False, 0         # the list of places is open, and which of them
@@ -386,6 +387,10 @@ class MapView:
             self.track()
         if here and here != self.was:       # somewhere new: the map goes there too
             self.was, self.follow, self.cam, self.chosen = here, True, None, None
+            if here[0] != "in":
+                self.near = None                    # (as it was before they went in)
+            elif self.near is None:
+                self.near = False                   # all of the place at first
         if self.follow:
             self._go()
         old, self.stood = self.stood, me
@@ -600,7 +605,7 @@ class MapView:
             cam = [min(256, max(0, (x - x0) / (x1 - x0))), min(256, max(0, (y - y0) / (y1 - y0)))]
         self.look()
         self.world, self.cam, self.chosen = world, cam, None
-        self.app.set("map_zoom", True)
+        self.set_zoom(True)
 
     def _drag(self):
         start = self.middle
@@ -617,7 +622,14 @@ class MapView:
 
     @property
     def zoom(self):
-        return self.app.settings["map_zoom"]
+        return self.app.settings["map_zoom"] if self.near is None else self.near
+
+    def set_zoom(self, on):
+        if self.near is None:
+            self.app.set("map_zoom", on)
+        else:
+            self.near = on
+            self.app.dirty = True
 
     # -- drawing -----------------------------------------------------------
 
