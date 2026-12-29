@@ -1,0 +1,457 @@
+"""One seed: its players, its events, and the mailbox between the running game and samus.link.
+
+The rule that keeps save states and rewind safe: the game's own save RAM says how many items
+it has been given (RECV_WPTR), and the session's list says how many it is owed. Going back to
+an older state lowers the first, and the missing items are simply written again. The other way
+round, an item sent twice after a rewind is refused by the server, which knows its place."""
+import collections
+import json
+import struct
+import threading
+import time
+
+from . import game, logic, net, where
+
+POLL = 3.0          # seconds between looks at the session
+TICK = 0.25         # and at the game's memory
+WALK = 0.06         # and at where the player is, while the map shows
+
+
+def whose(name):
+    return name + ("'" if name[-1:] in "sS" else "'s")
+
+
+class Room:
+    def __init__(self, store, guid, changed=lambda: None):
+        self.store, self.guid, self.changed = store, guid, changed
+        self.g = store.games.setdefault(guid, {})
+        self.token = None
+        self.world = self.g.get("world")
+        self.worlds = self.g.get("worlds", [])
+        self.seed = self.g.get("seed", {})
+        self.events = {}
+        self.others = {}                    # items between other players, for the Activity page
+        self.owed = [e for e in self.g.get("owed", [])]     # [event id, from world, item id], in delivery order
+        self.owed_ids = {o[0] for o in self.owed}
+        self.online = False
+        self.error = ""
+        self.game_error = ""
+        self.new_chat = 0
+        self.items = None                   # game.read_items()'s answer
+        self.checks = None
+        self.rules = None                   # logic.read_seed()'s answer, for the running game
+        self.reach = None                   # logic.reach()'s: what they can get now, and after a boss
+        self.counted = None
+        self.mail = None
+        self.trouble_at = 0.0               # since when the game hasn't answered
+        self.moved = self.changed           # called when only the player did
+        self.where_at, self.asking = 0, 0.0     # when they were seen there; the seconds an answer takes
+        self.where = None                   # where.read()'s answer; the last one while there is none
+        self.outdoors = None                # the last one on the world's map
+        self._side = None
+        self.watched = False                # the map shows
+        self.news = collections.deque(maxlen=200)       # items found, said once each on the panel
+        self.told = set()
+        self.polled = False
+        self.linked = False                 # the running game is this seed and this player
+        self.emu = None
+        self.on_message = lambda text: None
+        self.wake = threading.Event()
+        self.closed = False
+        self.loops = set()
+        self.login_lock = threading.Lock()
+        self.mail_lock = threading.Lock()
+
+    @property
+    def side(self):
+        """the game the player is in, "z" or "s"; the last one while they are on their way; None: not known"""
+        if self.where:
+            self._side = self.where["g"]
+        return self._side
+
+    @property
+    def multiworld(self):
+        return self.seed.get("mode", "multiworld") == "multiworld"
+
+    @property
+    def joined(self):
+        return bool(self.g.get("client")) if self.multiworld else True
+
+    def name(self, world):
+        if world == -1:
+            return "samus.link"
+        for w in self.worlds:
+            if w["world"] == world:
+                return w["name"]
+        return "Player %d" % (world + 1)
+
+    def _keep(self):
+        self.g.update(world=self.world, worlds=self.worlds, seed=self.seed, owed=self.owed)
+        self.store.save()
+
+    # -- joining ---------------------------------------------------------
+
+    def refresh(self):
+        """The seed and its players, without joining."""
+        if self.multiworld:
+            try:
+                s = net.get_session(self.guid)
+                self.seed = {k: v for k, v in s["seed"].items() if k != "worlds"}
+                self.worlds = s["seed"]["worlds"]
+                self.error = ""
+                self._keep()
+                self.changed()
+                return
+            except net.NetError as e:
+                # a one-player seed has no session
+                if e.code is None or "mode" in self.seed:
+                    raise
+        d = net.seed(self.guid)
+        if d.get("gameId") != "smz3":
+            raise net.NetError("That seed isn't an SMZ3 game")
+        self.seed = {"id": d.get("id", 0), "guid": d["guid"], "number": d["seedNumber"], "hash": d["hash"],
+                     "players": d["players"], "mode": d["mode"], "game": d.get("gameName", ""),
+                     "version": d["gameVersion"]}
+        self.worlds = [{"id": w["id"], "guid": w["guid"], "world": w["worldId"], "name": w["player"],
+                        "settings": w["settings"], "state": 0} for w in d["worlds"]]
+        if not self.multiworld:
+            self.world = 0
+        self._keep()
+        self.changed()
+
+    def join(self, world):
+        p = net.register(self.guid, world)
+        self.token, self.world = p["token"], p["world"]
+        self.g["client"] = p["client_guid"]
+        self._keep()
+        self.changed()
+
+    def login(self, stale=None):
+        with self.login_lock:
+            if self.token and self.token != stale:
+                return self.token
+            client = self.g.get("client")
+            if not client:
+                raise net.NetError("You aren't in this game any more")
+            p = net.login(self.guid, client)
+            self.token, self.world = p["token"], p["world"]
+            return self.token
+
+    def ask(self, fn, *args):
+        """fn(token, *args); a token replaced since (another login) is renewed once."""
+        token = self.token or self.login()
+        try:
+            return fn(token, *args)
+        except net.NetError as e:
+            if "not registered" not in str(e):
+                raise
+            return fn(self.login(stale=token), *args)
+
+    def leave(self):
+        self.ask(net.unregister)
+        self.token = None
+        self.g.pop("client", None)
+        self._keep()
+
+    def patch(self):
+        if self.multiworld:
+            data = self.ask(net.get_patch)
+        else:
+            import base64
+            d = net.seed(self.guid)
+            data = base64.b64decode(d["worlds"][0]["patch"])
+        if not data:
+            raise net.NetError("samus.link sent an empty patch")
+        return data
+
+    # -- the session's side ----------------------------------------------
+
+    def start(self):
+        # (once each: the player may leave and join again)
+        for loop in (self._net_loop, self._game_loop, self._where_loop):
+            if loop.__name__ not in self.loops and (loop != self._net_loop or self.multiworld and self.joined):
+                self.loops.add(loop.__name__)
+                threading.Thread(target=loop, daemon=True).start()
+
+    def close(self):
+        self.closed = True
+        self.wake.set()
+        if self.multiworld and self.token:
+            try:
+                net.update_player(self.token, net.DISCONNECTED)
+            except net.NetError:
+                pass
+
+    def _net_loop(self):
+        wait = POLL
+        while not self.closed:
+            if not self.joined:
+                self.wake.wait(wait)
+                self.wake.clear()
+                continue
+            try:
+                self.poll()
+                wait = POLL
+                if not self.online or self.error:
+                    self.online, self.error = True, ""
+                    self.changed()
+            except net.NetError as e:
+                if self.online or str(e) != self.error:
+                    self.online, self.error = False, str(e)
+                    self.changed()
+                wait = min(wait * 1.6, 30)
+            except Exception as e:      # (one bad answer must not end the item exchange)
+                self.online, self.error = False, "Unexpected answer (%s)" % type(e).__name__
+                self.changed()
+            self.wake.wait(wait)
+            self.wake.clear()
+
+    def state(self):
+        return net.PLAYING if self.linked else net.READY
+
+    def poll(self):
+        # the oldest unconfirmed event on: its confirmation shows up too
+        open_ids = [e["id"] for e in self.events.values() if not e["confirmed"]]
+        after = min(open_ids) if open_ids else max(self.events) + 1 if self.events else 0
+        first, back = not self.polled, self.g.get("polled")     # (back: played before, items may have come since)
+        state = self.state()
+        if state != getattr(self, "_told", None) or time.monotonic() - getattr(self, "_told_at", 0) > 60:
+            self.ask(net.update_player, state)
+            self._told, self._told_at = state, time.monotonic()
+        worlds, events = self.ask(net.get_report, self.seed["id"], after, self.world)
+        dirty = False
+        if worlds and worlds != self.worlds:
+            self.worlds = worlds
+            dirty = True
+        for e in sorted(events, key=lambda e: e["id"]):
+            old = self.events.get(e["id"])
+            if old == e:
+                continue
+            self.events[e["id"]] = e
+            dirty = True
+            if old is None and not first:
+                if e["type"] == net.CHAT and e["from"] != self.world:
+                    self.new_chat += 1
+                    self.on_message("%s: %s" % (self.name(e["from"]), e["message"]))
+            if old is None:
+                self.tell(e, first and not (back and e["to"] == self.world and e["id"] not in self.owed_ids))
+        self.polled = True
+        if not back:
+            self.g["polled"] = dirty = True
+        if self._owe():
+            dirty = True
+        if dirty:
+            self._keep()
+            self.changed()
+
+    def tell(self, e, quiet=False):
+        """An item found by or for this player, for the panel's status line"""
+        if e["type"] != net.ITEM_FOUND or e["id"] in self.told or self.world not in (e["to"], e["from"]):
+            return
+        self.told.add(e["id"])
+        if quiet or e["to"] == e["from"]:
+            return
+        item = game.item_name(e["item"])
+        self.news.append("%s found your %s" % (self.name(e["from"]), item) if e["to"] == self.world else
+                         "You found %s %s" % (whose(self.name(e["to"])), item))
+
+    def _owe(self):
+        """New items for this player onto the end of the delivery list, whose order never changes."""
+        new = [e for i, e in sorted(self.events.items())
+               if e["type"] == net.ITEM_FOUND and e["to"] == self.world and i not in self.owed_ids]
+        with self.mail_lock:
+            for e in new:
+                self.owed.append([e["id"], e["from"], e["item"]])
+                self.owed_ids.add(e["id"])
+        return bool(new)
+
+    def poll_others(self):
+        """What the other players found for each other (the report covers one player at a time)."""
+        for w in self.worlds:
+            if w["world"] == self.world:
+                continue
+            got = self.others.get(w["world"], {})
+            after = max(got) + 1 if got else 0
+            _, events = self.ask(net.get_report, self.seed["id"], after, w["world"], (net.ITEM_FOUND,))
+            got.update({e["id"]: e for e in events})
+            self.others[w["world"]] = got
+        self.changed()
+
+    def activity(self, everyone=False):
+        ev = dict(self.events)
+        if everyone:
+            for got in list(self.others.values()):
+                ev.update(got)
+        return [ev[i] for i in sorted(ev, reverse=True)]
+
+    def chat(self, text):
+        e = self.ask(net.send_event, net.CHAT, self.world, -1, 0, 0, -1, text, True)
+        if e["id"]:
+            self.events[e["id"]] = e
+        self.changed()
+        self.wake.set()
+
+    def resend(self, event):
+        self.ask(net.send_event, net.ITEM_FOUND, self.world, event["to"], event["item"], -1, -1,
+                 "RESENT: " + game.item_name(event["item"]), False)
+        self.wake.set()
+
+    def vote(self, world):
+        self.ask(net.send_event, net.FORFEIT_VOTE, self.world, world, -1, -1, -1, "", True)
+        self.wake.set()
+
+    # -- the game's side -------------------------------------------------
+
+    def attach(self, emu, chest_table, rules=None):
+        self.checks = game.checks_for(chest_table)
+        self.rules = rules
+        self.items = self.reach = self.counted = self.mail = self.where = self.outdoors = self._side = None
+        self.game_error = ""
+        self.trouble_at = 0.0
+        self.linked = False
+        self.emu = emu
+
+    def _game_loop(self):
+        look = 0
+        while not self.closed:
+            time.sleep(TICK)
+            emu = self.emu
+            if emu is None:
+                continue
+            if not emu.running:
+                self.emu = None
+                if self.linked:
+                    self.linked = False
+                    self.wake.set()
+                self.changed()
+                continue
+            if emu.fresh and emu.sram is not None:
+                try:
+                    self._look(emu)
+                except Exception:       # (it is still loading)
+                    pass
+            if emu.paused or time.monotonic() < emu.quiet_until:
+                continue
+            try:
+                if not emu.find_memory():
+                    continue
+                if self.multiworld:
+                    with self.mail_lock:
+                        self.exchange(emu)
+                look += 1
+                if look % 4 == 0:
+                    self._look(emu)
+                if self.game_error:
+                    self.game_error = ""
+                    self.changed()
+            except net.NetError as e:
+                self._trouble(str(e))           # tried again on the next tick
+                time.sleep(1.0)
+            except Exception as e:
+                # (no answer: RetroArch's menu is open, a state is loading, the game is closing)
+                self._trouble(str(e))
+
+    def _look(self, emu):
+        """at what the player has"""
+        if self.linked or not self.multiworld:
+            items = game.read_items(emu.memory(), self.checks)
+            sent = self.owed[:self.mail["rptr"]] if self.multiworld and self.mail else []
+            count = items, [o[2] for o in sent]
+            if self.rules and items and count != self.counted:
+                self.reach, self.counted = logic.reach(self.rules, *count), count
+                self.changed()
+            if items != self.items:
+                self.items = items
+                self.changed()
+
+    def _trouble(self, text):
+        if not self.game_error:
+            self.trouble_at = time.monotonic()
+        self.game_error = text
+
+    def _where_loop(self):
+        while not self.closed:
+            for _ in range(1 if self.watched else 6):
+                time.sleep(WALK)
+                if self.emu and self.emu.fresh:
+                    break
+            emu = self.emu
+            if emu is None or emu.sram is None or not emu.running or emu.paused and not emu.fresh:
+                continue
+            try:
+                start = time.monotonic()
+                p = where.ask(emu, game.GAME_FLAG)
+                end = time.monotonic()
+                self.asking += (end - start - self.asking) / 16
+            except Exception:           # (no answer now)
+                time.sleep(0.05 if emu.fresh else 0.5)
+                continue
+            if p is False or emu is not self.emu:
+                continue
+            self.where_at = (start + end) / 2
+            if p == self.where:
+                continue
+            self.where = p
+            self.outdoors = p if p and "w" in p else self.outdoors if p else None
+            if self.watched:
+                self.moved()
+
+    def exchange(self, emu):
+        """One round of the mailbox. The session's list and the game's counters decide it all, so
+        stopping anywhere in it and starting over does no harm."""
+        old, m = self.mail, game.read_mailbox(emu.memory())
+        self.mail = m
+        if m != old:
+            self.changed()
+        ours = (m["seed"] == self.guid.replace("-", "") and m["world"] == self.world and
+                m["rptr"] <= m["wptr"] <= game.RECV_MAX and m["sent_rptr"] <= m["sent_wptr"] <= game.SENT_MAX)
+        if ours != self.linked:
+            self.linked = ours
+            self.wake.set()
+            self.changed()
+        if not ours:
+            return
+        # what the game found for others
+        for n in range(m["sent_rptr"], m["sent_wptr"]):
+            to, item, index = struct.unpack("<HHH", emu.read_sram(game.SENT + n * 8, 6))
+            if to < len(self.worlds):
+                e = self.ask(net.send_event, net.ITEM_FOUND, self.world, to, item, index, n, "", False)
+                if e["id"]:                     # (0: the server had it already)
+                    self.events[e["id"]] = e
+                    self.tell(e)
+                    self.changed()
+            # only onward from where this item was read: a state loaded meanwhile has its own count
+            if emu.read_sram(game.SENT_RPTR, 4) != struct.pack("<HH", n, m["sent_wptr"]):
+                return
+            emu.write_sram(game.SENT_RPTR, struct.pack("<H", n + 1))
+        # what the others found for this game
+        have, owed = m["wptr"], self.owed
+        if have < len(owed) and len(owed) <= game.RECV_MAX:
+            part = owed[have:have + 32]
+            data = b"".join(struct.pack("<HH", o[1] & 0xFFFF, o[2]) for o in part)
+            at = game.RECV + have * 4
+            emu.write_sram(at, data)
+            if emu.read_sram(at, len(data)) != data:
+                return
+            if time.monotonic() < emu.quiet_until or \
+                    struct.unpack("<H", emu.read_sram(game.RECV_WPTR, 2))[0] != have:
+                return
+            emu.write_sram(game.RECV_WPTR, struct.pack("<H", have + len(part)))
+            have += len(part)
+        # delivered: said once each
+        ids = [o[0] for o in owed[:have] if not self.events.get(o[0], {"confirmed": True})["confirmed"]]
+        if ids:
+            for i in self.ask(net.confirm, ids) or ids:
+                if i in self.events:
+                    self.events[i] = dict(self.events[i], confirmed=True)
+            self.changed()
+
+
+def load_spoiler(guid):
+    d = net.spoiler(guid)
+    spheres = []
+    try:
+        spheres = json.loads((d.get("seed") or {}).get("spoiler") or "[]")
+    except ValueError:
+        pass
+    return d.get("locations", []), spheres

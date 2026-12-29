@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+	<game>
+		<path>./BananaSMZ3.sh</path>
+		<name>BananaSMZ3</name>
+		<desc>SMZ3 multiworld through samus.link: make or join a seed, play it on the top screen, and keep the tracker, activity, spoiler log and controls on the bottom one.</desc>
+		<image>./bananasmz3/icon.png</image>
+		<genre>Randomizer</genre>
+	</game>
+</gameList>

@@ -1,0 +1,108 @@
+# BananaSMZ3
+
+Play SMZ3 multiworld on an Anbernic RG DS, against the services at samus.link, with nothing but the
+handheld, as an app for Banana OS. The game runs on the top screen; BananaSMZ3 has the bottom one.
+
+## Install (once)
+
+You need Banana OS 0.8.1, Wi-Fi, and your own copies of the two games:
+
+| Game | Version | MD5 without a copier header |
+|---|---|---|
+| Super Metroid | Japan, USA | `21f3e98df4780ee1c667b84e57d88675` |
+| Zelda no Densetsu: Kamigami no Triforce | Japan, 1.0 | `03a63945398191337e896e5771f77173` |
+
+1. Put the games in `roms/snes` on the card. Any file name works; `.sfc`, `.smc` or `.zip`.
+2. BananaSMZ3 is not in Banana OS's own Store yet. To have it there, with updates, make the file `banana/systems.conf` on
+   the card with these two lines (or add them to the one you have) and start the handheld again:
+
+   ```
+   [rocknixdsstore]
+   run = env RNDS_STORE_CATALOG=https://raw.githubusercontent.com/studleylemon/BananaSMZ3/main/store/catalog.json /usr/libexec/banana/run-store %ROM%
+   ```
+
+   The Store then reads this project's catalog: all of Banana OS's apps (copied once a day) and BananaSMZ3. Without the
+   two lines it reads its own again.
+3. Install **BananaSMZ3** from the Store, and start it from the Apps shelf.
+
+Or by hand, as a port: make `bananasmz3.zip` with `tools/package.sh` and unpack it in `roms/ports`, so that `BananaSMZ3.sh` and the folder `bananasmz3` are
+directly in there, and start it from the Ports shelf. Both ways use the same games, saves and settings; with the
+Store's installed, take the port's two out of `roms/ports`.
+
+## Use
+
+- **New game** has every option samus.link offers, and the players' names. **Join with a code** takes the 22
+  characters at the end of a samus.link/multiworld address.
+- The top screen shows a QR code for the others. They can use BananaSMZ3 or the website.
+- **Play** fetches your patch, builds the ROM from your two games and starts it. Later starts work offline.
+- While you play, the **Play** tab shows how the item exchange is doing and each item found, a save slot (up and down),
+  and buttons to save, load, rewind, speed up, pause and take a screenshot. The gear has everything else.
+- The colours are those of the game you are in: green in A Link to the Past, purple in Super Metroid.
+- Its **map** follows you, in both games, into dungeons and caves too: Link or Samus stands where you are, as they look
+  in your game, chosen sprites, mail and suits too. Zoomed in, you are always in the middle. On Zelda's
+  worlds a castle is a dungeon, an arch a cave and a red roof a house, with the number of chests left inside; a chest
+  lies out in the open. Tap a place to look inside, or choose one from the
+  list above the map. Tap either world to zoom in there; the sun or moon
+  beside its name goes to the same spot in the other one. Drag the zoomed map to look around, and press the arrow beside the zoom button to come back. The
+  button before it picks which chests or items show. The pictures are drawn from your own games, once, in the
+  background: the first start takes some minutes for all of them, and the room you are in comes first.
+- **Reachable**, one of the things that button shows, marks what you can get with the items you have, by samus.link's
+  own rules for your seed: blue now, orange once you beat a boss you are ready for, a gray dot not yet. It goes by the
+  seed's real medallions and small keys, so it can give away a little of either.
+- Hold a finger on a map to **pin** a spot, with the item you need to come back with. The pin turns blue once you have
+  it; tap it to change or remove it.
+- The numbered rings on the maps are the four **warps** between the games: purple leads to Super Metroid, green to A
+  Link to the Past, and the two ends of a warp have the same number. Tap one to see its other end on the other
+  game's map, and tap that to come back; the arrow button returns to you.
+- The **eye** beside the gear is shut until you press it. Open, a tap on a treasure on the map tells where and what
+  it is, out of the seed's spoiler log. It is remembered for each game; a race seed keeps its secrets.
+- **Items** opens on the game you are in and changes with it. Each game has its own menu there, drawn from your ROMs
+  (gray until you have a thing; tap for its name). **Summary** counts what is
+  found in all, by game and by area (tap an area for its list). Checks lists the 316 places by area.
+- **Activity** has every item and the chat. **Spoiler** stays shut until you open it, and Hide shuts it again.
+  **Players** shows who is connected.
+- The bin beside a game on the main menu deletes its ROM and takes it off the list; saves and save states stay.
+  **History** has every game you played, and rebuilds the ROM of a deleted one.
+- Changes in **Look and sound** show from the next start; your save stays.
+
+Hotkeys, all changeable under Hotkeys (F is the function button):
+
+| | | | |
+|---|---|---|---|
+| F + R1 | Save state | F + A | Shader on/off |
+| F + L1 | Load state | F + Up | Next shader |
+| F + Left / Right | Slot | F + B | Pause |
+| F + L2 | Rewind (hold) | F + X | RetroArch menu |
+| F + R2 | Fast forward | F + Start | Close the game |
+| F + Select | Screenshot | F + Y | FPS counter |
+| F + Down | Next page | | |
+
+Press F first, then the other button. Buttons already held for the game don't count, and only one hotkey works at a time.
+
+Save states and rewind are safe in a multiworld: BananaSMZ3 compares what the game says it received with what the
+session says it is owed, and delivers the difference. Don't play the same seat from the website at the same time.
+
+## When something is wrong
+
+Everything BananaSMZ3 keeps is in `/data/smz3` (`smz3` on the card): `companion.log`, and for each seed
+`games/<id>/retroarch.log`, its saves and its states. `maps` can be deleted; it is drawn again.
+
+## Working on it
+
+```
+python3 tools/simulator.py --blank --find 5   # both screens in a browser, a toy game in RetroArch's place
+python3 tests/test_companion.py 20            # offline tests and 20 s of random input
+python3 tests/test_device.py LIBDRM_HEADERS OUT   # the device's display code on a Mac, against stand-ins
+python3 tools/bake_maps.py Z3_ROM BUILT_ROM   # smz3/data/places.json; bake_glyphs.py: the icons
+python3 tools/bake_theme.py                   # the title picture, backdrops and menu letters
+sh tools/package.sh                           # bananasmz3.zip, the port
+python3 tools/store.py                        # store/: the Store's zip, its catalog entry
+python3 tools/catalog.py                      # store/catalog.json: Banana OS's catalog and that entry
+```
+
+`net.py` samus.link, `rom.py` the patcher, `game.py` the game's memory, `emu.py` RetroArch, `sync.py` the item
+exchange, `ui.py` and `app.py` the interface, `device.py` the panels, buttons and touch, `mapmaker.py` (with the small
+processor in `z3cpu.py`) draws the maps, `mapview.py` shows them, `logic.py` knows what is
+reachable, `where.py` finds the player.
+
+See THIRD_PARTY.md for what others made.

@@ -1,0 +1,20 @@
+# store/catalog.json follows Banana OS's own catalog, once a day
+name: Catalog
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/catalog.py
+      - run: |
+          git diff --quiet store/catalog.json && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "The catalog follows Banana OS's" store/catalog.json
+          git push

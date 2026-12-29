@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""store/catalog.json: every app of Banana OS's own Store, and BananaSMZ3 (store/catalog-entry.json), for a handheld
+whose Store reads this one instead. python3 tools/catalog.py [Banana OS's catalog.json, else the one on GitHub]"""
+import json
+import os
+import sys
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BANANA = "https://raw.githubusercontent.com/Bananalinux/BananaLinux/main/store/"
+if len(sys.argv) > 1:
+    raw = open(sys.argv[1], "rb").read()
+else:
+    raw = urllib.request.urlopen(BANANA + "catalog.json", timeout=30).read()
+catalog = json.loads(raw)
+own = json.load(open(os.path.join(ROOT, "store", "catalog-entry.json"), encoding="utf-8"))
+# (a file that isn't what this knows leaves the one there as it is)
+assert catalog["schema"] == 1 and len(catalog["apps"]) > 5 and all(a["id"] and a["name"] for a in catalog["apps"])
+
+
+def full(app, base):
+    """its pictures by their whole address: they are not beside this catalog"""
+    at = lambda p: p if "://" in p else base + p
+    return dict(app, icon=at(app["icon"]), screenshots=[at(p) for p in app.get("screenshots", ())])
+
+
+apps = [full(a, BANANA) for a in catalog["apps"] if a["id"] != own["id"]]
+mine = full(own, "https://raw.githubusercontent.com/%s/main/store/" % own["release"]["github"])
+catalog = dict(catalog, apps=[mine] + apps)
+with open(os.path.join(ROOT, "store", "catalog.json"), "w", encoding="utf-8") as f:
+    f.write(json.dumps(catalog, indent=1, ensure_ascii=False) + "\n")
+print(len(apps), "apps of Banana OS's, and", own["name"])

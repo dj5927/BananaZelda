@@ -1,0 +1,392 @@
+"""Draws the maps out of the owner's two games and keeps them on the card. A program of its own, so that
+neither the panel nor the game waits for it:  python3 -m smz3.mapmaker FOLDER Z3 MEMBER SM MEMBER
+It reads room numbers (hex) wanted next from its input, says what is ready on its output, and ends when its
+input does.
+
+The two worlds and Super Metroid's areas are decoded here. A dungeon's or a cave's room is drawn by the game's
+own code, run by z3cpu: the tables that say how are the game's."""
+import base64
+import json
+import os
+import select
+import struct
+import sys
+import zlib
+
+from . import icons, rom, ui
+from .z3cpu import I, M, X, Cpu
+
+VERSION = "1"               # of the pictures: a folder of its own for each
+SIZES = (384, 192, 128, 64)     # a room's pictures: 6, 3, 2 and 1 pixels a tile
+MENUS = "menus-3"           # the item screens' file; another number whenever menus.py lays them out anew
+with open(os.path.join(ui.HERE, "data", "places.json"), encoding="utf-8") as _f:
+    PLACES = json.load(_f)
+_masks = None
+
+
+def mask(room):
+    """Which of the room's 64x64 tiles are outside its walls: 512 bytes, a bit each, or None"""
+    global _masks
+    if _masks is None:
+        _masks = zlib.decompress(base64.b64decode(PLACES["masks"]))
+    at = room * 512
+    return _masks[at:at + 512] if at + 512 <= len(_masks) else None
+
+
+def is_out(m, x, y):
+    return m is not None and m[y * 8 + (x >> 3)] >> (x & 7) & 1
+
+
+# ---- files -----------------------------------------------------------------
+
+def pack(images):
+    """{name: (w, h, RGBA)}"""
+    out = [struct.pack("<H", len(images))]
+    for n, (w, h, px) in images.items():
+        n = n.encode()
+        out += [struct.pack("<HHH", len(n), w, h), n, px]
+    return zlib.compress(b"".join(out), 3)
+
+
+def unpack(data):
+    d, at, out = zlib.decompress(data), 2, {}
+    for _ in range(struct.unpack_from("<H", d)[0]):
+        k, w, h = struct.unpack_from("<HHH", d, at)
+        n = d[at + 6:at + 6 + k].decode()
+        at += 6 + k
+        out[n] = w, h, d[at:at + w * h * 4]
+        if len(out[n][2]) != w * h * 4:
+            raise ValueError("a picture cut short")
+        at += w * h * 4
+    return out
+
+
+def folder(store_folder):
+    return os.path.join(store_folder, "maps", VERSION)
+
+
+def _keep(path, images):
+    with open(path + ".new", "wb") as f:
+        f.write(pack(images))
+    os.replace(path + ".new", path)
+
+
+# ---- the two worlds, the areas, the chests ----------------------------------
+
+def _rgb(c):
+    return bytes([(c >> s & 31) << 3 | (c >> s & 31) >> 2 for s in (0, 5, 10)])
+
+
+def _tile(d, at):
+    """a 4-colour-plane tile -> 8 rows of 8 colour numbers"""
+    out = []
+    for y in range(8):
+        a, b, c, e = d[at + 2 * y], d[at + 2 * y + 1], d[at + 16 + 2 * y], d[at + 17 + 2 * y]
+        out.append([a >> k & 1 | (b >> k & 1) << 1 | (c >> k & 1) << 2 | (e >> k & 1) << 3 for k in range(7, -1, -1)])
+    return out
+
+
+def world(z3, dark):
+    """The game's own world map, 264x264: the world is 256 of it, four pixels in"""
+    colors = [_rgb(c) + b"\xff" for c in struct.unpack_from("<128H", z3, 0x55B39 + 256 * dark)]
+    m = [bytearray(64) for _ in range(64)]
+    for i in range(4096):
+        q = i >> 10
+        m[(q >> 1) * 32 + (i >> 5 & 31)][(q & 1) * 32 + (i & 31)] = z3[0x54739 + i]
+    for i in range(1024 if dark else 0):
+        m[16 + (i >> 5)][16 + (i & 31)] = z3[0x55739 + i]
+    out = []
+    for y in range(124, 388):
+        row = m[y >> 3]
+        line = b"".join(z3[0xC4000 + t * 64 + (y & 7) * 8:][:8] for t in row)
+        out += [colors[v & 127] for v in line[124:388]]
+    return 264, 264, b"".join(out)
+
+
+def area(sm, n):
+    """One of Super Metroid's area maps, 512x256: a room's cell is 8 pixels"""
+    lo = lambda a: (a >> 16 & 0x7F) << 15 | a & 0x7FFF
+    colors = [b"\0\0\0\0"] + [_rgb(c) + b"\xff" for c in struct.unpack_from("<15H", sm, lo(0xB6F000) + 66)]
+    # (the pink of a room walked through, in the panel's own purple)
+    colors = [bytes((58, 38, 84, 255)) if c[3] and c[0] > 180 and c[1] < 100 and c[2] > 90 else c for c in colors]
+    p = lo(0x82964A) + n * 3
+    cells = struct.unpack_from("<2048H", sm, lo(sm[p] | sm[p + 1] << 8 | sm[p + 2] << 16))
+    kept, rows = {}, []
+    for cy in range(32):
+        line = [cells[cy * 32 + x % 32 + (x >> 5) * 1024] for x in range(64)]
+        for w in line:
+            if w not in kept:
+                t = _tile(sm, lo(0xB68000) + (w & 1023) * 32)
+                t = t[::-1] if w >> 15 else t
+                kept[w] = [b"".join(colors[v] for v in (r[::-1] if w >> 14 & 1 else r)) for r in t]
+        rows += [b"".join(kept[w][y] for w in line) for y in range(8)]
+    return 512, 256, b"".join(rows)
+
+
+def _lz(d, i):
+    """A Link to the Past's packing, as its tile sheets use it"""
+    out = bytearray()
+    while d[i] != 0xFF:
+        kind = d[i] >> 5
+        if kind == 7:
+            kind, n = d[i] >> 2 & 7, ((d[i] & 3) << 8 | d[i + 1]) + 1
+            i += 2
+        else:
+            n = (d[i] & 31) + 1
+            i += 1
+        if kind == 0:
+            out += d[i:i + n]
+            i += n
+        elif kind == 1:
+            out += d[i:i + 1] * n
+            i += 1
+        elif kind == 2:
+            out += (d[i:i + 2] * n)[:n]
+            i += 2
+        elif kind == 3:
+            out += bytes([d[i] + k & 255 for k in range(n)])
+            i += 1
+        else:
+            at = d[i] | d[i + 1] << 8
+            i += 2
+            for k in range(n):
+                out.append(out[at + k])
+        if len(out) > 0x10000:
+            raise ValueError("not packed tiles")
+    return out
+
+
+_MINI = ((".gRRggRRg.", "gRRRggRRRg", "gRrrggrrRg", "gggGWWGggg", "gRRgWkgRRg", "gRRRggRRRg", "gRRRRRRRRg",
+          "gggggggggg"),
+         (".gggggggg.", "gkkkkkkkkg", "gkkkkkkkkg", "gkkkkkkkkg", "gggggggggg", "gdddggdddg", "gdddddddig",
+          "gdddddddig", "gggggggggg"))
+_INKS = {"g": (240, 184, 40), "G": (255, 224, 120), "R": (208, 56, 48), "r": (144, 32, 40), "W": (255, 248, 220),
+         "k": (16, 16, 24), "d": (120, 96, 80), "i": (120, 96, 80)}
+MARKS = 18                  # the marks' size, side by side: chest, opened, item, taken, small chest, opened
+
+
+def _dim(px, k):
+    def gray(p):
+        v = int((p[0] * .3 + p[1] * .59 + p[2] * .11) * k + 22)
+        return v, int(v * 1.06), int(v * 1.14)
+    return [[p and gray(p) for p in r] for r in px]
+
+
+def marks(z3, sm):
+    """What stands on the maps: A Link to the Past's chest, Super Metroid's item sphere"""
+    at = z3[0x4FC0 + 15] << 16 | z3[0x509F + 15] << 8 | z3[0x517E + 15]
+    sheet = _lz(z3, (at >> 16 & 0x7F) << 15 | at & 0x7FFF)
+    colors = [None] + [tuple(_rgb(c)) for c in struct.unpack_from("<7H", z3, 0xDD734 + 4 * 30)]
+
+    def chest(n):
+        out = []
+        for t in (n, n + 16):
+            for y in range(8):
+                a, b, c = sheet[t * 24 + 2 * y], sheet[t * 24 + 2 * y + 1], sheet[t * 24 + 16 + y]
+                r = [colors[a >> k & 1 | (b >> k & 1) << 1 | (c >> k & 1) << 2] for k in range(7, -1, -1)]
+                out.append(r + r[::-1])
+        return out
+    tiles, blocks = icons.unpack(sm, icons.TILES), icons.unpack(sm, icons.BLOCKS)
+    shades = struct.unpack("<16H", bytes.fromhex(icons._INFO["palettes"]["0"])[:32])
+
+    def orb(n):
+        px = [[None] * 16 for _ in range(16)]
+        for q, w in enumerate(struct.unpack_from("<4H", blocks, n * 8)):
+            for y, r in enumerate(_tile(tiles, ((w & 1023) - 0x280) * 32)):
+                for x, v in enumerate(r):
+                    if v:
+                        px[q // 2 * 8 + y][q % 2 * 8 + x] = tuple(_rgb(shades[v]))
+        return px
+
+    def small(rows):
+        px = [[None] * 16 for _ in range(16)]
+        for y, r in enumerate(rows):
+            for x, k in enumerate(r):
+                px[y + 3][x + 3] = _INKS.get(k)
+        return px
+    parts = [chest(0x21), _dim(chest(0x22), .62), orb(116), _dim(orb(114), .9), small(_MINI[0]),
+             _dim(small(_MINI[1]), .75)]
+    rows = [b""] * MARKS
+    for px in parts:            # one dark pixel all round, so it stands out on any map
+        there = lambda x, y: 0 <= x < 16 and 0 <= y < 16 and px[y][x]
+        for y in range(MARKS):
+            for x in range(MARKS):
+                p = there(x - 1, y - 1)
+                edge = any(there(x - 1 + a, y - 1 + b) for a in (-1, 0, 1) for b in (-1, 0, 1))
+                rows[y] += bytes(p) + b"\xff" if p else b"\x0b\x11\x16\xff" if edge else b"\0\0\0\0"
+    return MARKS * len(parts), MARKS, b"".join(rows)
+
+
+# ---- rooms -----------------------------------------------------------------
+
+_FOUR = ((0, 3, 1, 1), (1, 2, 2, 2), (2, 1, 3, 3))      # four pixels made three: from, how much, from, how much
+_SIX = [(b + i, p, b + j, q) for b in (0, 4) for i, p, j, q in _FOUR]
+
+
+class Rooms:
+    LOAD, TILES, COLORS, UNPACK = 0x01873A, 0x00E1DB, 0x1BEE74, 0x00E7DE
+
+    def __init__(self, z3):
+        self.z3 = z3
+        self.vram = {}          # a tile set in the video memory, by the numbers of its two parts
+
+    def load(self, room, main):
+        """The game's own routine lays the room's tiles out in $7E2000 (above) and $7E4000"""
+        c = Cpu(self.z3)
+        w = c.w
+        w[0xF940:0xFE00] = b"\xff" * (0xFE00 - 0xF940)          # no torches or blocks moved so far
+        x, y = (room & 15) * 512, (room >> 4) * 512
+        for at, v in ((0xA0, room), (0x110, room * 3), (0x48E, room), (0xE2, x), (0xE0, x), (0xE8, y), (0xE6, y),
+                      (0x22, x + 0x78), (0x20, y + 0x78)):
+            struct.pack_into("<H", w, at, v)
+        w[0x1B], w[0xAA1] = 1, main
+        c.db, c.p = 0, M | X | I
+        c.call(self.LOAD)
+        return c
+
+    def _tiles(self, c, main):
+        key = main, c.w[0xAA2]
+        if key not in self.vram:
+            g = Cpu(self.z3)
+            g.w[:] = c.w
+            g.db = 0
+            g.hooks[self.UNPACK] = _unpack_fast
+            g.call(self.TILES, 9000000)
+            self.vram[key] = g.vram
+        return self.vram[key]
+
+    def draw(self, room, main):
+        """-> {384: RGBA, 192: ..., 128: ..., 64: ...}, transparent outside the walls"""
+        c = self.load(room, main)
+        w, vram, out = c.w, self._tiles(c, main), mask(room)
+        c.p, c.db = M | X | I, 0x1B
+        c.call(self.COLORS)
+        colors = [tuple(_rgb(v)) for v in struct.unpack_from("<256H", w, 0xC300)]
+        up, low = struct.unpack_from("<4096H", w, 0x2000), struct.unpack_from("<4096H", w, 0x4000)
+        tiles, cells = {}, {None: [[bytes(n * 4)] * n for n in (6, 3, 2, 1)]}
+
+        def tile(t):
+            """64 colours, None where it is clear"""
+            if t not in tiles:
+                at, q = 0x4000 + (t & 1023) * 32 & 0xFFFF, (t >> 10 & 7) * 16
+                rows = _tile(vram, at) if at <= 0xFFE0 else [[0] * 8] * 8
+                rows = rows[::-1] if t >> 15 else rows
+                tiles[t] = [colors[q + v] if v else None for r in rows for v in (r[::-1] if t >> 14 & 1 else r)]
+            return tiles[t]
+        rows = [[], [], [], []]
+        for y in range(64):
+            line = []
+            for x in range(64):
+                i = y * 64 + x
+                key = None if is_out(out, x, y) else (up[i], low[i])
+                if key not in cells:
+                    cells[key] = _small([a or b or (0, 0, 0) for a, b in zip(tile(key[0]), tile(key[1]))])
+                line.append(cells[key])
+            for k, n in enumerate((6, 3, 2, 1)):
+                rows[k] += [b"".join([s[k][j] for s in line]) for j in range(n)]
+        return {n: b"".join(r) for n, r in zip(SIZES, rows)}
+
+
+def _small(px):
+    """a tile's 64 colours -> its 6x6, 3x3, 2x2 and 1x1 pictures, as rows of RGBA"""
+    six = []
+    wide = [[tuple([p * u + q * v for u, v in zip(px[y + a], px[y + b])]) for a, p, b, q in _SIX]
+            for y in range(0, 64, 8)]
+    for a, p, b, q in _SIX:
+        six.append([tuple([(p * u + q * v) // 16 for u, v in zip(s, t)]) for s, t in zip(wide[a], wide[b])])
+    out = [[b"".join([bytes(p) + b"\xff" for p in r]) for r in six]]
+    for n in (2, 3, 6):
+        out.append([b"".join([bytes([sum([six[y + j][x + i][k] for j in range(n) for i in range(n)]) // (n * n)
+                                     for k in (0, 1, 2)]) + b"\xff" for x in range(0, 6, n)]) for y in range(0, 6, n)])
+    return out
+
+
+def _unpack_fast(c):
+    """in place of the game's own unpacking, most of what it does here: $C8 from, $00 to, then return"""
+    w = c.w
+    a = w[0xC8] | w[0xC9] << 8 | w[0xCA] << 16
+    d = _lz(c.rom, (a >> 16 & 0x7F) << 15 | a & 0x7FFF)
+    at = (w[0] | w[1] << 8 | w[2] << 16) & 0x1FFFF
+    w[at:at + len(d)] = d
+    c.setp(c.p | X)
+    c.pc = c.pull2() + 1 & 0xFFFF
+    return True
+
+
+def room_file(where, room, big):
+    return os.path.join(where, "%03x.%s" % (room, "big" if big else "small"))
+
+
+def make_room(rooms, where, room, main):
+    px = rooms.draw(room, main)
+    _keep(room_file(where, room, False), {str(n): (n, n, px[n]) for n in SIZES[1:]})
+    _keep(room_file(where, room, True), {str(SIZES[0]): (SIZES[0], SIZES[0], px[SIZES[0]])})
+
+
+def order():
+    """every room of a place with something to find, the dungeons first"""
+    out = []
+    for p in PLACES["places"].values():
+        for f in p:
+            out += [r for _, _, r in f["r"] if r not in out]
+    return out
+
+
+def main(where, z3_path, z3_member, sm_path, sm_member):
+    try:
+        os.nice(15)
+    except OSError:
+        pass
+    os.makedirs(where, exist_ok=True)
+    z3 = rom.read_game(z3_path, z3_member or None)[1]
+    say = lambda *a: print(*a, flush=True)
+    path = os.path.join(where, "world")
+    if not os.path.exists(path):
+        sm = rom.read_game(sm_path, sm_member or None)[1]
+        d = {"z%d" % k: world(z3, k) for k in (0, 1)}
+        d.update({"s%d" % n: area(sm, n) for n in range(6)})
+        d["marks"] = marks(z3, sm)
+        _keep(path, d)
+    say("world")
+    path = os.path.join(where, MENUS)
+    try:
+        for n in os.listdir(where):
+            if n.startswith("menus") and n != MENUS:
+                os.unlink(os.path.join(where, n))
+        if not os.path.exists(path):
+            from . import menus
+            _keep(path, menus.make(z3, rom.read_game(sm_path, sm_member or None)[1]))
+        say("menus")
+    except (OSError, RuntimeError, IndexError, ValueError, KeyError, struct.error) as e:
+        say("no menus", e)
+    rooms, todo, first, buf = Rooms(z3), order(), [], b""
+    failed = set()
+    while True:
+        idle = not first and not todo
+        while select.select([0], [], [], None if idle else 0)[0]:
+            d = os.read(0, 4096)
+            if not d:
+                return
+            *lines, buf = (buf + d).split(b"\n")
+            for l in lines:
+                r = int(l, 16)
+                if r in first:
+                    first.remove(r)
+                first.insert(0, r)
+            idle = not first and not todo
+        r = first.pop(0) if first else todo.pop(0)
+        if r in failed or not 0 <= r < len(PLACES["main"]):
+            say("failed", "%x" % r)
+            continue
+        if not all(os.path.exists(room_file(where, r, b)) for b in (0, 1)):
+            try:
+                make_room(rooms, where, r, PLACES["main"][r])
+            except (RuntimeError, IndexError, ValueError, struct.error) as e:
+                failed.add(r)
+                say("failed", "%x" % r, e)
+                continue
+        say("room", "%x" % r)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

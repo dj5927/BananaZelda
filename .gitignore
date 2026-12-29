@@ -1,0 +1,12 @@
+# pictures of the screens show maps drawn from the games
+prototype/
+# built by tools/package.sh and tools/store.py; a release has the Store's
+*.zip
+# notes on publishing
+store/*.md
+__pycache__/
+.DS_Store
+*.sfc
+*.smc
+*.srm
+*.state*

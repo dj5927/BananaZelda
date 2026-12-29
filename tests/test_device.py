@@ -1,0 +1,248 @@
+"""smz3/device.py against stand-in libraries (Mac only): python3 tests/test_device.py HEADERS OUT_DIR"""
+import ctypes
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+headers, out = sys.argv[1], sys.argv[2]
+lib = os.path.join(out, "mock.dylib")
+subprocess.run(["clang", "-dynamiclib", "-w", "-framework", "CoreText", "-framework", "CoreGraphics", "-framework",
+                "CoreFoundation", "-I", headers, "-o", lib, os.path.join(ROOT, "tests", "mock_device.c")], check=True)
+if len(sys.argv) < 4:
+    for size in ("640x480", "1024x768"):
+        subprocess.run([sys.executable, __file__, headers, out, size], check=True)
+    sys.exit()
+size = sys.argv[3]
+w, h = map(int, size.split("x"))
+tmp = tempfile.mkdtemp()
+with open(tmp + "/card0", "wb") as f:
+    f.truncate(0x400000 * 4)
+os.environ.update(SMZ3_LIBDRM=lib, SMZ3_LIBSDL=lib, SMZ3_LIBTTF=lib, SMZ3_DRI=tmp, MOCK_SIZE=size,
+                  MOCK_LOG=tmp + "/log", BANANA_TOP="DSI-2")
+from smz3 import app, device, emu, store, ui  # noqa: E402
+
+if not hasattr(os, "O_CLOEXEC"):
+    os.O_CLOEXEC = 0
+b = device.Backend()
+top, bottom = b.display.panels
+assert (top.name, bottom.name) == ("DSI-2", "DSI-1"), (top.name, bottom.name)
+assert (top.w, top.h) == (w, h) and top.crtc != bottom.crtc
+a = app.App(store.Store(tmp + "/data"), b, emu.Emulator(), [])
+a.finding = False
+sheet = open(sys.argv[2] + "/z3.png", "rb").read() if os.path.exists(sys.argv[2] + "/z3.png") else None
+if sheet:
+    b.image("link", *ui.read_png(sheet))
+
+
+def shot(name):
+    a.dirty = True
+    a.tick(0)
+    for n, p in enumerate(b.display.panels):
+        buf = p.buffers[p.front]
+        raw = bytes(buf["map"])
+        rows = b"".join(b"\0" + b"".join(raw[y * buf["pitch"] + x * 4:y * buf["pitch"] + x * 4 + 3][::-1]
+                                         for x in range(w)) for y in range(h))
+        part = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
+        with open("%s/%s-%s-%d.png" % (out, name, size, n), "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
+                    part(b"IDAT", zlib.compress(rows, 1)) + part(b"IEND", b""))
+
+
+shot("home")
+a.push(app.Look(a))
+a.screen.rows()[0][2]()
+shot("sprites")
+# a picture made by repainting only what changed is the same as one made from nothing
+import random  # noqa: E402
+rnd, p = random.Random(7), b.painters[1]
+b.image("spots", 32, 32, bytes(rnd.randrange(256) for _ in range(32 * 32 * 4)))
+
+
+def some(n):
+    ops = [("i", ui.ZELDA.back, 0, 0, ui.W // 2, ui.H // 2, 0, 0, ui.W, ui.H, True)] if n > 6 else []
+    for _ in range(n):
+        x, y = rnd.randrange(-20, 600), rnd.randrange(-20, 440)
+        ops.append(rnd.choice((
+            ("r", x, y, rnd.randrange(1, 200), rnd.randrange(1, 90), "#%06x" % rnd.randrange(1 << 24), rnd.randrange(8)),
+            ("t", x, y, "Word %d" % rnd.randrange(50), rnd.choice((12, 14, 20)), 1, "#ffffff"),
+            ("i", "spots", 0, 0, 32, 32, x, y, 32, 32, False),
+            ("i", "spots", 4, 4, 20, 20, x, y, rnd.randrange(8, 90), rnd.randrange(8, 90), rnd.random() < .5))))
+        if rnd.random() < .2:
+            ops += [("c", x, y, 150, 100), ("r", x - 9, y + 5, 300, 20, "#806040", 3), ("u",)]
+    return ops
+
+
+def bits(got):
+    return ctypes.string_at(got[0], got[1] * h)
+
+
+ops = some(20)
+for step in range(150):
+    ops = list(ops)
+    i = rnd.randrange(1, len(ops))
+    if ops[i][0] in "rti":
+        ops[i] = [o for o in some(1) if o[0] in "rti"][0] if rnd.random() < .7 else ops[i][:1] + ops[i][1:]
+    if step % 40 == 39:
+        ops = some(20)
+    over = [o for o in some(2) if o[0] in "rti"] if step % 5 else ()
+    quick = bits(p.paint(ops, over))
+    p.done, p.stale = None, (0, 0, w, h)
+    assert quick == bits(p.paint(ops, over)), step
+# a sheet that has slid looks as if all on it had been drawn there
+full = [o for o in some(40) if o[0] in "rti" and o[1] != ui.ZELDA.back]
+base = [("r", 0, 0, ui.W, ui.H, "#204060", 0)]
+ground = ("r", -60, -60, 520, 420, "#305070", 0)            # (opaque, as a map is)
+for step in range(12):
+    dx, dy = (rnd.randrange(-20, 20) * 5 for _ in "xy")     # (whole pixels at both sizes)
+    sheet = ("s", 40 + dx, 40 + dy, 400, 300, 40, 40, (ground,) + tuple(full))
+    window = ("c", 160, 160, 160, 60)
+    one = bits(p.paint(base, [window, sheet, ("u",)]))
+    two = bits(p.paint(base, [window] + ui.flat([sheet]) + [("u",)]))
+    near = max(abs(i - j) for i, j in zip(one, two))
+    assert near <= 2, (step, near)
+# nothing is drawn in a picture that is still on the panel: the next one waits until the display says so
+import threading, time  # noqa: E401, E402
+r_, w_ = os.pipe()
+real, b.display.fd = b.display.fd, r_
+bottom.flying, front = True, bottom.front
+said = []
+
+
+def say():
+    time.sleep(0.03)
+    said.append(bottom.front == front)              # (not yet turned over)
+    os.write(w_, struct.pack("=IIQIIII", 2, 32, top.crtc, 0, 0, 0, 0))      # the other panel's
+    time.sleep(0.01)
+    said.append(bottom.front == front)
+    os.write(w_, struct.pack("=IIQIIII", 2, 32, bottom.crtc, 0, 0, 0, 0))
+
+
+threading.Thread(target=say).start()
+t, waited = time.monotonic(), b.display.waited
+b.display.show(1, *p.paint([("r", 0, 0, 50, 50, "#ffffff", 0)]))
+assert said == [True, True] and bottom.front != front and bottom.flying, said
+assert 0.035 < time.monotonic() - t < 0.2 and b.display.waited - waited > 0.035
+t = time.monotonic()                                # a display that never does: it goes on after a moment
+b.display.show(1, *p.paint([("r", 0, 0, 60, 50, "#ffffff", 0)]))
+assert 0.05 < time.monotonic() - t < 0.2
+b.display.fd, bottom.flying = real, False
+fd = b.lease()
+assert fd >= 0 and b.display.leased
+a.game_up = True
+b.leased()
+a.dirty = True
+a.tick(0)
+b.unlease()
+assert not b.display.leased
+# touch: the Goodix events of one tap and a drag, on the Plus's 1024x768 grid
+t = device.TouchState((0, 1023), (0, 767))
+got = [t.feed(*e) for e in ((3, 0x39, 7), (3, 0x35, 512), (3, 0x36, 384), (1, 330, 1), (0, 0, 0), (3, 0x35, 520), (0, 0, 0),
+                            (3, 0x39, -1), (1, 330, 0), (0, 0, 0), (3, 0x39, 8), (1, 330, 1), (0, 0, 0))]
+got = [g for g in got if g]
+assert [g[0] for g in got] == ["down", "move", "up", "down"], got
+assert got[0][1:] == (320, 240) and got[3][1:] == got[2][1:], got
+# a real pipe of input_event records through Input.read
+r, wr = os.pipe()
+os.set_blocking(r, False)
+b.input.devices[r] = {"path": "x", "touch": None, "down": set(), "known": None, "axes": []}
+os.write(wr, b"".join(device.EVENT.pack(0, 0, *e) for e in ((1, 316, 1), (0, 0, 0), (1, 311, 1), (1, 311, 2), (1, 311, 0))))
+assert b.poll(0.1) == [("key", 316, True), ("key", 311, True), ("key", 311, False)]
+# the kernel's buffer ran over while F + R1 were held, and their releases were lost with it
+now = {316, 311}
+b.input.held = lambda fd: now
+rec = lambda *ev: b"".join(device.EVENT.pack(0, 0, *e) for e in ev)
+os.write(wr, rec((1, 316, 1), (1, 311, 1), (0, 0, 0)))
+assert b.poll(0.1) == [("key", 316, True), ("key", 311, True)]
+now = {310}
+os.write(wr, rec((0, 3, 0), (1, 305, 1), (0, 0, 0)))
+assert b.poll(0.1) == [("key", 311, False), ("key", 316, False), ("key", 310, True)]
+now = set()
+b.input.devices[r] = {"path": "x", "touch": device.TouchState((0, 639), (0, 479))}
+os.write(wr, rec((3, 0x39, 1), (3, 0x35, 100), (3, 0x36, 100), (1, 330, 1), (0, 0, 0), (0, 3, 0)))
+assert b.poll(0.1) == [("touch", "down", 100, 100), ("touch", "up", -100, -100)]
+del b.input.devices[r]
+
+
+class Pad:
+    """The kernel's side of one pad: its state, who grabbed it, and another program (the game) reading it"""
+    def __init__(self):
+        self.r, self.w = os.pipe()
+        os.set_blocking(self.r, False)
+        self.keys, self.game, self.saw, self.grabbed = set(), set(), [], False
+        b.input.devices[self.r] = {"path": "pad", "touch": None, "down": set(), "known": None, "axes": []}
+
+    def event(self, code, value):
+        if (code in self.keys) == bool(value):
+            return                              # (input core: nothing changed)
+        (self.keys.add if value else self.keys.discard)(code)
+        os.write(self.w, rec((1, code, value), (0, 0, 0)))
+        if not self.grabbed:
+            (self.game.add if value else self.game.discard)(code)
+            self.saw.append((code, value))
+
+    def held(self, fd):
+        try:
+            os.read(self.r, 1 << 16)
+        except BlockingIOError:
+            pass
+        return set(self.keys)
+
+    def grab(self, fd, on):
+        self.grabbed = on
+
+    def inject(self, fd, events):
+        assert not self.grabbed
+        for kind, code, value in events:
+            self.event(code, value)
+
+
+pad = Pad()
+b.input.held, b.input.grab, b.input.inject = pad.held, pad.grab, pad.inject
+b.input.stick_events = lambda fd, axes: []
+from smz3 import hotkeys  # noqa: E402
+keys, F, L2, LEFT, R1 = hotkeys.Hotkeys(hotkeys.DEFAULTS), 316, 312, 546, 311
+
+
+def do(code, value):
+    pad.event(code, value)
+    return [x for e in b.poll(0.02) for x in keys.feed(*e[1:])]
+
+
+assert do(F, 1) == [] and not pad.grabbed and do(F, 0) == []    # no game: the pad stays everyone's
+b.input.playing = True
+pad.saw.clear()
+assert do(LEFT, 1) == [] and do(F, 1) == [] and pad.grabbed
+assert do(L2, 1) == [("rewind", True)]                          # at the press, with F still down
+assert do(LEFT, 0) == [] and pad.grabbed and LEFT not in pad.game   # let go meanwhile: the game stops walking
+assert b.poll(0.02) == [] and keys.active                       # and it goes on
+assert do(L2, 0) == [("rewind", False)]
+assert do(L2, 1) == [("rewind", True)]
+assert do(F, 0) == [("rewind", False)] and not pad.grabbed
+assert do(L2, 0) == [] and pad.game == pad.keys == set(), pad.game
+assert (L2, 1) not in pad.saw, pad.saw                          # the game never got the L2
+do(R1, 1), do(F, 1)
+assert do(L2, 1) == [("rewind", True)] and do(F, 0) == [("rewind", False)] and pad.game == {R1}
+do(L2, 0), do(R1, 0), do(F, 1)
+assert pad.grabbed
+b.input.give_back()                                             # the game closed with F down
+assert not pad.grabbed and pad.game == {F}
+do(F, 0)
+import random
+rnd = random.Random(3)
+b.input.playing = True
+for n in range(4000):
+    do(rnd.choice((F, F, L2, LEFT, R1, 305)), rnd.randrange(2))
+    assert pad.grabbed == (F in pad.keys) and pad.game <= pad.keys, (n, pad.game, pad.keys)
+for c in list(pad.keys):
+    do(c, 0)
+assert not pad.game and not keys.down and not keys.active
+del b.input.devices[pad.r]
+b.close()
+log = open(tmp + "/log").read()
+assert "lease 202 %d" % top.crtc in log and "LEASED" not in log and "unknown" not in log, log
+print("ok", size, [l for l in log.splitlines() if not l.startswith("flip")])

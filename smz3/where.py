@@ -1,0 +1,120 @@
+"""Where the player is, out of the running game's memory, and which map that is on."""
+import struct
+
+from .mapmaker import PLACES, is_out, mask
+
+SPECIAL = {0x80: (0, 10, 12)}       # the grove of the Master Sword; the others lie by the waterfall
+WATERFALL = (0, 247, 37)
+_floors = {}                        # dungeon room -> [(place, floor, column, row)]
+_caves = {}                         # cave room -> [(place, its cells)]
+_parts, _cells = {}, {}
+
+ASKS = (0x7E0010, 0x92), (0x7E010C, 1), (0x7E0998, 2), (0x7E079F, 5), (0x7E0AF6, 6)        # all that read() reads
+
+
+def ask(emu, flag):
+    """read() with one question to the emulator; flag: where the save RAM says which game it is"""
+    parts = list(emu.sram_parts(flag, 2))
+    got = emu.read_all(parts + list(ASKS))
+    return read(lambda at, n: got[at, n], b"".join(got[p] for p in parts) == b"\0\0")
+
+
+def read(ram, in_z3):
+    """-> {"g": "z", "w": 0 or 1, "x", "y"} on a world's map (0..256), {"g": "z", "room", "x", "y"} indoors
+    (tiles of its 64x64), {"g": "s", "a": area, "x", "y"} on an area's map (cells); None: no game is being
+    played; False: nothing to go by just now (a menu, a door, a text box)"""
+    if in_z3:
+        b = ram(0x7E0010, 0x92)
+        word = lambda at: b[at - 0x10] | b[at - 0x0F] << 8
+        module, x, y = b[0], word(0x22), word(0x20)
+        menu = module == 0x0E           # or a text box; what is under it is kept beside
+        if menu:
+            module = ram(0x7E010C, 1)[0]
+        if module == 0x07 and b[0x0B]:
+            return {"g": "z", "room": word(0xA0) & 0x1FF, "x": (x & 511) / 8 + 1, "y": (y & 511) / 8 + 1.5}
+        if module in (0x09, 0x0B) and not b[0x0B]:
+            area = b[0x7A]
+            if area >= 0x80:
+                w, x, y = SPECIAL.get(area, WATERFALL)
+                return {"g": "z", "w": w, "x": x, "y": y}
+            return {"g": "z", "w": area >> 6 & 1, "x": min(x / 16 + 0.5, 256), "y": min(y / 16 + 0.75, 256)}
+        return None if module < 6 and not menu else False
+    state, = struct.unpack("<H", ram(0x7E0998, 2))
+    if state != 8 and not 0x0C <= state <= 0x12:        # playing, or its pause screen
+        return None if state < 5 else False
+    area, _, rx, _, ry = struct.unpack("<5B", ram(0x7E079F, 5))
+    x, _, y = struct.unpack("<3H", ram(0x7E0AF6, 6))
+    if area > 5 or x > 0x1000 or y > 0x1000:
+        return False
+    return {"g": "s", "a": area, "x": rx + x / 256 - 0.5, "y": ry + 1 + y / 256 - 0.5}
+
+
+def part(room, x, y):
+    """The cave of the room that this tile is in: a set of (x, y), or None for the whole room"""
+    known = _parts.setdefault(room, [])
+    m = mask(room)
+    at = next(((a, b) for d in (0, 1, 2) for b in range(y - d, y + d + 1) for a in range(x - d, x + d + 1)
+               if 0 <= a < 64 and 0 <= b < 64 and not is_out(m, a, b)), None)
+    if m is None or at is None:
+        return None
+    for p in known:
+        if at in p:
+            return p
+    out, todo = {at}, [at]
+    while todo:
+        a, b = todo.pop()
+        for q in ((a + i, b + j) for i in (-1, 0, 1) for j in (-1, 0, 1)):
+            if 0 <= q[0] < 64 and 0 <= q[1] < 64 and q not in out and not is_out(m, *q):
+                out.add(q)
+                todo.append(q)
+    known.append(frozenset(out))
+    return known[-1]
+
+
+def cells(floor):
+    """a cave's own tiles in its room"""
+    k = floor["r"][0][2], tuple(map(tuple, floor["c"]))
+    if k not in _cells:
+        _cells[k] = frozenset().union(*[part(k[0], x, y) or () for x, y in floor["c"]])
+    return _cells[k]
+
+
+def _index():
+    for name, floors in PLACES["places"].items():
+        for n, f in enumerate(floors):
+            for gx, gy, r in f["r"]:
+                if "c" in f:
+                    _caves.setdefault(r, []).append((name, f))
+                else:
+                    _floors.setdefault(r, []).append((name, n, gx, gy))
+
+
+def box(tiles):
+    x0, y0 = min(x for x, _ in tiles), min(y for _, y in tiles)
+    return [x0, y0, max(x for x, _ in tiles) + 1 - x0, max(y for _, y in tiles) + 1 - y0]
+
+
+def find(pos):
+    """indoors -> (place, floor's number, x, y in the floor's tiles). A room with nothing to find in it, a shop
+    say, has the place (room, tile x, tile y); floor() makes its map"""
+    if not _floors:
+        _index()
+    r, x, y = pos["room"], pos["x"], pos["y"]
+    if r in _floors:
+        name, n, gx, gy = _floors[r][0]
+        return name, n, gx * 64 + x, gy * 64 + y
+    p = part(r, int(x), int(y))
+    for name, f in _caves.get(r, ()):
+        if p and p & cells(f):
+            return name, 0, x, y
+    a = min(p) if p else (0, 0)
+    return (r, a[0], a[1]), 0, x, y
+
+
+def floors(place):
+    """a place's floors, as in places.json"""
+    if isinstance(place, tuple):
+        r, x, y = place
+        p = part(r, x, y)
+        return [{"l": "", "r": [[0, 0, r]], "b": box(p) if p else [0, 0, 64, 64], "i": [], "c": [[x, y]]}]
+    return PLACES["places"][place]

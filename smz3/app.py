@@ -1,0 +1,2282 @@
+"""BananaSMZ3: what is on screen, what a touch or a button does, and starting the game."""
+import calendar
+import hashlib
+import json
+import os
+import queue
+import threading
+import time
+import traceback
+
+from . import emu as emu_mod
+from . import game, hotkeys, icons, logic, mapmaker, mapview, menus, net, players, qr, rom, sync, ui, where
+from .ui import BLACK, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RED, W, ZELDA
+
+NEWS = 3.0                  # seconds an item found shows on the status line
+HOLD = 0.5                  # seconds a finger rests on the map to pin a spot
+DPAD = {544: (0, -1), 545: (0, 1), 546: (-1, 0), 547: (1, 0)}
+STATES = {net.DISCONNECTED: ("Away", FAINT), net.REGISTERING: ("Joining", DIM), net.REGISTERED: ("Joined", DIM),
+          net.IDENTIFYING: ("Connecting", DIM), net.PATCHING: ("Connecting", DIM), net.READY: ("Ready", GOLD),
+          net.PLAYING: ("Playing", GREEN), net.COMPLETED: ("Released", ORANGE)}
+
+SAY = 456                   # the status line's room for words
+
+
+def ago(t):
+    s = max(0, time.time() - t)
+    return "just now" if s < 60 else "%d min ago" % (s // 60) if s < 3600 else "%d h ago" % (s // 3600) \
+        if s < 86400 else time.strftime("%b %d", time.localtime(t)).replace(" 0", " ")
+
+
+def clock(stamp):
+    """The service's UTC time -> this device's"""
+    try:
+        t = calendar.timegm(time.strptime(stamp[:19], "%m/%d/%Y %H:%M:%S"))
+    except ValueError:
+        return ""
+    l, n = time.localtime(t), time.localtime()
+    return time.strftime("%H:%M" if l[:3] == n[:3] else "%b %d, %H:%M", l)
+
+
+class App:
+    def __init__(self, store, backend, emulator, folders):
+        self.store, self.backend, self.emu, self.folders = store, backend, emulator, folders
+        self.jobs = queue.Queue()
+        self.dirty = True
+        self.scroll = {}
+        self.focus = self.pressed = self.touch = None
+        self.tapped = None          # where a finger was let go last; None: a button did it
+        self.pad = False                    # the d-pad was used last: the focus ring shows
+        self.canvas = ui.Canvas()
+        self.toast_text, self.toast_until, self.toast_color = "", 0, GOLD
+        self.now = time.monotonic()                 # when the picture is of
+        self.over, self.over_due, self.over_cost, self.stirred = [], None, 0.005, False    # what moves on top of it
+        self.worn, self.cost = None, 0.02           # the theme on the screen; the seconds a picture takes
+        self.players = False                        # Link and Samus are drawn, for the map
+        self.note_text, self.note_until = "", 0     # an answer to a button, on the Play tab's status line
+        self.news_text, self.news_until = "", 0     # and the items found, one after the other
+        self.flashes = {}                   # a hotkey's button looks pressed until then
+        self.due = None                     # when to draw again at the latest
+        self.room = None
+        self.keys = hotkeys.Hotkeys(store.hotkeys)
+        self.capture = None
+        self.finding = False
+        self.sheets = set()
+        self.quit = False
+        self.shader_on = bool(store.settings["shader"])
+        self.menu = ZELDA                   # the colours of the menus, by the button that led there
+        self.game_up = False
+        self.leaving = False
+        self.atlas = mapview.Atlas(self)
+        backend.image("glyphs", *ui.glyph_sheet(), bottom=True)
+        with open(os.path.join(ui.HERE, "data", "theme.pack"), "rb") as f:
+            for name, p in mapmaker.unpack(f.read()).items():
+                backend.image(name, *p)
+        self.stack = [Home(self)]
+        emulator.on_exit = lambda: self.post(self._game_ended)
+        self.find_roms()
+
+    # -- plumbing --------------------------------------------------------
+
+    @property
+    def settings(self):
+        return self.store.settings
+
+    def enter(self, theme, screen):
+        self.menu = theme
+        self.push(screen)
+
+    @property
+    def frame(self):
+        """how long a picture stays while all of it moves, which is never for long: two thirds of the time may go into
+        drawing (one takes 21 ms on the RG DS, and what is on top 2 ms)"""
+        return min(0.12, max(1 / 30, self.cost * 1.5))
+
+    def animate(self, seconds=0.0):
+        """draw what is on top again after this long. On the beat of a clock, so that the steps are even: 30 a second,
+        fewer where that would take more than a third of the time"""
+        beat = 1 / 30
+        while beat < min(0.12, self.over_cost * 3):
+            beat += 1 / 30
+        t = max(self.now + seconds, (self.now // beat + 1) * beat)
+        self.over_due = t if self.over_due is None else min(self.over_due, t)
+
+    def theme(self):
+        """the colours of the game one is in; both while there is none"""
+        s, r = self.screen, self.room
+        if isinstance(s, Home):
+            return BOTH
+        if isinstance(s, RoomScreen):
+            if not r or not r.seed or s.page == 0 and not self.game_up:
+                return BOTH
+            if s.page == 0:
+                return METROID if s.map.view == "s" else ZELDA
+            if s.page == 1 and s.view < 2:
+                return METROID if s.view else ZELDA
+        if r and r.side:
+            return METROID if r.side == "s" else ZELDA
+        return self.menu
+
+    def set(self, key, value):
+        self.settings[key] = value
+        self.store.save()
+        self.dirty = True
+
+    def changed(self):
+        self.dirty = True
+        self.backend.wake()
+
+    def moved(self):
+        self.stirred = True
+        self.backend.wake()
+
+    def post(self, fn):
+        self.jobs.put(fn)
+        self.backend.wake()
+
+    def work(self, fn, done=None, fail=None):
+        """fn() on a thread; done(answer) or fail(text) back here"""
+        def run():
+            try:
+                r = fn()
+            except (net.NetError, rom.RomError, emu_mod.EmuError) as e:
+                text = str(e)
+            except OSError as e:
+                text = "The card can't be written: %s" % (e.strerror or e)
+            except Exception as e:
+                traceback.print_exc()
+                text = "Something went wrong (%s)" % type(e).__name__
+            else:
+                if done:
+                    self.post(lambda: done(r))
+                return
+            self.post(lambda: (fail or self.alert)(text))
+        threading.Thread(target=run, daemon=True).start()
+
+    def toast(self, text, color=GOLD, seconds=3.0):
+        self.toast_text, self.toast_color, self.toast_until = text, color, time.monotonic() + seconds
+        self.dirty = True
+
+    def note(self, text, seconds=2.5):
+        """a word on what a button did: on the Play tab's status line where that shows"""
+        s = self.screen
+        if self.game_up and isinstance(s, RoomScreen) and s.page == 0:
+            self.note_text, self.note_until = text, time.monotonic() + seconds
+            self.dirty = True
+        else:
+            self.toast(text, GREEN, 1.5)
+
+    def flash(self, action):
+        self.flashes[action] = time.monotonic() + 0.35
+        self.dirty = True
+
+    def lit(self, action):
+        return action in self.flashes
+
+    def again(self, seconds):
+        """draw again after this long, whatever happens"""
+        t = time.monotonic() + seconds
+        self.due = t if self.due is None else min(self.due, t)
+
+    def _clock(self, now):
+        """what ends or changes by itself"""
+        for k in [k for k, t in self.flashes.items() if now >= t]:
+            del self.flashes[k]
+            self.dirty = True
+        if self.note_text and now >= self.note_until:
+            self.note_text, self.dirty = "", True
+        news = self.room.news if self.room else None
+        if self.news_text and now >= self.news_until and not self.note_text:
+            self.news_text, self.dirty = "", True
+        if news and not self.news_text and not self.note_text:
+            self.news_text, self.news_until, self.dirty = news.popleft(), now + NEWS, True
+        if self.due is not None and now >= self.due:
+            self.due, self.dirty = None, True
+        ends = list(self.flashes.values()) + [t for t in (self.due, self.over_due) if t is not None]
+        ends += [self.note_until] if self.note_text else [self.news_until] if self.news_text else []
+        return max(0.0, min(ends) - now) if ends else 1.0
+
+    def alert(self, text):
+        self.toast(text, RED, 6.0)
+
+    def push(self, screen):
+        self.stack.append(screen)
+        self.focus = None
+        self.dirty = True
+
+    def pop(self):
+        if len(self.stack) > 1:
+            self.stack.pop().closed()
+            self.focus = None
+            self.dirty = True
+
+    @property
+    def screen(self):
+        return self.stack[-1]
+
+    # -- one turn of the main loop ---------------------------------------
+
+    def tick(self, wait=0.25):
+        now = time.monotonic()
+        if self.toast_text and now > self.toast_until:
+            self.toast_text, self.dirty = "", True
+        wait = min(wait, self._clock(now))
+        for ev in self.backend.poll(0 if self.dirty else wait):
+            self.input(*ev)
+        while True:
+            try:
+                self.jobs.get_nowait()()
+            except queue.Empty:
+                break
+            self.dirty = True
+        self.screen.idle()
+        t = self.touch
+        if t and t["long"] and not t["moved"] and time.monotonic() - t["at"] > HOLD:
+            t.update(moved=True, pan=None)
+            self.pressed, self.dirty = None, True
+            t["long"](t["x"], t["y"])
+        if self.stirred:                    # the player moved
+            self.stirred = False
+            if self.canvas.tops:            # (on the next beat: they are drawn a moment late anyway)
+                self.over_due = self.over_due or 0
+            else:
+                self.dirty = True
+        if self.dirty or self.theme() is not self.worn:       # (the player went over to the other game)
+            self.dirty, self.due = False, None
+            self.draw()
+        elif self.over_due is not None and time.monotonic() >= self.over_due:
+            self.draw_over()
+
+    def draw(self):
+        c = self.canvas = ui.Canvas(self.focus if self.pad else None, self.pressed)
+        start = self.now = time.monotonic()
+        c.th = self.worn = self.theme()
+        c.image(c.th.back, (0, 0, W // 2, H // 2), 0, 0, W, H)
+        self.screen.draw(c)
+        if self.toast_text:
+            lines = ui.wrap(self.toast_text, 16, 1, W - 60)[:3]
+
+            def toast(c):
+                c.rect(12, 6, W - 24, 20 + len(lines) * 21, self.toast_color, 6)
+                for i, l in enumerate(lines):
+                    c.text(28, 16 + i * 21, l, 16, BLACK, 1)
+            c.on_top(toast)
+        if self.pad and self.focus not in [h["key"] for h in c.hits] and c.hits:
+            keep = [h for h in c.hits if h["key"] != "back"] or c.hits
+            self.focus = keep[0]["key"]
+            return self.draw()
+        t = None
+        if not self.game_up:
+            t = ui.Canvas()
+            self.screen.top(t)
+        self.over_due = None
+        self.over = c.over()
+        waited = self.backend.present(t.ops if t else None, c.ops, self.over) or 0
+        self.cost += (time.monotonic() - start - waited - self.cost) / 8
+
+    def draw_over(self):
+        """only what moves"""
+        start = self.now = time.monotonic()
+        self.over_due = None
+        self.over = self.canvas.over()
+        if self.canvas.short:               # the sheet doesn't reach that far
+            return self.draw()
+        waited = self.backend.present(None, self.canvas.ops, self.over) or 0
+        self.over_cost += (time.monotonic() - start - waited - self.over_cost) / 8
+
+    # -- input -----------------------------------------------------------
+
+    def input(self, kind, *a):
+        if kind == "touch":
+            self.on_touch(*a)
+        elif kind == "key":
+            self.on_key(*a)
+
+    def _under(self, x, y):
+        best = None
+        for h in reversed(self.canvas.hits):
+            bx, by, bw, bh = self.canvas.box(h)
+            if bx <= x < bx + bw and by <= y < by + bh:
+                if h["clip"]:
+                    cx, cy, cw, ch = h["clip"]
+                    if not (cx <= x < cx + cw and cy <= y < cy + ch):
+                        continue
+                if not h["near"]:
+                    return best[1] if best else h
+                far = (bx + bw / 2 - x) ** 2 + (by + bh / 2 - y) ** 2
+                if best is None or far < best[0]:
+                    best = far, h
+        return best[1] if best else None
+
+    def on_touch(self, phase, x, y):
+        if phase != "move" or not self.touch or not self.touch["pan"]:
+            self.dirty = True
+        if phase == "down":
+            self.pad = False
+            h = self._under(x, y)
+            area = next((a for a in self.canvas.areas if a["box"][0] <= x < a["box"][0] + a["box"][2] and
+                         a["box"][1] <= y < a["box"][1] + a["box"][3]), None)
+            pan = next((start for (a, b, w, k), start in self.canvas.pans if a <= x < a + w and b <= y < b + k), None)
+            self.touch = {"x": x, "y": y, "hit": h, "area": area, "moved": False, "pan": pan and pan(),
+                          "from": self.scroll.get(area["key"], 0) if area else 0}
+            self.pressed = h["key"] if h else None
+            self.touch["long"] = next((fn for (a, b, w, k), fn in self.canvas.longs
+                                       if a <= x < a + w and b <= y < b + k), None) if not (h and h["hold"]) else None
+            self.touch["at"] = time.monotonic()
+            if h and h["hold"]:
+                h["hold"](True)
+        elif self.touch and phase == "move":
+            t = self.touch
+            if t["pan"]:
+                if abs(x - t["x"]) + abs(y - t["y"]) > 9:
+                    if not t["moved"]:
+                        t["moved"], self.pressed, self.dirty = True, None, True
+                if t["moved"]:              # from then on only the map moves, with the finger
+                    t["pan"](x - t["x"], y - t["y"])
+                    self.over_due = 0
+            elif t["area"] and not (t["hit"] and t["hit"]["hold"]):
+                if abs(y - t["y"]) > 10:
+                    t["moved"], self.pressed = True, None
+                if t["moved"]:
+                    a = t["area"]
+                    self.scroll[a["key"]] = min(max(0, t["from"] + t["y"] - y), a["max"])
+        elif self.touch and phase == "up":
+            t, self.touch, self.pressed, self.tapped = self.touch, None, None, (x, y)
+            h = t["hit"]
+            if h and h["hold"]:
+                h["hold"](False)
+            elif h and h["fn"] and not t["moved"]:
+                bx, by, bw, bh = self.canvas.box(h)
+                if bx - 16 <= x < bx + bw + 16 and by - 16 <= y < by + bh + 16:
+                    h["fn"]()
+
+    def on_key(self, code, down):
+        if self.capture:
+            self.capture.feed(code, down)
+            if not down:                    # (one held since before is let go here)
+                for action, _ in self.keys.feed(code, False):
+                    self.act(action, False)
+            self.dirty = True
+            return
+        if self.game_up:
+            for action, on in self.keys.feed(code, down):
+                self.act(action, on)
+            return
+        if not down:
+            return
+        self.dirty = True
+        if code in DPAD:
+            if self.pad:
+                self._move(*DPAD[code])
+            self.pad = True
+        elif code == 305 and self.pad:
+            h = next((h for h in self.canvas.hits if h["key"] == self.focus), None)
+            if h and h["fn"]:
+                self.tapped = None
+                h["fn"]()
+        elif code == 304:
+            self.screen.back()
+        elif code in (310, 311):
+            self.screen.tab(1 if code == 311 else -1)
+
+    def _move(self, dx, dy):
+        hits = self.canvas.hits
+        cur = next((h for h in hits if h["key"] == self.focus), None)
+        if not cur:
+            return
+        x, y, w, h = cur["box"]
+        best = None
+        for o in hits:
+            ox, oy, ow, oh = o["box"]
+            if o is cur:
+                continue
+            # how far that way, and how far aside (none where the two overlap)
+            ahead = (ox - (x + w) if dx > 0 else x - (ox + ow)) if dx else (oy - (y + h) if dy > 0 else y - (oy + oh))
+            if ahead < -8:
+                continue
+            aside = max(0, oy - (y + h), y - (oy + oh)) if dx else max(0, ox - (x + w), x - (ox + ow))
+            centre = abs(oy + oh / 2 - y - h / 2) if dx else abs(ox + ow / 2 - x - w / 2)
+            cost = ahead + aside * 3 + centre * 0.2
+            if best is None or cost < best[0]:
+                best = cost, o
+        if best:
+            o = best[1]
+            self.focus = o["key"]
+            if o["clip"]:
+                for a in self.canvas.areas:
+                    if a["box"] == o["clip"]:
+                        at, top, high = self.scroll.get(a["key"], 0), o["box"][1] - a["box"][1], o["box"][3]
+                        if top < 0:
+                            at += top
+                        elif top + high > a["box"][3]:
+                            at += top + high - a["box"][3] + 4
+                        self.scroll[a["key"]] = min(max(0, at), a["max"])
+
+    # -- the game's controls: one place for the panel and the hotkeys ----
+
+    def act(self, action, down=True):
+        e, s = self.emu, self.settings
+        if not e.running:
+            return
+        if action == "rewind":
+            if down and not s["rewind"]:
+                self.alert("Rewind is off: turn it on in Settings, then start the game again")
+            elif s["rewind"]:
+                e.hold("REWIND", down)
+        elif action == "slowmo":
+            e.press("SLOWMOTION")
+        elif action == "fast":
+            if s["ff_hold"]:
+                e.toggle_fast(down)
+            elif down:
+                e.toggle_fast()
+        if not down or action in ("rewind", "slowmo", "fast"):
+            self.dirty = True
+            return
+        if action == "save":
+            e.save_state()
+            self.flash("save")
+            self.note("Saved in slot %d" % e.slot)
+        elif action == "load":
+            if e.slot in self.states():
+                e.load_state()
+                self.flash("load")
+                self.note("Loaded slot %d" % e.slot)
+            else:
+                self.note("Slot %d is empty" % e.slot)
+        elif action in ("slot_up", "slot_down"):
+            e.set_slot(e.slot + (1 if action == "slot_up" else -1))
+            self.flash(action)
+            e.message("Slot %d" % e.slot)
+        elif action == "shader":
+            self.shader_on = not self.shader_on
+            if self.shader_on and not s["shader"]:
+                names = emu_mod.shaders()
+                self.set("shader", s["last_shader"] or (names[1][1] if len(names) > 1 else ""))
+            e.set_shader(s["shader"] if self.shader_on else "")
+        elif action == "shader_next":
+            names = emu_mod.shaders()
+            at = next((i for i, n in enumerate(names) if n[1] == (s["shader"] if self.shader_on else "")), 0)
+            self.pick_shader(names[(at + 1) % len(names)][1])
+            e.message("Shader: " + self.shader_name())
+        elif action == "pause":
+            e.toggle_pause()
+        elif action == "screenshot":
+            e.press("SCREENSHOT")
+            self.flash("screenshot")
+            self.note("Screenshot saved")
+        elif action == "fps":
+            e.press("FPS_TOGGLE")
+        elif action == "menu":
+            e.press("MENU_TOGGLE")
+        elif action == "mute":
+            e.press("MUTE")
+        elif action == "reset":
+            e.reset()
+        elif action == "panel":
+            self.screen.tab(1)
+        elif action == "quit":
+            self.close_game()
+        self.dirty = True
+
+    def shader_name(self):
+        now = self.settings["shader"] if self.shader_on else ""
+        return next((n for n, p in emu_mod.shaders() if p == now), "None")
+
+    def pick_shader(self, path):
+        self.shader_on = bool(path)
+        if path:
+            self.settings["last_shader"] = path
+        self.set("shader", path)
+        if self.emu.running:
+            self.emu.set_shader(path)
+
+    def states(self):
+        path = self.room and self.room.g.get("rom")
+        return emu_mod.state_files(self.store.game_folder(self.room.guid), path) if path else {}
+
+    # -- the two source games --------------------------------------------
+
+    def find_roms(self, again=False):
+        if self.finding:
+            return
+        self.finding = True
+
+        def done(found):
+            self.finding = False
+            if found != self.store.roms:
+                self.store.roms = found
+                self.sheets.discard("icons")    # (drawn again with Super Metroid's own)
+                self.store.save()
+            self.atlas.start()
+            if again and len(found) == 2:
+                self.toast("Both games found", GREEN)
+
+        def fail(text):
+            self.finding = False
+            self.alert(text)
+        self.work(lambda: rom.find_games(self.folders, self.store.roms), done, fail)
+
+    def missing(self):
+        return [n for k, n in (("sm", "Super Metroid"), ("z3", "A Link to the Past")) if k not in self.store.roms]
+
+    # -- samus.link's sprites --------------------------------------------
+
+    def cached(self, path):
+        """A file of samus.link/sprites, from the card when it was fetched before."""
+        name = os.path.join(self.store.folder, "sprites", path.replace("/", "-"))
+        try:
+            with open(name, "rb") as f:
+                return f.read()
+        except OSError:
+            pass
+        data = net.sprite(path)
+        os.makedirs(os.path.dirname(name), exist_ok=True)
+        with open(name + ".new", "wb") as f:
+            f.write(data)
+        os.replace(name + ".new", name)
+        return data
+
+    def read_icons(self):
+        sm = None
+        if "sm" in self.store.roms:
+            try:
+                sm = rom.read_game(*self.store.roms["sm"])[1]
+            except Exception:       # a file gone or damaged: the other icons still show
+                pass
+        return icons.sheet(sm)
+
+    def sheet(self, which):
+        """The picture of all sprites, fetched the first time it is wanted"""
+        if which not in self.sheets:
+            self.sheets.add(which)
+            if which == "icons":
+                self.work(self.read_icons, lambda p: self.backend.image(which, *p), lambda text: None)
+                return False
+            name = {"link": "z3.png", "samus": "sm.png"}[which]
+            self.work(lambda: ui.read_png(self.cached(name)), lambda p: self.backend.image(which, *p),
+                      lambda text: None)
+        return self.backend.has_image(which)
+
+    # -- a game: built, started, ended -----------------------------------
+
+    def open_room(self, guid):
+        if self.room and self.room.guid != guid:
+            self.close_room()
+        if not self.room:
+            self.room = sync.Room(self.store, guid, self.changed)
+            self.room.moved = self.moved
+            self.room.on_message = self.chat_arrived
+            self.room.g["opened"] = time.time()
+            self.room.g.pop("gone", None)       # (one deleted before is back)
+            room = self.room
+            self.work(room.refresh, lambda _: room.start() if room.joined else None, lambda text: self._offline(text))
+        self.push(RoomScreen(self, self.room))
+
+    def _offline(self, text):
+        self.alert(text)
+        if self.room and self.room.seed and self.room.joined:
+            self.room.start()       # (it keeps trying)
+        elif self.room and not self.room.seed:
+            self.store.games.pop(self.room.guid, None)
+            self.room = None
+            self.stack = self.stack[:1]
+
+    # a deleted game: off the main menu and without its ROM, the rest of its folder stays
+
+    def delete_game(self, guid):
+        g = self.store.games[guid]
+        if self.room and self.room.guid == guid:
+            if self.game_up:
+                return
+            self.close_room()
+        folder = self.store.game_folder(guid)
+
+        def fetch():
+            for n in os.listdir(folder):
+                if n.startswith("SMZ3-V") and n.endswith((".sfc", ".sfc.new")):
+                    os.unlink(os.path.join(folder, n))
+
+        def done(_):
+            g["gone"] = time.time()
+            self.store.save()
+            self.toast("ROM removed. Your saves are kept", GREEN)
+        self.work(fetch, done, self.alert)
+
+    def restore_game(self, guid, say, done):
+        """back on the main menu; the ROM too, where there was one"""
+        g = self.store.games[guid]
+
+        def fetch():
+            if g.get("rom"):
+                if self.missing():
+                    raise rom.RomError("%s not found: a rebuild needs it" % " and ".join(self.missing()))
+                self.build(sync.Room(self.store, guid), lambda t: self.post(lambda: say(t)))
+
+        def back(_):
+            done()
+            g.pop("gone", None)
+            self.store.save()
+            self.toast("Back on the main menu, saves and all", GREEN)
+
+        def fail(text):
+            done()
+            self.alert(text)
+        self.work(fetch, back, fail)
+
+    def close_room(self):
+        room, self.room = self.room, None
+        if room:
+            threading.Thread(target=room.close, daemon=True).start()
+
+    def chat_arrived(self, text):
+        def show():
+            if self.settings["chat_popups"] and self.emu.running:
+                self.emu.message(text)
+            if not (isinstance(self.screen, RoomScreen) and self.screen.page == 2):
+                self.toast(text)
+        self.post(show)
+
+    def look(self):
+        return {k: self.settings[k] for k in ("link", "samus", "heart_color", "heart_beep", "quick_swap",
+                                              "energy_beep", "spinjumps")}
+
+    def build(self, room, say):
+        """-> the path of the seed's ROM, built again only when something in it changed"""
+        folder = self.store.game_folder(room.guid)
+        look = self.look()
+        key = hashlib.md5(json.dumps([3, look, room.seed["version"], room.world], sort_keys=True).encode()).hexdigest()
+        path = room.g.get("rom")
+        if path and room.g.get("rom_key") == key and os.path.exists(path) and os.path.getsize(path) == 0x600000:
+            return path
+        version = [int("".join(c for c in p if c.isdigit()) or 0) for p in room.seed["version"].split(".")[:3]]
+        base = "zsm.ips.gz" if version > [11, 2, 0] else "zsm.v11.2.ips.gz"
+        say("Getting the seed from samus.link")
+        saved = os.path.join(folder, "patch-%d.bin" % (room.world or 0))
+        try:
+            with open(saved, "rb") as f:
+                patch = f.read()
+        except OSError:
+            patch = room.patch()
+            with open(saved + ".new", "wb") as f:
+                f.write(patch)
+            os.replace(saved + ".new", saved)
+        sprites = {}
+        for k in ("link", "samus"):
+            if look[k]:
+                say("Getting the sprites")
+                sprites[k] = self.cached(look[k])
+        say("Reading your games")
+        games = {}
+        for k in ("sm", "z3"):
+            which, games[k] = rom.read_game(*self.store.roms[k])
+            if which != k:
+                raise rom.RomError("Your copy of %s has moved or changed: look for it again in Settings" %
+                                   {"sm": "Super Metroid", "z3": "A Link to the Past"}[k])
+        say("Building the game")
+        with open(os.path.join(ui.HERE, "data", base), "rb") as f:
+            ips = f.read()
+        data = rom.build(games["sm"], games["z3"], ips, patch, look, sprites.get("link"), sprites.get("samus"))
+        who = "".join(ch for ch in room.name(room.world) if ch.isalnum()) or "player%d" % ((room.world or 0) + 1)
+        path = os.path.join(folder, "SMZ3-V%s-%s-%s.sfc" % (room.seed["version"], room.seed["number"], who))
+        with open(path + ".new", "wb") as f:
+            f.write(data)
+        os.replace(path + ".new", path)
+        room.g.update(rom=path, rom_key=key)
+        self.store.save()
+        return path
+
+    def play(self, say, fail):
+        room = self.room
+        if self.emu.running or self.game_up:
+            return
+
+        def start(path):
+            if self.room is not room:
+                return
+            try:
+                with open(path, "rb") as f:
+                    f.seek(game.CHESTS)
+                    table = f.read(game.CHEST_COUNT * 3)
+                    rules = logic.read_seed(f)
+                fd = self.backend.lease()
+                self.game_up = True
+                try:
+                    self.emu.start(path, self.store.game_folder(room.guid), self.settings, fd)
+                finally:
+                    self.backend.leased()
+            except (emu_mod.EmuError, OSError) as e:
+                self.game_up = False
+                self.backend.unlease()
+                return fail(str(e))
+            self.keys.clear()
+            self.leaving = False
+            room.g["played"] = time.time()
+            self.store.save()
+            room.attach(self.emu, table, rules)
+            self.players = False
+            self.work(lambda: players.make(path), self.have_players, lambda text: None)     # (else a dot will do)
+            shader = self.settings["shader"] if self.shader_on else ""
+
+            def ready():
+                for _ in range(80):
+                    if not self.emu.running:
+                        return
+                    if self.emu.find_memory():
+                        break
+                    time.sleep(0.25)
+                self.emu.set_shader(shader)
+            threading.Thread(target=ready, daemon=True).start()
+            self.dirty = True
+        self.work(lambda: self.build(room, lambda t: self.post(lambda: say(t))), start, fail)
+
+    def have_players(self, d):
+        for name, p in d.items():
+            self.backend.image(name, *p, bottom=True)
+        self.players = bool(d)
+
+    def close_game(self):
+        if self.emu.running and not self.leaving:
+            self.leaving = True
+            threading.Thread(target=self.emu.stop, daemon=True).start()
+            self.dirty = True
+
+    def _game_ended(self):
+        self.game_up = False
+        print("map: a picture takes %.1f ms, what moves %.1f ms, asking where %.1f ms" % (
+            self.cost * 1000, self.over_cost * 1000, self.room.asking * 1000 if self.room else 0), flush=True)
+        for action, _ in self.keys.clear():
+            pass
+        self.backend.unlease()
+        code = self.emu.proc.returncode if self.emu.proc else 0
+        if code and not self.leaving:
+            self.alert("The game closed by itself (%d). Its log is in %s" % (
+                code, self.store.game_folder(self.room.guid) if self.room else self.store.folder))
+        self.leaving = False
+        if isinstance(self.stack[-1], RoomScreen):
+            self.stack[-1].go(0)
+        self.dirty = True
+
+    def shutdown(self):
+        self.atlas.stop()
+        self.emu.stop(6.0)
+        if self.room:
+            self.room.close()
+        self.store.save()
+
+
+# ---- screens ---------------------------------------------------------------
+
+class Screen:
+    title = ""
+
+    def __init__(self, app):
+        self.app = app
+
+    def back(self):
+        self.app.pop()
+
+    def closed(self):
+        pass
+
+    def tab(self, step):
+        pass
+
+    def idle(self):
+        pass
+
+    def header(self, c, title=None, right="", color=DIM):
+        c.rect(0, 0, W, 52, c.th.panel)
+        c.rect(0, 50, W, 2, c.th.edge)
+        x = 16
+        if len(self.app.stack) > 1:
+            c.button("back", 8, 5, 72, 40, "Back", self.back, size=16)
+            x = 94
+        rw = ui.width(right, 16, 0) if right else 0
+        c.menu(x, 16, title or self.title, c.th.tint, "l", W - x - rw - 30)
+        if right:
+            c.mid(W - 16, 2, 46, right, 16, color, 0, "r")
+
+    def list(self, c, key, y, h, n, rh, draw, x=12, w=W - 24):
+        """n rows of the height rh; draw(i, x, y, w) for those in sight"""
+        app = self.app
+        most = max(0, n * rh - h)
+        at = app.scroll[key] = min(max(0, app.scroll.get(key, 0)), most)
+        box = (x, y, w, h)
+        th = c.th               # (a row may wear another)
+        c.clip(*box)
+        first = int(at // rh)
+        for i in range(max(0, first - 1), min(n, int((at + h) // rh) + 2)):
+            draw(i, x, y + i * rh - at, w - (12 if most else 0))
+            c.th = th
+        c.unclip()
+        c.areas.append({"key": key, "box": box, "max": most})
+        if most:
+            size = max(24, h * h / (n * rh))
+            c.rect(x + w - 6, y, 6, h, PANEL, 2)
+            c.rect(x + w - 6, y + (h - size) * at / most, 6, size, c.th.edge, 2)
+
+    def top(self, c):
+        # what the screens under this one show: the room's, else the title
+        for s in reversed(self.app.stack[:-1]):
+            if type(s).top is not Screen.top:
+                return s.top(c)
+
+
+class Home(Screen):
+    def __init__(self, app):
+        super().__init__(app)
+        self.history = False
+        self.busy = {}              # games being put back: guid -> what is being done
+
+    def draw(self, c):
+        a = self.app
+        miss = a.missing()
+        self.header(c, "BananaSMZ3", "Looking for your games" if a.finding and miss else
+                    "Missing a source game" if miss else "Both games found", ORANGE if miss else GREEN)
+        left = lambda *b, **k: self.half(c, METROID, 12, *b, **k)
+        right = lambda *b, **k: self.half(c, ZELDA, 324, *b, **k)
+        left("new", 60, 76, "New game", lambda: a.enter(METROID, NewGame(a)), sub="Make a seed", emblem="em.s")
+        right("join", 60, 76, "Join a game", self.join, sub="With a friend's code", emblem="em.z")
+        every = sorted(a.store.games.items(), key=lambda g: -max(g[1].get("opened", 0), g[1].get("played", 0)))
+        every = [g for g in every if g[1].get("seed")]
+        games = [g for g in every if not g[1].get("gone")]
+        past = [g for g in every if g[1].get("played") or g[1].get("gone")]
+        c.frame(12, 144, W - 24, 268)
+        for i, name in enumerate(("Active Games", "History")):
+            k, x = "home:%d" % i, 22 + i * 299
+            c.chip(k, x, 152, 296, 34, name, self.history == bool(i), 15, False)
+            c.hit(k, x, 152, 296, 34, lambda i=i: self.turn(bool(i)))
+            c.ring(k, x, 152, 296, 34)
+        if self.history:
+            self.draw_history(c, past)
+        elif not games and past:
+            c.para(36, 206, W - 72, "No games here. The ones you deleted are in History, with their saves.", 18)
+        elif not games:
+            if miss and not a.finding:
+                y = c.para(36, 200, W - 72, "%s not found" % " and ".join(miss), 19, INK, 1)
+                c.para(36, y + 4, W - 72, "Copy your own ROMs to the card's roms/snes folder: Super Metroid "
+                       "(Japan, USA) and Zelda no Densetsu: Kamigami no Triforce (Japan, 1.0). Any file name works, "
+                       "zipped or not.", 17)
+                c.button("again", 36, 344, 200, 52, "Look again", lambda: a.find_roms(True))
+            else:
+                y = c.para(36, 200, W - 72, "No games yet", 19, INK, 1)
+                c.para(36, y + 4, W - 72, "Make a new one and share its code, or join a friend's with the code at the "
+                       "end of their samus.link address.", 17)
+        else:
+            def draw(i, x, y, w):
+                guid, g = games[i]
+                s = g["seed"]
+                when = g.get("played")
+                c.tool("del:" + guid, x + w - 50, y, 50, 54, "trash", lambda: self.ask_delete(guid, g))
+                c.row("g:" + guid, x, y, w - 54, 58, self.names(g),
+                      ago(when) if when else "Not played", lambda: a.open_room(guid),
+                      s.get("hash", "") or str(s["number"]), mark=GREEN if g.get("client") or s["mode"] != "multiworld"
+                      else GOLD)
+            self.list(c, "home", 192, 212, len(games), 58, draw, 20, W - 40)
+        left("settings", 420, 52, "Settings", lambda: a.enter(METROID, Settings(a)))
+        right("exit", 420, 52, "Exit", self.leave)
+
+    def turn(self, history):
+        self.history = history
+
+    @staticmethod
+    def names(g):
+        return ", ".join(p["name"] for p in g.get("worlds", [])) or "Seed " + str(g["seed"]["number"])
+
+    def draw_history(self, c, games):
+        if not games:
+            c.para(36, 206, W - 72, "Every game you play is listed here, also after you delete it.", 18)
+
+        def draw(i, x, y, w):
+            guid, g = games[i]
+            s, gone, busy = g["seed"], g.get("gone"), self.busy.get(guid)
+            when = "Played " + ago(g["played"]) if g.get("played") else "Not played"
+            back = lambda: self.bring_back(guid)
+            sub = busy or "%s, %s" % (when, "saves kept, no ROM" if gone and g.get("rom") else "deleted" if gone else
+                                      "on the main menu")
+            c.row("h:" + guid, x, y, w - (154 if gone else 0), 58, self.names(g),
+                  "" if gone else str(s.get("hash") or s["number"]),
+                  None if gone else lambda: self.app.open_room(guid), sub, mark=c.th.line if gone else GREEN)
+            if gone:
+                c.button("back:" + guid, x + w - 150, y, 150, 54, "Working" if busy else "Rebuild ROM" if g.get("rom")
+                         else "Put back", back, off=bool(busy), size=16)
+        self.list(c, "history", 192, 212, len(games), 58, draw, 20, W - 40)
+
+    def ask_delete(self, guid, g):
+        a = self.app
+        a.enter(METROID, Ask(a, "Delete this game?", "%s, %s. The ROM will be removed from your device. Your saves and "
+                             "save states will not be deleted. You can rebuild it from History at any time." % (
+                                 self.names(g), g["seed"].get("hash") or g["seed"]["number"]),
+                             "Delete the ROM" if g.get("rom") else "Delete", lambda: a.delete_game(guid), danger=True))
+
+    def bring_back(self, guid):
+        def say(text):
+            if guid in self.busy:
+                self.busy[guid] = text
+                self.app.dirty = True
+        self.busy[guid] = "Starting"
+        self.app.restore_game(guid, say, lambda: self.busy.pop(guid, None))
+
+    @staticmethod
+    def half(c, theme, x, key, y, h, label, fn, **k):
+        """a button on one game's side"""
+        c.th = theme
+        c.button(key, x, y, 304, h, label, fn, menu=True, **k)
+        c.th = BOTH
+
+    def back(self):
+        self.leave()
+
+    def leave(self):
+        a = self.app
+        a.enter(ZELDA, Ask(a, "Close BananaSMZ3?", "", "Close", lambda: setattr(a, "quit", True)))
+
+    def join(self):
+        a = self.app
+
+        def done(text):
+            guid = net.parse_code(text)
+            if not guid:
+                return "That isn't a full code: it has 22 letters, numbers, - and _"
+            a.pop()
+            a.open_room(guid)
+        a.enter(ZELDA, Keyboard(a, "Join with a code", "", done, "The last part of samus.link/multiworld/...", most=64,
+                        code=True))
+
+    def top(self, c):
+        c.image("bg.title", (0, 0, W // 2, H // 2), 0, 0, W, H)
+        c.menu(320, 28, "Banana", "g", "c")
+        c.menu(81, 200, "Super Metroid", "s")               # (from the S on, and up to the 3)
+        c.menu(557, 200, "Link to the Past", "z", "r")
+        up = (0, 1, 3, 4, 3, 1)[int(time.monotonic() / 0.35) % 6] * 2
+        c.image("metroid", (0, 0, 42, 38), 214, 222 + up, 84, 76)
+        self.app.again(0.35)
+        miss = self.app.missing()
+        for i, (th, n) in enumerate(((METROID, "Super Metroid"), (ZELDA, "A Link to the Past"))):
+            ok = n not in miss
+            c.th = th
+            c.plate(16 + i * 312, 432, 296, 36, th.panel, th.edge if ok else None)
+            c.rect(30 + i * 312, 444, 12, 12, th.lit if ok else ORANGE, 4)
+            c.mid(52 + i * 312, 432, 36, n + (" is ready" if ok else " not found"), 16, INK if ok else ORANGE, 1)
+
+
+class Ask(Screen):
+    """A question with two answers"""
+    def __init__(self, app, title, text, yes, fn, danger=False):
+        super().__init__(app)
+        self.title, self.body, self.yes, self.fn, self.danger = title, text, yes, fn, danger
+
+    def draw(self, c):
+        lines = ui.wrap(self.body, 18, 0, W - 104) if self.body else []
+        h = 150 + len(lines) * 25
+        y = (H - h) / 2
+        c.frame(28, y, W - 56, h)
+        c.menu(52, round(y) + 24, self.title, c.th.tint, "l", W - 104)
+        c.para(52, y + 58, W - 104, self.body, 18)
+        c.button("no", 52, y + h - 76, 256, 54, "Cancel", self.app.pop)
+        c.button("yes", 332, y + h - 76, 256, 54, self.yes, self.go, kind="danger" if self.danger else "main")
+
+    def go(self):
+        self.app.pop()
+        self.fn()
+
+
+class Pin(Screen):
+    """What a spot on the map waits for. row: [the map, x, y, what], new or one there is"""
+    def __init__(self, app, pins, row, changed):
+        super().__init__(app)
+        self.pins, self.row, self.changed, self.old = pins, row, changed, row in pins
+        self.sm = row[0][0] == "s"
+
+    def draw(self, c):
+        a = self.app
+        self.header(c, "Pin on the map" if self.old else "Pin this spot")
+        c.text(16, 62, "What do you need to come back with?", 16, DIM)
+        a.sheet("icons")
+        for i, what in enumerate(mapview.PINS[self.sm]):
+            k, x, y = "pin:" + what, 12 + i % 7 * 88, 90 + i // 7 * 80
+            on, down = self.old and what == self.row[3], c.pressed == k
+            c.plate(x, y, 84, 74, INK if down else c.th.raised, INK if down else GOLD if on else None)
+            if what == "flag":
+                mapview.flag(c, x + 42, y + 26, 2)
+            else:
+                c.image("icons", icons.source(what, True), x + 26, y + 9, 32, 32)
+            c.mid(x + 42, y + 48, 18, mapview.pin_name(what, True), 12, BLACK if down else INK, 0, "c", 80)
+            c.hit(k, x, y, 84, 74, lambda w=what: self.pick(w))
+            c.ring(k, x, y, 84, 74)
+        if self.old:
+            c.button("unpin", 12, 420, W - 24, 48, "Remove this pin", self.remove, kind="danger")
+
+    def pick(self, what):
+        self.row[3] = what
+        if not self.old:
+            self.pins.append(self.row)
+        self.done("Pinned: %s" % mapview.pin_name(what))
+
+    def remove(self):
+        self.pins.remove(self.row)
+        self.done("Pin removed")
+
+    def done(self, text):
+        self.app.pop()
+        self.app.note(text)
+        self.changed()
+
+
+class Choose(Screen):
+    """One of a list; names: [(label, value)]"""
+    def __init__(self, app, title, names, current, fn, sheet=None):
+        super().__init__(app)
+        self.title, self.names, self.current, self.fn, self.sheet = title, names, current, fn, sheet
+        self.find = ""
+        at = next((i for i, n in enumerate(names) if n[1] == current), 0)
+        self.rh = 60 if sheet else 54
+        app.scroll["choose"] = max(0, (at - 2) * self.rh)
+
+    def draw(self, c):
+        a = self.app
+        self.header(c)
+        names = [(i, n) for i, n in enumerate(self.names) if self.find.lower() in n[0].lower()]
+        if len(self.names) > 40:
+            c.button("find", W - 196, 6, 184, 42, 'Find: "%s"' % self.find if self.find else "Find by name",
+                     lambda: a.push(Keyboard(a, "Find", self.find, self.found, most=20, empty=True)), size=16)
+        ready = self.sheet and a.sheet(self.sheet)
+        cell = (16, 24) if self.sheet == "link" else (32, 48)
+
+        def draw(i, x, y, w):
+            n, (label, value) = names[i]
+            on = value == self.current
+            c.row("c:%d" % n, x, y, w, self.rh, ("          " if self.sheet else "") + label, "Chosen" if on else "",
+                  lambda: self.pick(value), color=GOLD, mark=GOLD if on else None)
+            if ready:
+                c.image(self.sheet, (n * cell[0], 0) + cell, x + 14, y + 4, 32, 48)
+        self.list(c, "choose", 58, H - 66, len(names), self.rh, draw)
+        if not names:
+            c.text(W / 2, 200, "Nothing by that name", 18, DIM, 0, "c")
+
+    def found(self, text):
+        self.find = text.strip()
+        self.app.scroll["choose"] = 0
+        self.app.pop()
+
+    def pick(self, value):
+        self.app.pop()
+        self.fn(value)
+
+
+class Keyboard(Screen):
+    ROWS = ("1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.?")
+
+    def __init__(self, app, title, text, done, hint="", most=20, code=False, empty=False):
+        """done(text) -> a complaint to show, or nothing"""
+        super().__init__(app)
+        self.title, self.text, self.done, self.hint, self.most = title, text, done, hint, most
+        self.code, self.empty = code, empty
+        self.shift = not text and not code
+        self.lock = False
+        self.problem = ""
+
+    def draw(self, c):
+        right = "%d of 22" % len(self.text) if self.code and len(self.text) <= 22 else ""
+        self.header(c, right=right, color=GREEN if len(self.text) == 22 else DIM)
+        c.frame(12, 58, W - 24, 64)
+        size = 24
+        shown = self.text
+        while ui.width(shown + "|", size, 1) > W - 60:
+            shown = shown[1:]
+        c.mid(28, 58, 64, shown, size, INK, 1)
+        c.rect(30 + ui.width(shown, size, 1), 74, 3, 32, GOLD)
+        c.text(16, 134, self.problem or self.hint, 16, RED if self.problem else DIM, 0, "l", W - 32)
+        kw = (W - 24) / 10
+        for r, row in enumerate(self.ROWS):
+            for i, ch in enumerate(row):
+                if self.code and not ch.isalnum():
+                    ch = {"'": "-", ",": "_", ".": "-", "?": "_"}[ch]
+                    if row[i] in ".?":
+                        continue
+                big = ch.upper() if self.shift or self.lock else ch
+                c.button("k:%d:%d" % (r, i), 12 + i * kw, 166 + r * 62, kw - 5, 56, big, lambda b=big: self.type(b),
+                         size=22)
+        y = 166 + 4 * 62
+        c.button("shift", 12, y, 118, 58, "ABC" if not self.lock else "abc", self.flip, on=self.shift or self.lock)
+        if self.code:
+            c.button("clear", 136, y, 180, 58, "Clear", lambda: self.set(""), off=not self.text)
+        else:
+            c.button("space", 136, y, 180, 58, "Space", lambda: self.type(" "))
+        c.button("del", 322, y, 118, 58, "Delete", lambda: self.set(self.text[:-1]), off=not self.text)
+        c.button("done", 446, y, 182, 58, "Done", self.finish, kind="main", off=not (self.text.strip() or self.empty))
+
+    def flip(self):
+        # a code's capitals matter and come in any order: there it stays until pressed again
+        if self.code or self.shift:
+            self.lock, self.shift = not self.lock, False
+        elif self.lock:
+            self.lock = False
+        else:
+            self.shift = True
+
+    def set(self, text):
+        self.text, self.problem = text, ""
+
+    def type(self, ch):
+        if len(self.text) < self.most:
+            self.set(self.text + ch)
+        self.shift = False
+
+    def finish(self):
+        self.problem = self.done(self.text.strip()) or ""
+
+
+class NewGame(Screen):
+    title = "New game"
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.options, self.values, self.busy, self.error = None, {}, "", ""
+        self.players = [app.settings["name"] or "Player 1", "Player 2"]
+        self.load()
+
+    def load(self):
+        self.error = ""
+        self.app.work(net.randomizer, self.got, self.failed)
+
+    def failed(self, text):
+        self.busy, self.error = "", text
+        if self.options:
+            self.app.alert(text)
+
+    def got(self, r):
+        self.options = [o for o in r["options"] if o["key"] != "players"]
+        self.version = r["version"]
+        # who plays comes first; the rest in the site's own order
+        self.options.sort(key=lambda o: o["key"] != "gamemode")
+        last = self.app.settings["last_options"]
+        for o in self.options:
+            v = "" if o["default"] is None else str(o["default"])
+            if o["key"] == "gamemode":
+                v = "multiworld"
+            if o["key"] != "seed" and last.get(o["key"]) in (o.get("values") or {}):
+                v = last[o["key"]]
+            self.values[o["key"]] = v
+
+    def rows(self):
+        a, out = self.app, []
+        for o in self.options:
+            k, v, vals = o["key"], self.values[o["key"]], o.get("values") or {}
+            if o["type"] == "checkbox":
+                out.append((o["description"], "Yes" if v == "true" else "No",
+                            lambda k=k, v=v: self.set(k, "false" if v == "true" else "true")))
+            elif vals:
+                out.append((o["description"], vals.get(v, v), lambda o=o, k=k, v=v, vals=vals: a.push(
+                    Choose(a, o["description"], [(n, i) for i, n in vals.items()], v, lambda x: self.set(k, x)))))
+            elif k == "seed":
+                out.append(("Seed number", v or "Random", lambda v=v: a.push(
+                    Keyboard(a, "Seed number", v, self.set_seed, "Leave it empty for a random one", 10, empty=True))))
+            if k == "gamemode" and v == "multiworld":
+                n = len(self.players)
+                out.append(("Players", str(n), lambda n=n: a.push(
+                    Choose(a, "Players", [("%d players" % i, i) for i in range(2, 17)], n, self.count))))
+            if k == "gamemode":
+                for i in range(len(self.players) if v == "multiworld" else 0):
+                    out.append(("    Player %d" % (i + 1), self.players[i] + ("  (you)" if i == 0 else ""),
+                                lambda i=i: a.push(Keyboard(a, "Player %d's name" % (i + 1), self.players[i],
+                                                            lambda t, i=i: self.rename(i, t)))))
+        return out
+
+    def draw(self, c):
+        a = self.app
+        self.header(c, right="samus.link " + self.version if self.options else "")
+        if not self.options:
+            c.frame(12, 60, W - 24, 150)
+            c.para(36, 82, W - 72, self.error or "Getting the options from samus.link", 18, RED if self.error else DIM)
+            if self.error:
+                c.button("retry", 36, 140, 200, 52, "Try again", self.load)
+            return
+        rows = self.rows()
+
+        def draw(i, x, y, w):
+            t, v, fn = rows[i]
+            c.row("o:%d" % i, x, y, w, 52, t, v, fn, color=INK)
+        self.list(c, "new", 58, 342, len(rows), 52, draw)
+        c.button("make", 12, 410, W - 24, 60, self.busy or "Create the seed", self.make, kind="main",
+                 off=bool(self.busy), size=19, menu=not self.busy)
+
+    def set(self, k, v):
+        self.values[k] = v
+
+    def set_seed(self, t):
+        if t and (not t.isdigit() or int(t) > 0x7FFFFFFF):
+            return "A number up to 2147483647"
+        self.values["seed"] = t
+        self.app.pop()
+
+    def count(self, n):
+        self.players = (self.players + ["Player %d" % (i + 1) for i in range(len(self.players), 16)])[:n]
+
+    def rename(self, i, t):
+        if not any(ch.isascii() and ch.isalnum() for ch in t):
+            return "A name needs a letter or a number"
+        if t.lower() in [p.lower() for j, p in enumerate(self.players) if j != i]:
+            return "Another player has that name"
+        self.players[i] = t
+        if i == 0:
+            self.app.set("name", t)
+        self.app.pop()
+
+    def make(self):
+        a = self.app
+        multi = self.values["gamemode"] == "multiworld"
+        opts = dict(self.values, players=len(self.players) if multi else 1)
+        for i, n in enumerate(self.players if multi else self.players[:1]):
+            opts["player-%d" % i] = n
+        self.busy = "samus.link is creating the seed"
+        a.set("last_options", {k: v for k, v in self.values.items() if k not in ("seed", "race")})
+
+        def done(d):
+            guid = d["guid"].replace("-", "")
+            self.busy = ""
+            if self in a.stack:             # (a page opened on this one meanwhile closes)
+                while self in a.stack:
+                    a.pop()
+                a.open_room(guid)
+        a.work(lambda: net.generate(opts), done, self.failed)
+
+
+class RoomScreen(Screen):
+    PAGES = ("Play", "Items", "Activity", "Spoiler", "Players")
+
+    def __init__(self, app, room):
+        super().__init__(app)
+        self.room = room
+        self.page = 0
+        self.busy = self.error = ""
+        self.view = 0               # Items: Zelda's, Metroid's, summary, checks, keys
+        self.playing = None         # which of the first two the player is in, when last looked
+        self.area = None
+        self.everyone = 0
+        self.others_at = 0
+        self.spoiler = self.spheres = self.state = None
+        self.spoiler_view, self.spoiler_busy, self.spoiler_error = 0, False, ""
+        self.told, self.told_until = "", 0      # the name of the icon tapped last
+        self.told_key = ""
+        self.spoiler_open = False   # hidden again, it stays here: showing it once more asks nobody
+        self.who, self.where, self.find = -1, "", ""
+        self.code = None
+        self.map = mapview.MapView(app, room)
+        self.map.treasure = self.treasure
+        self.treasures = None       # what lies where in this player's world: location id -> (item, whose)
+        self.peeking = False        # being fetched
+        self.gear = False
+
+    def back(self):
+        a = self.app
+        if self.page == 1 and self.view == 3 and self.area:
+            self.area = None
+            a.dirty = True
+        elif self.page == 0 and self.gear and a.game_up:
+            self.turn_gear()
+        elif self.page == 0 and self.map.picking and a.game_up:
+            self.map.turn_places()
+        elif a.emu.running:
+            self.ask_close()
+        elif self.page:
+            self.go(0)
+        else:
+            a.pop()
+
+    def closed(self):
+        self.app.close_room()
+
+    def tab(self, step):
+        if self.room.joined and self.app.game_up:
+            self.go((self.page + step) % len(self.PAGES))
+
+    def go(self, page):
+        self.page, self.gear = page, False
+        if page == 1:                           # the items of the game one is in
+            self.set_view(self.playing or 0)
+        self.app.focus = None
+        self.app.dirty = True
+
+    def idle(self):
+        r = self.room
+        if self.map.update() and self.page == 0:
+            self.app.dirty = True
+        # (on every page, so that Play has the right colours at once)
+        if self.told and time.monotonic() > self.told_until:
+            self.told, self.app.dirty = "", True
+        g = r.side or {"z3": "z", "sm": "s"}.get((r.items or {}).get("game"))
+        if g and (g == "s") != self.playing:
+            self.playing = g == "s"
+            if self.page == 1 and self.view < 2:        # (who looks at another list goes on doing so)
+                self.set_view(int(self.playing))
+                self.app.dirty = True
+        if self.page == 2:
+            if r.new_chat:
+                r.new_chat, self.app.dirty = 0, True
+            if self.everyone and r.online and time.monotonic() - self.others_at > 12:
+                self.others_at = time.monotonic()
+                self.app.work(r.poll_others, None, lambda t: None)
+
+    def ask_close(self):
+        a = self.app
+        a.push(Ask(a, "Close the game?", "It is saved where you are and goes on from there next time."
+                   if a.settings["resume"] else "Save in the game or to a slot first, or the time since then is lost.",
+                   "Close the game", a.close_game))
+
+    def draw(self, c):
+        r = self.room
+        r.watched = False
+        if not r.seed:
+            self.header(c, "Opening the game")
+            c.text(W / 2, 200, "Asking samus.link", 18, DIM, 0, "c")
+            return
+        if not r.joined:
+            return self.draw_join(c)
+        up = self.app.game_up
+        if not up and self.PAGES[self.page] in ("Items", "Spoiler"):
+            self.page = 0           # (they come with the game)
+        (self.draw_play, self.draw_items, self.draw_activity, self.draw_spoiler, self.draw_players)[self.page](c)
+        if not up:
+            return                  # no tabs before there is a game
+        w = W / 5
+        for i, name in enumerate(self.PAGES):
+            k, on = "tab:%d" % i, i == self.page
+            c.rect(i * w, 428, w, 52, INK if c.pressed == k else c.th.raised if on else c.th.panel)
+            c.rect(i * w, 428, w, 4 if on else 2, c.th.lit if on else c.th.line)
+            c.menu((i + 0.5) * w, 446, name, "k" if c.pressed == k else c.th.tint if on else "d", "c")
+            if i == 2 and r.new_chat:
+                c.rect((i + 1) * w - 16, 438, 9, 9, GOLD)
+            c.hit(k, i * w, 428, w, 52, lambda i=i: self.go(i))
+            c.ring(k, i * w, 428, w, 52)
+
+    # -- before joining
+
+    def draw_join(self, c):
+        r = self.room
+        self.header(c, "Which player are you?")
+
+        def draw(i, x, y, w):
+            p = r.worlds[i]
+            state = STATES.get(p["state"], ("", DIM))
+            taken = p["state"] > 0
+            c.row("w:%d" % i, x, y, w, 62, p["name"], state[0] if taken else "Free", lambda: self.join(p),
+                  color=state[1] if taken else GREEN, mark=GREEN if not taken else None)
+        self.list(c, "join", 58, 370, len(r.worlds), 62, draw)
+        c.text(16, 444, self.busy or "Each player joins once, on their own device.", 16, GOLD if self.busy else DIM)
+
+    def join(self, p):
+        r, a = self.room, self.app
+        if self.busy:
+            return
+        self.busy = "Joining as %s" % p["name"]
+
+        def done(_):
+            self.busy = ""
+            a.settings["name"] = a.settings["name"] or p["name"]
+            r.start()
+
+        def fail(text):
+            self.busy = ""
+            a.alert(text)
+        a.work(lambda: r.join(p["world"]), done, fail)
+
+    # -- Play
+
+    def status(self):
+        """What the line at the top says: (text, colour)"""
+        r, a = self.room, self.app
+        some = lambda n: "%d item%s" % (n, "" if n == 1 else "s")
+        if a.leaving:
+            return "Closing the game", DIM
+        if a.game_up and a.emu.running and r.multiworld:
+            if not r.online:
+                return "No internet. Items are safe and will go later", ORANGE
+            if not r.linked:
+                return "Start a new file in the game to connect", GOLD
+            if r.game_error and time.monotonic() - r.trouble_at > 3 and not a.emu.paused:
+                return "Items wait until the game goes on", GOLD
+            m = r.mail or {}
+            coming = max(len(r.owed), m.get("wptr", 0)) - m.get("rptr", 0)
+            going = m.get("sent_wptr", 0) - m.get("sent_rptr", 0)
+            if coming > 0:
+                return some(coming) + " on the way to you", GOLD
+            if going > 0:
+                return "Sending %s to your friends" % some(going), GOLD
+            return "All caught up", GREEN
+        if not r.multiworld:
+            return "One player", DIM
+        if r.error or not r.online:
+            return r.error or "Connecting to samus.link", ORANGE if r.error else DIM
+        on = sum(1 for w in r.worlds if w["state"] in (net.READY, net.PLAYING))
+        return "%d of %d players connected" % (on, len(r.worlds)), GREEN
+
+    def draw_play(self, c):
+        a, r = self.app, self.room
+        text, color = self.status()
+        self.room.watched = a.game_up
+        if not a.game_up:
+            self.header(c, r.name(r.world) if r.multiworld else "One-player seed", "Seed " + str(r.seed["number"]))
+            c.frame(12, 60, W - 24, 78)
+            c.rect(20, 72, 5, 54, color)
+            c.text(36, 72, r.seed["hash"], 20, INK, 1, "l", W - 80)
+            c.text(36, 102, a.news_text or text, 16, color, 0, "l", W - 80)
+            miss = a.missing()
+            if miss:
+                c.frame(12, 146, W - 24, 100)
+                c.para(32, 160, W - 260, "%s not found. Copy your ROM to roms/snes." % " and ".join(miss), 17, ORANGE)
+                c.button("again", W - 212, 168, 180, 56, "Looking" if a.finding else "Look again",
+                         lambda: a.find_roms(True), off=a.finding)
+            else:
+                c.button("play", 12, 146, W - 24, 100, self.busy or "Play", self.play, kind="main", off=bool(self.busy),
+                         size=20, menu=not self.busy,
+                         sub="" if self.busy else "Builds your ROM and starts it on the top screen"
+                         if not r.g.get("rom") else "Goes on where you left off" if a.settings["resume"] else
+                         "Starts on the top screen")
+            for i, (k, name, fn, sub) in enumerate((
+                    ("look", "Look and sound", lambda: a.enter(METROID, Look(a)), "Sprites, hearts, beeps"),
+                    ("keys", "Hotkeys", lambda: a.enter(ZELDA, Keys(a)), "States, rewind, speed"),
+                    ("emu", "Emulator", lambda: a.enter(METROID, Emu(a)), "Shader, speed, rewind"),
+                    ("share", "Share the code", self.share, "Invite the other players"),
+                    ("players", "Players", lambda: self.go(4), "Who is here, or leave"),
+                    ("activity", "Activity", lambda: self.go(2), "Items and messages"))):
+                c.th = ZELDA if i % 2 else METROID
+                c.button(k, 12 + i % 2 * 312, 254 + i // 2 * 75, 304, 69, name, fn, sub=sub, menu=True,
+                         off=k in ("share", "activity") and not r.multiworld)
+            c.th = BOTH
+            return
+        say, news = a.note_text, a.news_text
+        c.plate(12, 8, 500, 36, c.th.panel)         # (in line with the map's buttons beneath)
+        c.rect(24, 20, 12, 12, color, 4)
+        lines = (say or news or text).split("\n")
+        for i, line in enumerate(lines):        # (two for a spot with two treasures)
+            c.mid(46, 8 + i * 16, 36 if len(lines) == 1 else 20, line, 16 if len(lines) == 1 else 14,
+                  INK if say else color, 1, "l", SAY)
+        peek = bool(r.g.get("peek"))
+        c.tool("eye", 518, 8, 52, 36, "eye" if peek else "eye_off", self.turn_eye, on=peek)
+        if peek and self.treasures is None and not self.peeking:
+            self.get_treasures()
+        c.tool("gear", 576, 8, 52, 36, "gear", self.turn_gear, on=self.gear)
+        if self.gear:
+            return self.draw_gear(c)
+        self.draw_map(c)
+        e, lit = a.emu, a.lit
+        states = a.states()
+        c.plate(12, 362, 188, 60)
+        for key, x, icon, by in (("slot_down", 12, "down", -1), ("slot_up", 106, "up", 1)):
+            on = c.pressed == key or lit(key)
+            if on:
+                c.rect(x if by < 0 else x + 46, 362, 48, 60, INK, 6)
+            c.glyph(icon, x if by < 0 else x + 46, 362, 48, 60, BLACK if on else INK)
+            c.hit(key, x, 362, 94, 60, lambda by=by: e.set_slot(e.slot + by))
+        c.mid(106, 368, 26, "Slot %d" % e.slot, 18, INK, 1, "c")
+        c.mid(106, 392, 22, ago(states[e.slot]) if e.slot in states else "empty", 13,
+              GREEN if e.slot in states else DIM, 0, "c", 96)
+        hold, x = a.settings["ff_hold"], 206
+        rewinds = a.settings["rewind"]
+        c.tool("save", x, 362, 67, 60, "save", lambda: a.act("save"), lit=lit("save"))
+        c.tool("load", x + 71, 362, 67, 60, "load", lambda: a.act("load"), off=e.slot not in states, lit=lit("load"))
+        c.tool("rewind", x + 142, 362, 67, 60, "rewind", hold=lambda d: a.act("rewind", d), on="REWIND" in e.held,
+               off=not rewinds)
+        if not rewinds:
+            c.hit("rewind", x + 142, 362, 67, 60, lambda: a.act("rewind"))
+        c.tool("fast", x + 213, 362, 67, 60, "fast", None if hold else lambda: a.act("fast"),
+               hold=(lambda d: a.act("fast", d)) if hold else None, on=e.fast)
+        c.tool("pause", x + 284, 362, 67, 60, "play" if e.paused else "pause", lambda: a.act("pause"), on=e.paused)
+        c.tool("shot", x + 355, 362, 67, 60, "shot", lambda: a.act("screenshot"), lit=lit("screenshot"))
+
+    def draw_map(self, c):
+        a, m = self.app, self.map
+        m.done = (self.room.items or {}).get("done", set())
+        for i, (v, name) in enumerate((("z", "Zelda"), ("s", "Metroid"))):
+            c.th = METROID if i else ZELDA
+            c.chip("view:" + v, 12 + i * 88, 50, 84, 36, name, m.view == v, 15)
+            c.hit("view:" + v, 12 + i * 88, 50, 84, 36, lambda v=v: m.game(v))
+        c.th = self.app.theme()
+        if m.view == "s":
+            x, name, left = 192, mapview.AREAS[m.area], m.left_of(m.area)
+        else:
+            x, name, left = 192, "World map", m.left()
+            if m.inside is not None:
+                x, left = 232, m.left_in(m.inside)
+                name = m.inside if isinstance(m.inside, str) else "Cave or house"
+                c.tool("leave", 192, 50, 36, 36, "left_s", m.leave)
+            elif a.settings["map_zoom"] and not m.picking:
+                x, name, left = 232, ("Light World", "Dark World")[m.world], m.left(m.world)
+                c.tool("other", 192, 50, 36, 36, ("sun", "moon")[m.world], m.turn_world)
+        on = c.pressed == "places"
+        ink = BLACK if on else INK
+        c.plate(x, 50, 384 - x, 36, INK if on else c.th.raised, INK if on else c.th.edge)
+        c.mid(x + 10, 51 if left else 50, 20 if left else 36, name, 14, ink, 1, "l", 346 - x)
+        show = a.settings["map_show"]
+        if left:
+            can = m.can(m.shown())
+            known = show == mapview.CAN and self.room.reach
+            c.mid(x + 10, 68, 15, "%d reachable" % can if known else "%d left" % left, 12,
+                  ink if on else mapview.NOW if known and can else DIM)
+        c.glyph("up_s" if m.picking else "down_s", 354, 50, 26, 36, ink)
+        c.hit("places", x, 50, 384 - x, 36, m.turn_places)
+        c.plate(392, 50, 120, 36, INK if c.pressed == "show" else c.th.panel,
+                INK if c.pressed == "show" else mapview.NOW if show == mapview.CAN else None)
+        c.mid(452, 50, 36, mapview.SHOWS[m.view == "s"][show], 15, BLACK if c.pressed == "show" else
+              mapview.NOW if show == mapview.CAN else DIM, 0, "c", 112)
+        c.hit("show", 392, 50, 120, 36, m.next_show)
+        c.plate(518, 50, 52, 36, *[INK] * 2 * (c.pressed == "follow"))
+        c.glyph("follow" if m.follow else "look", 518, 50, 52, 36,
+                BLACK if c.pressed == "follow" else ui.BLUE if m.follow else INK)
+        c.hit("follow", 518, 50, 52, 36, self.follow)
+        zoom = a.settings["map_zoom"]
+        c.tool("zoom", 576, 50, 52, 36, "zoom_out" if zoom else "zoom_in", lambda: a.set("map_zoom", not zoom), on=zoom)
+        m.draw(c, 92, 264)
+        if a.game_up and not a.settings["told_pins"] and not a.note_text and self.room.where:
+            a.set("told_pins", True)
+            a.note("Hold a finger on the map to pin a spot", 6)
+
+    def edit_pin(self, row):
+        a = self.app
+        a.push(Pin(a, self.map.pins, row, a.store.save))
+
+    def follow(self):
+        self.map.track()
+        self.app.note("Following you" if self.room.where else "The map follows you once you play")
+
+    # what the treasures are, for the eye
+
+    def turn_eye(self, on=None):
+        r, a = self.room, self.app
+        r.g["peek"] = not r.g.get("peek") if on is None else on
+        a.store.save()
+        a.dirty = True
+        self.map.turned()
+
+    def get_treasures(self):
+        """from the card, else out of the spoiler log and onto the card"""
+        a, r = self.app, self.room
+        path = os.path.join(a.store.game_folder(r.guid), "treasures-%d.json" % (r.world or 0))
+        self.peeking = True
+
+        def fetch():
+            try:
+                with open(path, encoding="utf-8") as f:
+                    return {int(k): (str(i), int(w)) for k, (i, w) in json.load(f).items()}
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+            got = {l["locationId"]: (l["itemName"], l["itemWorldId"]) for l in sync.load_spoiler(r.guid)[0]
+                   if l["worldId"] == (r.world or 0)}
+            if not got:
+                raise net.NetError("samus.link has no spoiler log for this seed")
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                json.dump(got, f)
+            os.replace(path + ".new", path)
+            return got
+
+        def done(got):
+            self.peeking, self.treasures = False, got
+            if a.screen is self and self.page == 0 and r.g.get("peek"):
+                self.map.say()          # (it was tapped before the answer came)
+
+        def fail(text):
+            self.peeking = False
+            self.turn_eye(False)
+            a.note("This is a race seed: its treasures stay secret" if self.room_race() else text, 5)
+        a.work(fetch, done, fail)
+
+    def treasure(self, ids, name):
+        """what a tap on the map says of these places, "Big Chest: Hookshot for Mia"; nothing with the eye shut"""
+        r = self.room
+        if not r.g.get("peek"):
+            return ""
+        if self.treasures is None:
+            return "Asking samus.link what it is"
+        out = []
+        for i in ids:
+            item, w = self.treasures.get(i, ("Unknown", r.world))
+            item += " for " + r.name(w) if r.multiworld and w != r.world else ""
+            out.append((name if len(ids) == 1 else game.LOCATIONS[i][0]) + ": " + item)
+        if len(out) == 1 and ui.width(out[0], 16, 1) > SAY:
+            return "%s:\n%s" % (name, item)
+        return "\n".join(out)
+
+    def turn_gear(self):
+        self.gear = not self.gear
+        self.app.dirty = True
+
+    def draw_gear(self, c):
+        a = self.app
+        tiles = [
+            ("shader", "Shader", lambda: a.push(Choose(
+                a, "Shader", emu_mod.shaders(), a.settings["shader"] if a.shader_on else "", a.pick_shader)),
+             a.shader_name()),
+            ("keys", "Hotkeys", lambda: a.push(Keys(a)), "States, rewind, speed"),
+            ("look", "Look and sound", lambda: a.push(Look(a)), "Sprites, hearts, beeps"),
+            ("emu", "Emulator", lambda: a.push(Emu(a)), "Speed, rewind, pixels"),
+            ("menu", "RetroArch menu", lambda: a.act("menu"), "On the top screen"),
+            ("share", "Share the code", self.share, "Invite the other players"),
+            ("reset", "Reset", lambda: a.push(
+                Ask(a, "Reset the console?", "The game goes back to its title screen. Your save file stays.", "Reset",
+                    lambda: a.act("reset"), True)), "Back to the title screen"),
+            ("quit", "Close the game", self.ask_close,
+             "Goes on from there next time" if a.settings["resume"] else "Save first")]
+        for i, (k, name, fn, sub) in enumerate(tiles):
+            c.button(k, 12 + i % 2 * 312, 54 + i // 2 * 92, 304, 84, name, fn, sub=sub, menu=True,
+                     kind="danger" if k == "quit" else "plain", off=k == "share" and not self.room.multiworld)
+
+    def play(self):
+        def say(t):
+            self.busy = t
+
+        def fail(t):
+            self.busy = ""
+            self.app.alert(t)
+        self.busy = "Getting ready"
+
+        def started():
+            for _ in range(600):
+                if self.app.game_up or not self.busy:
+                    break
+                time.sleep(0.1)
+            self.app.post(lambda: say(""))
+        self.app.play(say, fail)
+        threading.Thread(target=started, daemon=True).start()
+
+    def share(self):
+        self.app.push(Share(self.app, self.room))
+
+    # -- Items
+
+    def tell(self, key, text):
+        self.told_key, self.told, self.told_until = key, text, time.monotonic() + 4
+
+    def draw_things(self, c, have, metroid):
+        """one game's items: its own menu, or plain tiles while that isn't drawn yet"""
+        a = self.app
+        if a.atlas.menus:
+            menus.draw(c, 52, metroid, have, self.tell, (self.told_key, self.told))
+            return
+        a.atlas.start()
+        a.sheet("icons")
+        ts = game.TRACKER[game.Z3_COUNT:] if metroid else game.TRACKER[:game.Z3_COUNT]
+        every = ts + game.BOSSES if metroid else ts
+        c.frame(6, 56, W - 12, 200, "Super Metroid" if metroid else "A Link to the Past",
+                "%d of %d" % (sum(1 for t in every if have.get(t[0], 0)), len(every)), True)
+        self.tiles(c, ts, have, 86)
+        for i, (b, name) in enumerate(game.BOSSES if metroid else ()):
+            v = have.get(b, 0)
+            x, y, k = 14 + i * 153, 200, "i:" + b
+            c.plate(x + 1, y, 150, 42, METROID.raised if v else METROID.back_low, METROID.edge if v else None)
+            c.image("icons", icons.source(b, v), x + 10, y + 5, 32, 32)
+            c.mid(x + 52, y, 42, name, 15, INK if v else FAINT, 1)
+            c.hit(k, x, y, 153, 42, lambda b=b, v=v: self.tell(b, menus.name(b, v)))
+            c.ring(k, x, y, 153, 42)
+
+    def tiles(self, c, tiles, have, top):
+        """items of one game, eleven a row"""
+        tw, th = 55.6, 52
+        for i, t in enumerate(tiles):
+            v = have.get(t[0], 0)
+            x, y, k = 14 + i % 11 * tw, top + i // 11 * th, "i:" + t[0]
+            if v or c.pressed == k:
+                c.rect(x + 1, y, tw - 2, th - 2, c.th.edge if c.pressed == k else c.th.line, 4)
+                c.rect(x + 2, y + 1, tw - 4, th - 4, c.th.raised, 3)
+            c.image("icons", icons.source(game.tile_icon(t, v), v), round(x + tw / 2) - 16, y + 3, 32, 32)
+            if t[3] is None and v:
+                for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1), (0, 0)):         # an outline, then the number
+                    c.text(x + tw - 4 + dx, y + 20 + dy, str(v), 14, BLACK if dx else INK, 1, "r")
+            c.mid(x + tw / 2, y + 36, 13, t[1], 10, INK if v else FAINT, 0, "c", tw + 3)
+            c.hit(k, x, y, tw, th, lambda t=t, v=v: self.tell(t[0], game.tile_name(t, v)))
+            c.ring(k, x, y, tw, th)
+
+    def draw_items(self, c):
+        r, a = self.room, self.app
+        it = r.items
+        have = it["have"] if it else {}
+        keys = any('"keyshuffle":"keysanity"' in (w["settings"] or "").replace(" ", "") for w in r.worlds
+                   if w["world"] == r.world)
+        x = 12
+        for i, n in enumerate(("Zelda", "Metroid", "Summary", "Checks", "Keys")[:5 if keys else 4]):
+            c.th = (ZELDA, METROID)[i] if i < 2 else BOTH       # (the others are about both games)
+            w = (72, 84, 92, 80, 60)[i]
+            c.chip("view:%d" % i, x, 6, w, 38, n, self.view == i, 15)
+            c.hit("view:%d" % i, x, 6, w, 38, lambda i=i: self.set_view(i))
+            c.ring("view:%d" % i, x, 6, w, 38)
+            x += w + 4
+        c.th = a.theme()
+        done = len(it["done"]) if it else 0
+        if self.told and (self.view == 1 or self.view == 0 and not a.atlas.menus):
+            c.mid(W - 14, 6, 38, self.told, 17, GOLD, 1, "r")
+        elif self.view != 2 or not it:
+            c.mid(W - 14, 6, 38, "%d of %d checked" % (done, len(game.LOCATIONS)) if it else
+                  "Start the game to fill this in", 16, DIM, 0, "r", W - 28 - x)
+        if self.view < 2:
+            self.draw_things(c, have, self.view == 1)
+        elif self.view == 2:
+            self.draw_summary(c, it["done"] if it else ())
+        elif self.view == 4:
+            c.th = ZELDA
+            c.frame(6, 48, W - 12, 92, "Big keys", "%d of %d" % (len(have.get("bigkeys", ())), len(game.DUNGEONS)), True)
+            for i, (d, _) in enumerate(game.DUNGEONS):
+                on = d in have.get("bigkeys", ())
+                c.plate(16 + i * 55.4, 82, 52, 46, c.th.lit if on else c.th.back_low, c.th.lit if on else None)
+                c.mid(42 + i * 55.4, 82, 46, d, 16, BLACK if on else FAINT, 1, "c")
+            c.th = METROID
+            c.frame(6, 146, W - 12, 278, "Keycards", "%d of %d" % (bin(have.get("cards", 0)).count("1"),
+                                                                  len(game.CARDS)), True)
+            for i, n in enumerate(game.CARDS):
+                on = have.get("cards", 0) >> i & 1
+                x, y = 18 + i % 3 * 202, 178 + i // 3 * 40
+                c.plate(x, y, 198, 36, c.th.lit if on else c.th.back_low, c.th.lit if on else None)
+                c.mid(x + 12, y, 36, n.replace("Level ", ""), 15, BLACK if on else FAINT, 1, "l", 180)
+            c.th = a.theme()
+        elif not self.area:
+            rows = []
+            for th, name, metroid in ((ZELDA, "A Link to the Past", False), (METROID, "Super Metroid", True)):
+                part = [n for n in game.AREA_ORDER if (game.AREAS[n][0] < 256) == metroid]
+                ids = [i for n in part for i in game.AREAS[n]]
+                rows += [(th, name, ids, True)] + [(th, n, game.AREAS[n], False) for n in part]
+
+            def draw(i, x, y, w):
+                c.th, name, ids, head = rows[i]
+                n = sum(1 for k in ids if it and k in it["done"])
+                if head:
+                    c.image("em." + c.th.name, (0, 0, 22, 20), x + 6, y + 16, 22, 20)
+                    c.menu(x + 36, y + 18, name, c.th.tint)
+                    c.mid(x + w - 14, y + 12, 28, "%d / %d" % (n, len(ids)), 16, INK, 1, "r")
+                    c.rect(x, y + 41, w, 2, c.th.edge)
+                    return
+                c.row("a:%d" % i, x, y, w, 50, name, "%d / %d" % (n, len(ids)), lambda: self.set_area(name),
+                      color=DIM if n < len(ids) else c.th.lit, mark=c.th.edge)
+                c.rect(x + 16, y + 39, (w - 32) * n / len(ids), 3, c.th.lit)
+            self.list(c, "areas", 52, 370, len(rows), 50, draw)
+        else:
+            ids = game.AREAS[self.area]
+            c.th = METROID if ids[0] < 256 else ZELDA
+            c.button("area", 12, 50, 150, 40, "All areas", lambda: self.set_area(None), size=16)
+            c.menu(176, 61, self.area, c.th.tint)
+            left = sorted(ids, key=lambda k: bool(it and k in it["done"]))
+
+            def draw(i, x, y, w):
+                on = it and left[i] in it["done"]
+                c.plate(x, y, w, 36, c.th.panel)
+                c.rect(x + 12, y + 10, 16, 16, c.th.line, 3)
+                c.rect(x + 14, y + 12, 12, 12, c.th.lit if on else c.th.back_low, 2)
+                c.mid(x + 42, y, 36, game.LOCATIONS[left[i]][0], 16, FAINT if on else INK, 0, "l", w - 56)
+            self.list(c, "area", 96, 326, len(left), 40, draw)
+            c.th = a.theme()
+
+    def draw_summary(self, c, done):
+        """how much of everything is found: in all, by game, by area"""
+        th = c.th
+        count = lambda ids: sum(1 for i in ids if i in done)
+
+        def bar(x, y, w, h, n, of):
+            c.rect(x, y, w, h, BLACK, 2)
+            c.rect(x, y, w * n / of, h, c.th.lit, 2)
+        n, of = count(game.LOCATIONS), len(game.LOCATIONS)
+        c.th = BOTH
+        c.frame(6, 48, W - 12, 78, "Total", "%d left" % (of - n), True)
+        c.mid(22, 78, 28, "%d of %d found" % (n, of), 20, INK, 1)
+        c.mid(W - 24, 78, 28, "%d%%" % (100 * n // of), 20, GOLD, 1, "r")
+        bar(22, 108, W - 44, 8, n, of)
+        for c.th, title, x, w, wide, high, metroid in ((ZELDA, "Zelda", 6, 392, 2, 29, False),
+                                                       (METROID, "Metroid", 404, W - 410, 1, 38, True)):
+            names = [a for a in game.AREA_ORDER if (game.AREAS[a][0] < 256) == metroid]
+            ids = [i for a in names for i in game.AREAS[a]]
+            n = count(ids)
+            c.frame(x, 132, w, 292, title, "%d/%d" % (n, len(ids)), True)
+            bar(x + 16, 164, w - 32, 8, n, len(ids))
+            rows, each = -(-len(names) // wide), (w - 24) / wide
+            for i, a in enumerate(names):
+                k, ids = "sum:" + a, game.AREAS[a]
+                n, bx, by = count(ids), x + 12 + i // rows * each, 180 + i % rows * high
+                down = c.pressed == k
+                if down:
+                    c.rect(bx, by, each, high - 2, INK, 3)
+                full = n == len(ids)
+                ink = BLACK if down else c.th.lit if full else INK
+                c.mid(bx + 6, by, high - 6, a, 15, ink, int(full), "l", each - 62)
+                c.mid(bx + each - 6, by, high - 6, "%d/%d" % (n, len(ids)), 14, ink if down or full else DIM, 0, "r")
+                bar(bx + 6, by + high - 7, each - 12, 3, n, len(ids))
+                c.hit(k, bx, by, each, high - 2, lambda a=a: (self.set_view(3), self.set_area(a)))
+                c.ring(k, bx, by, each, high - 2)
+        c.th = th
+
+    def set_view(self, i):
+        self.view, self.area, self.told = i, None, ""
+
+    def set_area(self, name):
+        self.area = name
+        self.app.scroll["area"] = 0
+
+    # -- Activity
+
+    def describe(self, e):
+        r = self.room
+        item = game.item_name(e["item"])
+        text = e["message"].replace("<itemId>", item)
+        me = lambda w, you: you if w == r.world else r.name(w)
+        if e["type"] == net.ITEM_FOUND:
+            loc = game.index_location(e["location"])
+            place = game.LOCATIONS[loc][0] if loc is not None else "Sent again" if e["location"] == -1 else ""
+            sub = [clock(e["time"]), place, "" if e["confirmed"] else "on its way"]
+            if e["to"] == r.world:
+                return "%s from %s" % (item, me(e["from"], "yourself")), sub, GREEN
+            return "%s found %s for %s" % (me(e["from"], "You"), item, me(e["to"], "you")), sub, \
+                ORANGE if e["from"] == r.world else LINE
+        if e["type"] == net.CHAT:
+            return "%s: %s" % (me(e["from"], "You"), text), [clock(e["time"])], GOLD
+        if e["type"] == net.FORFEIT_VOTE and not text:
+            return "%s voted to release %s's items" % (me(e["from"], "You"), r.name(e["to"])), [clock(e["time"])], LINE
+        if e["type"] == net.FORFEIT and not text:
+            return "%s released their items" % me(e["from"], "You"), [clock(e["time"])], LINE
+        return text or "Session update", [clock(e["time"])], LINE
+
+    def draw_activity(self, c):
+        a, r = self.app, self.room
+        if not r.multiworld:
+            self.header(c, "Activity")
+            c.para(16, 70, W - 32, "A one-player seed has nobody to trade items with.", 17)
+            return
+        x = 12
+        if not a.game_up:
+            c.button("back", 8, 6, 72, 42, "Back", self.back, size=16)
+            x = 88
+        c.segments("scope", x, 6, 342 - x, 42, ("Mine", "Everyone"), self.everyone, self.set_scope)
+        c.button("say", 354, 6, 274, 42, "Send a message", self.say, size=16)
+        ev = [e for e in r.activity(self.everyone) if e["type"] != net.STATUS]
+        if not ev:
+            c.para(16, 76, W - 32, "Nothing yet. Items you find for others and get from them show up here." if r.online
+                   else r.error or "Connecting to samus.link", 17)
+
+        def draw(i, x, y, w):
+            e = ev[i]
+            text, sub, color = self.describe(e)
+            if e["type"] == net.ITEM_FOUND:             # in the colours of the item's game
+                c.th = METROID if e["item"] >= 0xB0 else ZELDA
+            mine = e["type"] == net.ITEM_FOUND and e["from"] == r.world and e["to"] != r.world
+            c.row("e:%d" % e["id"], x, y, w, 60, text, sub="   ".join(s for s in sub if s), mark=color,
+                  fn=(lambda: self.resend(e)) if mine else (lambda: a.push(Ask(
+                      a, "Message", text, "Reply", self.say))) if e["type"] == net.CHAT else None)
+        self.list(c, "activity", 56, 366, len(ev), 60, draw)
+
+    def set_scope(self, i):
+        self.everyone, self.others_at = i, 0
+        self.app.scroll["activity"] = 0
+
+    def say(self):
+        a, r = self.app, self.room
+
+        def done(text):
+            a.pop()
+            a.work(lambda: r.chat(text), lambda _: a.toast("Sent", GREEN, 1.5))
+        a.push(Keyboard(a, "Message to everyone", "", done, most=120))
+
+    def resend(self, e):
+        a, r = self.app, self.room
+        a.push(Ask(a, "Send it again?", "%s gets %s a second time. Use it only if it never arrived; everyone is told."
+                   % (r.name(e["to"]), game.item_name(e["item"])), "Send again",
+                   lambda: a.work(lambda: r.resend(e), lambda _: a.toast("Sent again", GREEN))))
+
+    # -- Spoiler
+
+    def hide_spoiler(self):
+        self.spoiler_open = False
+
+    def get_spoiler(self):
+        if self.spoiler is not None:
+            self.spoiler_open = True
+            return
+        self.spoiler_busy, self.spoiler_error = True, ""
+
+        def done(d):
+            self.spoiler_busy = False
+            (locs, spheres), self.state = d
+            order = {a: i for i, a in enumerate(game.AREA_ORDER)}
+            self.spoiler = sorted(locs, key=lambda l: (l["worldId"], order.get(l["locationArea"], 99), l["locationId"]))
+            self.spheres = []
+            for i, s in enumerate(spheres):
+                self.spheres.append(("Step %d" % (i + 1), None))
+                self.spheres += list(s.items())
+            self.spoiler_open = True
+
+        def fail(t):
+            self.spoiler_busy = False
+            self.spoiler_error = "This is a race seed: samus.link keeps its spoiler locked." \
+                if self.room_race() else t
+
+        def fetch():
+            s = sync.load_spoiler(self.room.guid)
+            state = {w["worldId"]: json.loads(w["worldState"]) for w in net.seed(self.room.guid)["worlds"]
+                     if w.get("worldState")}
+            return s, state
+        self.app.work(fetch, done, fail)
+
+    def room_race(self):
+        return any('"race":"true"' in (w["settings"] or "").replace(" ", "") for w in self.room.worlds)
+
+    def owner(self, w):
+        return self.room.name(w)
+
+    def draw_spoiler(self, c):
+        a, r = self.app, self.room
+        if not self.spoiler_open:
+            self.header(c, "Spoiler log")
+            c.frame(12, 60, W - 24, 196)
+            y = c.para(36, 80, W - 72, self.spoiler_error or "Shows where every item in this seed is, and the order it "
+                       "can be finished in. Hide puts it away again.", 18, RED if self.spoiler_error else DIM)
+            c.button("show", 36, max(y + 14, 176), 260, 56, "Asking samus.link" if self.spoiler_busy else
+                     "Show the spoiler", self.get_spoiler, kind="main", off=self.spoiler_busy)
+            return
+        c.segments("sv", 12, 6, 508, 40, ("Locations", "Playthrough", "Dungeons"), self.spoiler_view, self.set_sv)
+        c.button("hide", 528, 6, 100, 40, "Hide", self.hide_spoiler, size=16)
+        if self.spoiler_view == 0:
+            players = [("All players", -1)] + [(w["name"], w["world"]) for w in r.worlds]
+            areas = [("All areas", "")] + [(n, n) for n in game.AREA_ORDER]
+            c.button("who", 12, 52, 200, 42, players[self.who + 1][0] if self.who + 1 < len(players) else "All players",
+                     lambda: a.push(Choose(a, "Whose world", players, self.who, lambda v: self.refine(who=v))), size=16)
+            c.button("where", 220, 52, 200, 42, self.where or "All areas",
+                     lambda: a.push(Choose(a, "Area", areas, self.where, lambda v: self.refine(where=v))), size=16)
+            c.button("find", 428, 52, 200, 42, 'Find: "%s"' % self.find if self.find else "Find an item", lambda: a.push(
+                Keyboard(a, "Find an item or a place", self.find, lambda t: (a.pop(), self.refine(find=t))[1],
+                         most=24, empty=True)), size=16)
+            f = self.find.lower()
+            rows = [l for l in self.spoiler if self.who in (-1, l["worldId"]) and self.where in ("", l["locationArea"])
+                    and (f in l["itemName"].lower() or f in l["locationName"].lower())]
+            many = len(r.worlds) > 1
+
+            def draw(i, x, y, w):
+                l = rows[i]
+                c.th = METROID if l["locationId"] < 256 else ZELDA
+                c.row("s:%d" % i, x, y, w, 54, l["itemName"] + (" for " + self.owner(l["itemWorldId"]) if many else ""),
+                      sub=l["locationName"] + (", in %s's world" % self.owner(l["worldId"]) if many else ""),
+                      mark=c.th.edge)
+            self.list(c, "spoiler", 100, 322, len(rows), 54, draw)
+            if not rows:
+                c.text(W / 2, 200, "Nothing matches", 18, DIM, 0, "c")
+        elif self.spoiler_view == 1:
+            rows = self.spheres
+
+            def draw(i, x, y, w):
+                place, item = rows[i]
+                if item is None:
+                    c.menu(x + 6, y + 18, place, "g", "l", w)
+                else:
+                    c.row("p:%d" % i, x, y, w, 54, item, sub=place)
+            self.list(c, "sphere", 52, 370, len(rows), 54, draw)
+        else:
+            names = ("Eastern Palace", "Desert Palace", "Tower of Hera", "Dark Palace", "Swamp Palace", "Skull Woods",
+                     "Thieves' Town", "Ice Palace", "Misery Mire", "Turtle Rock", "Kraid", "Phantoon", "Draygon",
+                     "Ridley")
+            words = {"CrystalBlue": "Blue crystal", "CrystalRed": "Red crystal", "PendantGreen": "Green pendant",
+                     "PendantNonGreen": "Pendant", "BossTokenKraid": "Kraid's token", "BossTokenPhantoon":
+                     "Phantoon's token", "BossTokenDraygon": "Draygon's token", "BossTokenRidley": "Ridley's token"}
+            rows = []
+            for w, s in sorted((self.state or {}).items()):
+                if len(r.worlds) > 1:
+                    rows.append((self.owner(w), None))
+                rows += [(n, words.get(v, v)) for n, v in zip(names, s.get("rewards", []))]
+                rows += [("%s opens with" % n, v) for n, v in zip(("Misery Mire", "Turtle Rock"),
+                                                                  s.get("medallions", []))]
+                rows += [("Ganon's Tower opens with", "%s crystals" % s.get("towerCrystals")),
+                         ("Ganon can be hurt with", "%s crystals" % s.get("ganonCrystals")),
+                         ("Tourian opens with", "%s bosses" % s.get("tourianBossTokens"))]
+
+            def draw(i, x, y, w):
+                if rows[i][1] is None:
+                    c.menu(x + 6, y + 14, rows[i][0], "g", "l", w)
+                else:
+                    c.row("d:%d" % i, x, y, w, 44, rows[i][0], rows[i][1], color=INK)
+            self.list(c, "dungeon", 52, 370, len(rows), 44, draw)
+
+    def set_sv(self, i):
+        self.spoiler_view = i
+
+    def refine(self, who=None, where=None, find=None):
+        self.who = self.who if who is None else who
+        self.where = self.where if where is None else where
+        self.find = self.find if find is None else find
+        self.app.scroll["spoiler"] = 0
+
+    # -- Players
+
+    def draw_players(self, c):
+        a, r = self.app, self.room
+        self.header(c, "Players", "Connected" if r.online else "Offline" if r.multiworld else "",
+                    GREEN if r.online else ORANGE)
+        ev = [e for e in r.events.values() if e["type"] == net.ITEM_FOUND]
+
+        def draw(i, x, y, w):
+            p = r.worlds[i]
+            me = p["world"] == r.world
+            word, color = STATES.get(p["state"], ("", DIM))
+            if not r.multiworld:
+                word = ""
+            if me:
+                sub = "You: %d received, %d sent" % (sum(e["to"] == r.world for e in ev),
+                                                     sum(e["from"] == r.world for e in ev))
+            else:
+                sub = "%d for you, %d from you" % (
+                    sum(e["from"] == p["world"] and e["to"] == r.world for e in ev),
+                    sum(e["to"] == p["world"] and e["from"] == r.world for e in ev))
+            c.row("p:%d" % i, x, y, w, 64, p["name"], word, (lambda: self.player(p)) if r.multiworld else None,
+                  sub=sub, color=color, mark=color)
+        self.list(c, "players", 56, 300, len(r.worlds), 64, draw)
+        c.button("share", 12, 364, W - 24, 54, "Show the code for the others", self.share, off=not r.multiworld)
+
+    def player(self, p):
+        a, r = self.app, self.room
+        if p["world"] == r.world:
+            a.push(Ask(a, "Give up your seat?", "This device leaves the game and someone else can join as %s. Your "
+                       "save stays on this card." % p["name"], "Leave", self.leave, True))
+        else:
+            a.push(Ask(a, "Release %s's items?" % p["name"], "A vote to send out everything still in their world, for "
+                       "someone who has stopped playing. With more than two players it takes two votes.",
+                       "Vote", lambda: a.work(lambda: r.vote(p["world"]), lambda _: a.toast("Your vote is in", GREEN)),
+                       True))
+
+    def leave(self):
+        a, r = self.app, self.room
+        if a.emu.running:
+            return a.alert("Close the game first")
+
+        def done(_):
+            if a.screen is self:
+                a.pop()
+            a.toast("You left the game")
+        a.work(r.leave, done)
+
+    # -- the top screen while no game runs
+
+    def top(self, c):
+        r = self.room
+        if not r.seed:
+            return self.app.stack[0].top(c)
+        c.image("bg.both", (0, 0, W // 2, H // 2), 0, 0, W, H)
+        c.frame(16, 12, W - 32, 84)
+        c.text(36, 24, r.seed["hash"], 26, INK, 1, "l", W - 72)
+        c.text(36, 62, "Seed %s, version %s" % (r.seed["number"], r.seed["version"]), 17, DIM)
+        wide = W - 32
+        if r.multiworld:
+            wide = 310
+            if self.code is None:
+                self.code = qr.encode(net.share_link(r.guid))
+            c.th = ZELDA
+            c.frame(338, 104, 286, 308)
+            draw_code(c, self.code, 357, 116, 248)
+            c.text(481, 370, "Scan to join on samus.link,", 15, DIM, 0, "c")
+            c.text(481, 389, "or type the code in BananaSMZ3", 15, DIM, 0, "c")
+            c.th = BOTH
+            c.frame(16, 420, W - 32, 48)
+            c.mid(W / 2, 420, 48, net.slug(r.guid), 22, GOLD, 1, "c")
+        c.th = METROID
+        c.frame(16, 104, wide, 308 if r.multiworld else 364, "Players")
+        step = min(40, 268 / max(1, len(r.worlds)))
+        for i, p in enumerate(r.worlds):
+            y = 140 + i * step
+            word, color = STATES.get(p["state"], ("", DIM))
+            c.rect(34, y + 5, 10, 10, color, 3)
+            c.text(54, y, p["name"], 18 if step > 30 else 13, INK, 1 if p["world"] == r.world else 0, "l", wide - 140)
+            if r.multiworld:
+                c.text(wide, y + 1, word, 16 if step > 30 else 13, color, 0, "r")
+        c.th = BOTH
+
+
+def draw_code(c, rows, x, y, size):
+    c.rect(x, y, size, size, "#FFFFFF")
+    n = len(rows) + 8
+    s = size // n
+    x += (size - s * len(rows)) // 2
+    y += (size - s * len(rows)) // 2
+    for r, row in enumerate(rows):
+        i = 0
+        while i < len(row):
+            j = i
+            while j < len(row) and row[j]:
+                j += 1
+            if j > i:
+                c.rect(x + i * s, y + r * s, (j - i) * s, s, "#000000")
+            i = j + 1
+
+
+class Share(Screen):
+    title = "Share the code"
+
+    def __init__(self, app, room):
+        super().__init__(app)
+        self.room = room
+        self.code = qr.encode(net.share_link(room.guid))
+
+    def draw(self, c):
+        self.header(c)
+        draw_code(c, self.code, 16, 66, 260)
+        c.para(296, 70, W - 312, "Friends scan this with a phone or computer, or type the code into their own "
+               "BananaSMZ3 under Join with a code.", 18)
+        c.text(296, 226, "samus.link/multiworld/", 17, DIM)
+        c.frame(12, 346, W - 24, 70)
+        c.mid(W / 2, 346, 70, net.slug(self.room.guid), 26, GOLD, 1, "c")
+        c.text(W / 2, 430, "Capitals matter.", 16, DIM, 0, "c")
+
+
+# ---- settings --------------------------------------------------------------
+
+class Rows(Screen):
+    def draw(self, c):
+        self.header(c)
+        rows = self.rows()
+
+        def draw(i, x, y, w):
+            title, value, fn, sub, th = (rows[i] + ("",) * (4 - len(rows[i])) + (None,))[:5]
+            c.th = th or c.th
+            c.row("r:%d" % i, x, y, w, 58, title, value, fn, sub, INK)
+        self.list(c, type(self).__name__, 58, H - 66, len(rows), 58, draw)
+
+    def switch(self, key):
+        self.app.set(key, not self.app.settings[key])
+
+    def choose(self, title, key, names, sheet=None):
+        a = self.app
+        a.push(Choose(a, title, names, a.settings[key], lambda v: a.set(key, v), sheet))
+
+
+class Settings(Rows):
+    title = "Settings"
+
+    def rows(self):
+        a = self.app
+        miss = a.missing()
+        return [
+            ("Your name", a.settings["name"] or "Not set", lambda: a.push(
+                Keyboard(a, "Your name", a.settings["name"], self.name)), "Filled in when you make a game"),
+            ("Look and sound", "", lambda: a.push(Look(a)), "Sprites, hearts, beeps, quick swap"),
+            ("Emulator", "", lambda: a.push(Emu(a)), "Shader, fast forward, rewind"),
+            ("Hotkeys", "", lambda: a.push(Keys(a)), "Button combinations for states, rewind and speed"),
+            ("Source games", "Looking" if a.finding else "%d of 2" % (2 - len(miss)), lambda: a.find_roms(True),
+             "Not found: " + " and ".join(miss) if miss else "Tap to look again"),
+            ("Chat on the top screen", "On" if a.settings["chat_popups"] else "Off", lambda: self.switch("chat_popups"),
+             "Messages show over the game")]
+
+    def name(self, t):
+        self.app.set("name", t)
+        self.app.pop()
+
+
+class Look(Rows):
+    title = "Look and sound"
+    COLORS = [("Red", "red"), ("Yellow", "yellow"), ("Blue", "blue"), ("Green", "green")]
+    BEEPS = [("Off", "off"), ("Quarter speed", "quarter"), ("Half speed", "half"), ("Normal", "normal"),
+             ("Double speed", "double")]
+    _lists = None
+
+    def __init__(self, app):
+        super().__init__(app)
+        if Look._lists is None:
+            with open(os.path.join(ui.HERE, "data", "sprites.json"), encoding="utf-8") as f:
+                d = json.load(f)
+            Look._lists = {"link": [("Link", "")] + [tuple(x) for x in d["link"]],
+                           "samus": [("Samus", "")] + [tuple(x) for x in d["samus"]]}
+
+    def rows(self):
+        s, l = self.app.settings, self._lists
+        name = lambda names, v: next((n for n, x in names if x == v), "?")
+        onoff = lambda k: "On" if s[k] else "Off"
+        return [
+            ("Link's sprite", name(l["link"], s["link"]), lambda: self.choose("Link's sprite", "link", l["link"], "link"),
+             "%d to choose from" % len(l["link"]), ZELDA),
+            ("Samus's sprite", name(l["samus"], s["samus"]),
+             lambda: self.choose("Samus's sprite", "samus", l["samus"], "samus"), "%d to choose from" % len(l["samus"]),
+             METROID),
+            ("Heart colour", name(self.COLORS, s["heart_color"]),
+             lambda: self.choose("Heart colour", "heart_color", self.COLORS), "Link's", ZELDA),
+            ("Low-heart beep", name(self.BEEPS, s["heart_beep"]),
+             lambda: self.choose("Low-heart beep", "heart_beep", self.BEEPS), "Link's alarm", ZELDA),
+            ("Low-energy beep", onoff("energy_beep"), lambda: self.switch("energy_beep"), "Samus's alarm", METROID),
+            ("Quick swap", onoff("quick_swap"), lambda: self.switch("quick_swap"),
+             "L and R change items in A Link to the Past", ZELDA),
+            ("Separate spin jumps", onoff("spinjumps"), lambda: self.switch("spinjumps"),
+             "Samus sprites with their own space and screw jumps", METROID)]
+
+    def draw(self, c):
+        super().draw(c)
+        if self.app.emu.running:
+            c.rect(0, H - 34, W, 34, c.th.raised)
+            c.mid(W / 2, H - 34, 34, "Changes show the next time you start the game", 15, GOLD, 0, "c")
+
+
+class Emu(Rows):
+    title = "Emulator"
+    SPEEDS = [("As fast as it goes", 0), ("2 times", 2), ("3 times", 3), ("4 times", 4), ("6 times", 6)]
+
+    def rows(self):
+        a, s = self.app, self.app.settings
+        onoff = lambda k: "On" if s[k] else "Off"
+        return [
+            ("Shader", a.shader_name(), lambda: a.push(Choose(
+                a, "Shader", emu_mod.shaders(), s["shader"] if a.shader_on else "", a.pick_shader))),
+            ("Fast forward", "While held" if s["ff_hold"] else "On and off", lambda: self.switch("ff_hold"),
+             "How its button works"),
+            ("Fast forward speed", next(n for n, v in self.SPEEDS if v == s["ff_speed"]),
+             lambda: self.choose("Fast forward speed", "ff_speed", self.SPEEDS), "From the next start"),
+            ("Rewind", onoff("rewind"), lambda: self.switch("rewind"), "From the next start. Uses some battery"),
+            ("Go on where you left off", onoff("resume"), lambda: self.switch("resume"), "From the next start"),
+            ("Whole pixels only", onoff("integer"), lambda: self.switch("integer"), "From the next start")]
+
+
+class Keys(Screen):
+    title = "Hotkeys"
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.waiting = None
+
+    def draw(self, c):
+        a = self.app
+        if self.waiting:
+            cap = a.capture
+            c.rect(28, 110, W - 56, 260, PANEL, 10)
+            c.text(W / 2, 134, hotkeys.NAMES[self.waiting], 22, INK, 1, "c")
+            c.text(W / 2, 172, "Hold the buttons, then let go", 18, DIM, 0, "c")
+            held = hotkeys.chord_name(cap.held) if cap and cap.held else "..."
+            c.text(W / 2, 216, held, 28, GOLD, 1, "c", W - 80)
+            c.button("cancel", 52, 294, 256, 56, "Cancel", self.stop)
+            c.button("clear", 332, 294, 256, 56, "Take it off", lambda: self.bind([]))
+            return
+        self.header(c)
+        c.button("defaults", W - 212, 6, 200, 42, "Defaults", lambda: a.push(
+            Ask(a, "Put all hotkeys back?", "", "Put back", self.defaults)), size=16)
+
+        def draw(i, x, y, w):
+            k, name, _ = hotkeys.ACTIONS[i]
+            c.row("h:%s" % k, x, y, w, 50, name, hotkeys.chord_name(a.store.hotkeys[k]), lambda: self.listen(k),
+                  color=INK if a.store.hotkeys[k] else FAINT)
+        self.list(c, "keys", 58, H - 100, len(hotkeys.ACTIONS), 50, draw)
+        c.text(16, H - 32, "With F held, the game doesn't see the other buttons.", 15, DIM)
+
+    def listen(self, action):
+        self.waiting = action
+        self.app.capture = hotkeys.Capture()
+
+    def stop(self):
+        self.waiting = self.app.capture = None
+
+    def idle(self):
+        cap = self.app.capture
+        if self.waiting and cap and cap.chord:
+            self.bind(cap.chord)
+
+    def closed(self):
+        self.stop()
+
+    def bind(self, chord):
+        a = self.app
+        for k, c in a.store.hotkeys.items():        # a chord does one thing
+            if chord and k != self.waiting and sorted(c) == sorted(chord):
+                a.store.hotkeys[k] = []
+                a.toast("%s had that one: it has none now" % hotkeys.NAMES[k])
+        a.store.hotkeys[self.waiting] = chord
+        a.store.save()
+        self.stop()
+        a.dirty = True
+
+    def defaults(self):
+        self.app.store.hotkeys.update({k: list(v) for k, v in hotkeys.DEFAULTS.items()})
+        self.app.store.save()

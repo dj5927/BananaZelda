@@ -1,0 +1,491 @@
+"""The drawing list and the widgets. Screens draw on a 640x480 canvas; a backend turns the list
+into pixels (SDL on the device, a web page on a computer)."""
+import json
+import os
+import struct
+import zlib
+
+W, H = 640, 480
+BG, PANEL, RAISED, LINE = "#0B1116", "#141C23", "#1F2A33", "#2E3C47"
+INK, DIM, FAINT = "#EAF0F3", "#9DB0BC", "#5F7482"
+GOLD, GREEN, ORANGE, RED, BLACK = "#F0C545", "#5FBF7F", "#F08A45", "#EC6A5A", "#0B1116"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class Theme:
+    """A game's colours. Pairs run from the top of a box to its bottom."""
+    def __init__(self, name, tint, back, panel, raised, edge, line, lit, dim, faint):
+        self.name, self.tint, self.back = name, tint, back      # tint: of the menu letters; back: the picture behind
+        self.panel, self.raised, self.edge, self.line, self.lit = panel, raised, edge, line, lit
+        self.back_low = panel[1]        # an empty place in a panel
+        self.plain = {PANEL: panel[1], RAISED: raised[0], LINE: line, DIM: dim, FAINT: faint}
+
+
+ZELDA = Theme("z", "z", "bg.z", ("#17482A", "#0E2E1B"), ("#2F7A45", "#1C5230"), "#74C765", "#2F6B40", "#B6F26A",
+              "#A9D1B2", "#6B9A78")
+METROID = Theme("s", "s", "bg.s", ("#38215F", "#22123F"), ("#6640A6", "#43277A"), "#A878F0", "#56378A", "#E0A2FF",
+                "#C6B2E6", "#8D76B4")
+BOTH = Theme("", "g", "bg.both", ("#22263A", "#141724"), ("#3A4060", "#262B42"), "#C9A045", "#4A5070", "#F0C545",
+             "#B4BCD0", "#7A829C")
+FONTS = {0: os.path.join(HERE, "fonts", "Inter-Medium.ttf"), 1: os.path.join(HERE, "fonts", "Inter-Bold.ttf")}
+LINE_H = 1.21
+
+
+class Metrics:
+    """Advance widths out of a TrueType file, so every backend lays text out the same."""
+    def __init__(self, path):
+        with open(path, "rb") as f:
+            d = f.read()
+        n, = struct.unpack_from(">H", d, 4)
+        t = {d[12 + i * 16:16 + i * 16]: struct.unpack_from(">II", d, 20 + i * 16) for i in range(n)}
+        self.em, = struct.unpack_from(">H", d, t[b"head"][0] + 18)
+        nh, = struct.unpack_from(">H", d, t[b"hhea"][0] + 34)
+        at = t[b"hmtx"][0]
+        self.adv = [struct.unpack_from(">H", d, at + i * 4)[0] for i in range(nh)]
+        cm = t[b"cmap"][0]
+        self.map = {}
+        for i in range(struct.unpack_from(">H", d, cm + 2)[0]):
+            sub = cm + struct.unpack_from(">I", d, cm + 8 + i * 8)[0]
+            if struct.unpack_from(">H", d, sub)[0] == 12:
+                for g in range(struct.unpack_from(">I", d, sub + 12)[0]):
+                    a, b, s = struct.unpack_from(">III", d, sub + 16 + g * 12)
+                    for c in range(a, min(b, a + 0x10000) + 1):
+                        self.map[c] = s + c - a
+            elif struct.unpack_from(">H", d, sub)[0] == 4:
+                k = struct.unpack_from(">H", d, sub + 6)[0] // 2
+                ends, starts = sub + 14, sub + 16 + k * 2
+                for g in range(k):
+                    e, = struct.unpack_from(">H", d, ends + g * 2)
+                    s, = struct.unpack_from(">H", d, starts + g * 2)
+                    delta, = struct.unpack_from(">H", d, starts + k * 2 + g * 2)
+                    ro_at = starts + k * 4 + g * 2
+                    ro, = struct.unpack_from(">H", d, ro_at)
+                    for c in range(s, min(e, 0xFFFE) + 1):
+                        gid = c + delta if not ro else struct.unpack_from(">H", d, ro_at + ro + (c - s) * 2)[0]
+                        if ro and gid:
+                            gid += delta
+                        self.map.setdefault(c, gid & 0xFFFF)
+
+    def width(self, text, size):
+        a, m = self.adv, self.map
+        return sum(a[min(m.get(ord(c), 0), len(a) - 1)] for c in text) * size / self.em
+
+
+_metrics = {}
+
+
+def width(text, size, bold=0):
+    if bold not in _metrics:
+        _metrics[bold] = Metrics(FONTS[bold])
+    return _metrics[bold].width(text, size)
+
+
+def fit(text, size, bold, room):
+    if width(text, size, bold) <= room:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if width(text[:mid].rstrip() + "…", size, bold) <= room:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo].rstrip() + "…"
+
+
+def wrap(text, size, bold, room):
+    out = []
+    for para in text.split("\n"):
+        line = ""
+        for word in para.split(" "):
+            while width(word, size, bold) > room:       # a word wider than the column (a link)
+                k = len(word)
+                while k > 1 and width(word[:k], size, bold) > room:
+                    k -= 1
+                if line:
+                    out.append(line)
+                    line = ""
+                out.append(word[:k])
+                word = word[k:]
+            t = line + " " + word if line else word
+            if width(t, size, bold) <= room:
+                line = t
+            else:
+                out.append(line)
+                line = word
+        out.append(line)
+    return out
+
+
+def moved(ops, dx, dy):
+    """the same, somewhere else"""
+    out = []
+    for op in ops:
+        n = 6 if op[0] == "i" else 1
+        out.append(op if op[0] == "u" else op[:n] + (op[n] + dx, op[n + 1] + dy) + op[n + 2:])
+    return out
+
+
+def flat(ops):
+    """without sheets: what is on them lies there itself"""
+    out = []
+    for op in ops:
+        out += moved(op[7], op[1] - op[5], op[2] - op[6]) if op[0] == "s" else [op]
+    return out
+
+
+class Canvas:
+    """ops: ("r", x, y, w, h, colour, notch), ("t", x, y, text, size, bold, colour), ("c", x, y, w, h) clip,
+    ("u",) unclip, ("g", x, y, w, h, top colour, bottom colour, notch),
+    ("i", image, sx, sy, sw, sh, x, y, w, h, 1 to smooth it),
+    ("s", x, y, w, h, x0, y0, ops) a sheet: ops for a box at x0, y0, drawn once and laid down at x, y
+    hits: what a touch or the d-pad can reach"""
+    def __init__(self, focus=None, pressed=None):
+        self.ops, self.hits, self.areas, self.pans = [], [], [], []
+        self.longs = []             # what a finger held still does: (box, fn(x, y))
+        self.focus, self.pressed = focus, pressed
+        self.tops = []              # what moves on top of it all: (clip, theme, fn(canvas), whether it goes by shift)
+        self.shift = 0, 0           # how far the sheet has slid
+        self.short = False          # whether that is further than it reaches
+        self.clip_box = None
+        self.th = BOTH
+
+    def rect(self, x, y, w, h, color, notch=0):
+        """color: the plain grays turn into the theme's; a pair of colours runs from the top to the bottom"""
+        if w > 0 and h > 0:
+            if isinstance(color, tuple):
+                self.ops.append(("g", x, y, w, h) + color + (notch,))
+            else:
+                self.ops.append(("r", x, y, w, h, self.th.plain.get(color, color), notch))
+
+    def plate(self, x, y, w, h, fill=None, edge=None):
+        """a button's or a row's box: rounded and lined for Hyrule, cut and bracketed for Zebes"""
+        th = self.th
+        fill, edge = fill or th.raised, edge or th.line
+        n = min(6 if th is not METROID else 9, h / 4)
+        self.rect(x, y, w, h, edge, n)
+        self.rect(x + 2, y + 2, w - 4, h - 4, fill, max(0, n - 1))
+        if edge == th.line and h > 30:
+            if th is METROID:
+                self.rect(x + n, y, 16, 2, th.edge)
+                self.rect(x + w - n - 16, y + h - 2, 16, 2, th.edge)
+            else:
+                self.rect(x + n, y + 2, w - 2 * n, 1, th.edge)
+
+    def frame(self, x, y, w, h, title="", right="", emblem=False):
+        """a window of the game's menu, with its name in the frame; what is in it starts 26 below with a title"""
+        th = self.th
+        n = 6 if th is not METROID else 12
+        self.rect(x, y, w, h, BLACK, n)
+        self.rect(x + 1, y + 1, w - 2, h - 2, th.edge, n)
+        self.rect(x + 3, y + 3, w - 6, h - 6, BLACK, n - 1)
+        self.rect(x + 4, y + 4, w - 8, h - 8, th.panel, n - 1)
+        if th is METROID:
+            for a, b in ((x + 1, y + h // 2 - 9), (x + w - 5, y + h // 2 - 9)):
+                self.rect(a, b, 4, 18, th.lit)
+        elif h > 60:
+            for a in (x + 6, x + w - 11):
+                for b in (y + 6, y + h - 11):
+                    self.rect(a, b, 5, 5, GOLD, 2)
+        if title:
+            self.rect(x + 14, y + 25, w - 28, 1, th.line)
+            at = x + 16
+            if emblem:
+                self.image("em." + (th.name or "z"), (0, 0, 22, 20), at, y + 4, 22, 20)
+                at += 28
+            self.menu(at, y + 6, title, th.tint)
+            if right:
+                self.mid(x + w - 18, y + 4, 21, right, 14, DIM, 1, "r")
+
+    def menu(self, x, y, s, tint="g", align="l", room=None):
+        """a line in the menu's own letters, 18 high; ordinary ones where it lacks some or they don't fit"""
+        s = str(s).upper()
+        w = menu_width(s)
+        if w is None or room is not None and w > room:
+            self.text(x, y - 1, s if w else s.title(), 16, {"k": BLACK, "d": FAINT, "r": RED}.get(tint, INK), 1, align,
+                      room)
+            return
+        x = round(x - (w / 2 if align == "c" else w if align == "r" else 0))
+        row = _L["tints"].index(tint) * 18
+        for ch in s:
+            if ch == " ":
+                x += 10
+                continue
+            at, cw = _L["at"][ch]
+            self.image("letters", (at, row, cw + 2, 18), x, y, cw + 2, 18)
+            x += cw
+
+    def text(self, x, y, s, size=17, color=INK, bold=0, align="l", room=None):
+        """y: the top of the line; align l, c, r about x"""
+        s = "".join(c if c >= " " else " " for c in str(s))
+        if room is not None:
+            s = fit(s, size, bold, room)
+        if not s:
+            return
+        if align != "l":
+            w = width(s, size, bold)
+            x -= w / 2 if align == "c" else w
+        self.ops.append(("t", round(x, 1), round(y, 1), s, size, bold, self.th.plain.get(color, color)))
+
+    def mid(self, x, y, h, s, size=17, color=INK, bold=0, align="l", room=None):
+        """a line centred on the height h"""
+        self.text(x, y + (h - size * LINE_H) / 2, s, size, color, bold, align, room)
+
+    def para(self, x, y, room, s, size=17, color=DIM, bold=0, align="l", gap=1.35):
+        for line in wrap(s, size, bold, room):
+            self.text(x, y, line, size, color, bold, align)
+            y += size * gap
+        return y
+
+    def image(self, name, src, x, y, w, h, smooth=False):
+        self.ops.append(("i", name) + tuple(src) + (x, y, w, h, int(smooth)))
+
+    def glyph(self, name, x, y, w, h, color=INK):
+        """one of the icons, in the middle of the box"""
+        s = glyph(name, color)
+        self.image("glyphs", s, x + (w - s[2]) // 2, y + (h - s[3]) // 2, s[2], s[3])
+
+    def tool(self, key, x, y, w, h, icon, fn=None, hold=None, on=False, off=False, lit=False):
+        """a button with an icon; lit: looks pressed, for a hotkey"""
+        fill, ink = (self.th.lit, BLACK) if on else (PANEL, FAINT) if off else (None, INK)
+        if (self.pressed == key or lit) and not off:
+            fill, ink = INK, BLACK
+        self.plate(x, y, w, h, fill, fill if ink == BLACK else None)
+        self.glyph(icon, x, y, w, h, ink)
+        if not off:
+            self.hit(key, x, y, w, h, fn, hold)
+            self.ring(key, x, y, w, h)
+
+    def pan(self, x, y, w, h, start):
+        """start() as a finger goes down here -> move(dx, dy), as it is dragged"""
+        self.pans.append(((x, y, w, h), start))
+
+    def long(self, x, y, w, h, fn):
+        """fn(x, y) once a finger is held still here"""
+        self.longs.append(((x, y, w, h), fn))
+
+    def clip(self, x, y, w, h):
+        self.clip_box = (x, y, w, h)
+        self.ops.append(("c", x, y, w, h))
+
+    def on_top(self, fn):
+        """fn(canvas) draws something that moves, over everything else and in the clip that holds now; it is asked
+        again for each step, while the rest stays"""
+        self.tops.append((self.clip_box, self.th, fn, False))
+
+    def sheet(self, x, y, w, h, more, draw):
+        """a picture that slides behind a window. draw(canvas) makes it once, larger by more on each side; from then on
+        only self.shift changes, and what is touched or drawn on top of it goes along"""
+        c = Canvas(None, self.pressed)
+        c.th, window = self.th, (x, y, w, h)
+        c.clip_box = box = x - more, y - more, w + 2 * more, h + 2 * more
+        draw(c)
+        ops = tuple(c.ops)
+        self.tops.append((window, self.th, lambda o: o.ops.append(
+            ("s", box[0] + self.shift[0], box[1] + self.shift[1]) + box[2:] + box[:2] + (ops,)), False))
+        self.tops += [(window, th, fn, True) for _, th, fn, _ in c.tops]
+        self.hits += [dict(h, clip=window, slides=True) for h in c.hits]
+
+    def box(self, hit):
+        """where a hit is now"""
+        x, y, w, h = hit["box"]
+        return (x + self.shift[0], y + self.shift[1], w, h) if hit.get("slides") else (x, y, w, h)
+
+    def over(self):
+        """-> the ops of all that, as it is now"""
+        c = Canvas()
+        for clip, c.th, fn, slides in self.tops:
+            if clip:
+                c.clip(*clip)
+            if slides:
+                part = Canvas()
+                part.th = c.th
+                fn(part)
+                c.ops += moved(part.ops, *self.shift)
+            else:
+                fn(c)
+            if clip:
+                c.unclip()
+        return c.ops
+
+    def unclip(self):
+        self.clip_box = None
+        self.ops.append(("u",))
+
+    def hit(self, key, x, y, w, h, fn, hold=None, near=False):
+        """fn() on release; hold(down) instead, for a button that acts while it is held. near: one of many that
+        may lie over each other, the closest is meant"""
+        self.hits.append({"key": key, "box": (x, y, w, h), "fn": fn, "hold": hold, "clip": self.clip_box,
+                          "near": near})
+
+    def ring(self, key, x, y, w, h):
+        if self.focus == key:
+            for a in ((x, y, w, 3), (x, y + h - 3, w, 3), (x, y, 3, h), (x + w - 3, y, 3, h)):
+                self.rect(*a, GOLD)
+
+    def button(self, key, x, y, w, h, label, fn=None, hold=None, kind="plain", sub="", on=False, off=False, size=17,
+               menu=False, emblem=None):
+        """menu: in the menu's letters; emblem: a picture at its left; kind: plain, main (the one
+        thing to do here), danger; on: a switch that is on; off: can't be used now"""
+        fill, ink = {"plain": (None, INK), "main": (("#FFE48A", "#DB9A22"), BLACK), "danger": (None, RED)}[kind]
+        edge, main = None, kind == "main" and not off and not on and self.pressed != key
+        if on:
+            fill, ink, edge = self.th.lit, BLACK, self.th.lit
+        if off:
+            fill, ink, edge = PANEL, FAINT, None
+        if self.pressed == key and not off:
+            fill, ink, edge = INK, BLACK, INK
+        self.plate(x, y, w, h, fill, edge)
+        if main:                            # gold: a white line and a dark one around it, thicker once the pad is on it
+            n = 5 if self.focus == key else 2
+            for i, color in ((0, INK), (n, "#3B1D00"), (n + 3, fill)):
+                self.rect(x + i, y + i, w - 2 * i, h - 2 * i, color, max(1, 6 - i))
+        mid, room = x + w / 2, w - 12
+        if emblem:
+            self.image(emblem, (0, 0, 22, 20), x + 14, y + (h - 40) // 2, 44, 40)
+            mid, room = mid + 26, room - 56
+        tall = 18 if menu else size * LINE_H
+        top = y + (h - tall - (14 * LINE_H + 3 if sub else 0)) / 2
+        if menu:
+            self.menu(mid, round(top), label, {BLACK: "k", FAINT: "d", RED: "r"}.get(ink, self.th.tint), "c", room)
+        else:
+            self.text(mid, top, label, size, ink, 1, "c", room)
+        if sub:
+            self.text(mid, top + tall + 3, sub, 14, ink if ink == BLACK else DIM, 0, "c", room)
+        if not off:
+            self.hit(key, x, y, w, h, fn, hold)
+            if not main:
+                self.ring(key, x, y, w, h)
+
+    def row(self, key, x, y, w, h, title, value="", fn=None, sub="", color=None, mark=None, off=False):
+        """a line of a list: a title, what it is set to, a smaller second line, a colour mark at its left"""
+        fill, ink, dim = PANEL, INK, DIM
+        if self.pressed == key:
+            fill, ink, dim = INK, BLACK, BLACK
+        self.plate(x, y, w, h - 4, self.th.panel if fill == PANEL else fill, None if fill == PANEL else fill)
+        if mark:
+            self.rect(x + 2, y + 6, 5, h - 16, mark)
+        left, right = x + 16, x + w - 14
+        vw = min(width(value, 16, 0), w * 0.55) if value else 0
+        room = right - left - (vw + 14 if value else 0)
+        if sub:
+            top = y + (h - 4 - 17 * LINE_H - 15 * LINE_H) / 2
+            self.text(left, top, title, 17, FAINT if off else ink, 1, "l", room)
+            self.text(left, top + 17 * LINE_H, sub, 15, dim, 0, "l", room)
+        else:
+            self.mid(left, y, h - 4, title, 17, FAINT if off else ink, 0, "l", room)
+        if value:
+            self.mid(right, y, h - 4, value, 16, color if color and fill == PANEL else dim, 0, "r", w * 0.55)
+        if fn and not off:
+            self.hit(key, x, y, w, h - 4, fn)
+            self.ring(key, x, y, w, h - 4)
+
+    def chip(self, key, x, y, w, h, label, on, size=16, bar=True):
+        """one of a few to choose from; bar: a line under the one that is on"""
+        down = self.pressed == key
+        self.plate(x, y, w, h, INK if down else self.th.raised if on else self.th.panel, INK if down else
+                   self.th.edge if on else None)
+        if on and bar and not down:
+            self.rect(x + 8, y + h - 5, w - 16, 3, self.th.lit)
+        self.mid(x + w / 2, y, h, label, size, BLACK if down else INK if on else DIM, int(on), "c", w - 12)
+
+    def segments(self, key, x, y, w, h, names, current, pick):
+        each = w / len(names)
+        for i, n in enumerate(names):
+            k, on = "%s:%d" % (key, i), i == current
+            bx = x + i * each
+            self.chip(k, bx, y, each - 4, h, n, on)
+            self.hit(k, bx, y, each - 4, h, lambda i=i: pick(i))
+            self.ring(k, bx, y, each - 4, h)
+
+
+# ---- the menu's letters and pictures ----------------------------------------
+
+with open(os.path.join(HERE, "data", "letters.json"), encoding="utf-8") as _f:
+    _L = json.load(_f)
+
+
+def menu_width(s):
+    """None: it can't be written with them"""
+    if any(ch != " " and ch not in _L["at"] for ch in s):
+        return None
+    return sum(10 if ch == " " else _L["at"][ch][1] for ch in s)
+
+
+# ---- icons -----------------------------------------------------------------
+
+with open(os.path.join(HERE, "data", "glyphs.json"), encoding="utf-8") as _f:
+    _G = json.load(_f)
+PHASES, RINGS = _G["phases"], _G["rings"]
+BLUE = "#4DB0F5"
+_TINTS = [INK, BLACK, FAINT, BLUE]
+
+
+def glyph(name, color=INK):
+    """where it is on the sheet, in this colour"""
+    x, y, w, h = _G["icons"][name]
+    return x, y + _G["tint"] * (_TINTS.index(color) if y < _G["tint"] else len(_TINTS) - 1), w, h
+
+
+def glyph_sheet():
+    with open(os.path.join(HERE, "data", "glyphs.png"), "rb") as f:
+        w, h, px = read_png(f.read())
+    n = w * _G["tint"]
+    out = b""
+    for c in _TINTS:
+        row = bytearray(px[:n * 4])
+        for k in range(3):
+            row[k::4] = bytes([int(c[1 + 2 * k:3 + 2 * k], 16)]) * n
+        out += row
+    out += px[n * 4:]
+    return w, len(out) // w // 4, bytes(out)
+
+
+# ---- PNG, for samus.link's sprite sheets -----------------------------------
+
+def read_png(data):
+    """8-bit RGBA or RGB, not interlaced -> (width, height, RGBA bytes)"""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    at, body, size = 8, b"", None
+    while at + 8 <= len(data):
+        n, kind = struct.unpack_from(">I4s", data, at)
+        part = data[at + 8:at + 8 + n]
+        if kind == b"IHDR":
+            w, h, depth, color, _, _, lace = struct.unpack(">IIBBBBB", part)
+            if depth != 8 or color not in (2, 6) or lace or w * h > 4000000:
+                raise ValueError("a kind of PNG not read here")
+            size = w, h, 4 if color == 6 else 3
+        elif kind == b"IDAT":
+            body += part
+        at += 12 + n
+    w, h, bpp = size
+    raw, stride = zlib.decompress(body), w * bpp
+    prev, out = bytearray(stride), bytearray()
+    for y in range(h):
+        f = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        if f == 1:
+            for i in range(bpp, stride):
+                line[i] = line[i] + line[i - bpp] & 255
+        elif f == 2:
+            for i in range(stride):
+                line[i] = line[i] + prev[i] & 255
+        elif f == 3:
+            for i in range(stride):
+                line[i] = line[i] + ((line[i - bpp] if i >= bpp else 0) + prev[i] >> 1) & 255
+        elif f == 4:
+            for i in range(stride):
+                a, b, c = (line[i - bpp], prev[i], prev[i - bpp]) if i >= bpp else (0, prev[i], 0)
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c) & 255
+        if bpp == 3:
+            wide = bytearray(b"\xff" * (w * 4))
+            for k in range(3):
+                wide[k::4] = line[k::3]
+            out += wide
+        else:
+            out += line
+        prev = line
+    return w, h, bytes(out)

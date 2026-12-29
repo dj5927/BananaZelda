@@ -1,0 +1,945 @@
+"""The live map of the Play tab: the two worlds, Super Metroid's areas, the dungeons and caves, what is still
+to be found in them, and the player. Atlas has the pictures (mapmaker.py makes them), MapView what is shown."""
+import collections
+import math
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+
+from . import game, icons, mapmaker, players, ui, where
+from .mapmaker import MARKS, PLACES
+from .ui import BG, BLACK, DIM, GOLD, INK, PANEL, RAISED
+
+DARK = "#05080D"                                # behind the Metroid maps; the Zelda ones lie on the screen's own
+AREAS = ("Crateria", "Brinstar", "Norfair", "Wrecked Ship", "Maridia", "Tourian")
+BOUNDS = ((5, 0, 58, 22), (4, 0, 58, 21), (1, 1, 38, 19), (9, 9, 23, 21), (8, 0, 44, 22), (13, 9, 22, 22))
+SHOWS = (("Unopened", "All chests", "Chests off", "Reachable"),
+         ("Not taken", "All items", "Items off", "Reachable"))
+CAN = 3                                         # the last of these: what the player can get now
+NOW, SOON = "#3DF0FF", "#FF9A3D"                # its colours: now, and once a boss is beaten
+# what a pinned spot can wait for, by the icons' names, for each game
+PINS = (("flag", "hammer", "hookshot", "glove1", "glove2", "boots", "flippers", "mirror", "pearl", "lamp", "firerod",
+         "icerod", "bow", "sword2", "cape", "somaria", "book", "flute", "shovel", "powder", "bottle", "bombos",
+         "ether", "quake", "mushroom", "crystals", "pendants", "byrna"),
+        ("flag", "morph", "bombs", "pb", "missile", "super", "hijump", "speed", "space", "grapple", "screw", "varia",
+         "gravity", "spring", "ice", "wave", "plasma", "charge", "xray", "etank", "flute", "glove1", "glove2", "lamp",
+         "kraid", "phantoon", "draygon", "ridley"))
+_TILES = {n: (t[0], i + 1, t) for t in game.TRACKER
+          for i, n in enumerate([t[2]] if isinstance(t[2], str) else t[2])}
+DUNGEONS = ("Hyrule Castle", "Castle Tower", "Eastern Palace", "Desert Palace", "Tower of Hera", "Palace of Darkness",
+            "Swamp Palace", "Skull Woods", "Thieves' Town", "Ice Palace", "Misery Mire", "Turtle Rock",
+            "Ganon's Tower")
+# the clouds around the two worlds; nothing else there has these colours
+CLOUDS = {bytes.fromhex(c + "ff") for c in ("efefff", "dee7f7", "d6deef", "ced6e7", "bdcede",
+                                            "e7d6d6", "decec6", "d6c6bd", "cebdb5", "c6b5a5")}
+# where one game leads into the other: (in A Link to the Past, world, x, y), (in Super Metroid, area, x, y). From the
+# table in the combined ROM; samus.link/information names the same four
+WARPS = ((("Fortune Teller at Lake Hylia", 0, 166, 205), ("Crateria Map Room", 0, 23, 8)),
+         (("Back of Old Man Cave", 0, 137, 41), ("Norfair Map Room", 2, 9, 5)),
+         (("Dark World Ice Rod Cave, right", 1, 234, 197), ("Maridia Missile Refill", 4, 38, 9)),
+         (("Misery Mire, right shed", 1, 28, 205), ("Golden Torizo Energy Refill", 2, 21, 16)))
+HOUSES = {"Blind's Hideout", "Sick Kid", "Kakariko Tavern", "Potion Shop", "Sahasrahla's Hut", "Chest Game",
+          "C-Shaped House", "Brewery", "Library", "Link's House", "Chicken House", "Mire Shed", "Floodgate Chest"}
+JUMPS = {"z": 8, "in": 14, "s": 2.5}            # further than this at once: a door or a warp, not a walk
+MORE = 128                  # pixels of a zoomed map that are drawn beyond each side, for it to slide
+KEEP = 24 << 20             # bytes of pictures kept in memory
+
+
+def ids_of(area):
+    return [i for q in PLACES["s"] if q[0] == area for i in q[4]]
+
+
+def ids_in(place):
+    return [i for f in where.floors(place) for q in f["i"] for i in q[3]]
+
+
+def pin_name(what, short=False):
+    """short: as it stands under an icon"""
+    if what == "flag":
+        return "Come back" if short else "come back later"
+    if what not in _TILES:
+        return dict(game.BOSSES)[what]
+    key, n, t = _TILES[what]
+    if short:
+        return {"glove1": "Glove", "glove2": "Mitt", "sword2": "Sword 2"}.get(what, t[1])
+    return game.tile_name(t, n) if t[3] else game.LONG.get(key, t[1])
+
+
+def flag(c, x, y, k=1):
+    """a little one about there, k times as large"""
+    for a, b, w, h, color in ((-6, -8, 4, 17, BLACK), (-3, -8, 11, 10, BLACK), (-5, -7, 2, 15, INK),
+                              (-3, -7, 9, 8, "#FF5A5A"), (4, -5, 2, 4, BLACK)):
+        c.rect(x + a * k, y + b * k, w * k, h * k, color)
+
+
+class Atlas:
+    """The map maker, and the pictures it made"""
+    def __init__(self, app):
+        self.app = app
+        self.folder = mapmaker.folder(app.store.folder)
+        self.proc = None
+        self.ready = self.world = self.menus = False
+        self.error = ""
+        self.asked, self.bad = set(), set()
+        self.loading = set()
+        self.kept = collections.OrderedDict()       # name -> its size in memory
+        self.jobs = queue.Queue()
+        self.started = 0
+
+    def start(self):
+        roms = self.app.store.roms
+        if self.proc or self.started >= 3 or "z3" not in roms or "sm" not in roms:
+            return
+        self.started += 1
+        args = [str(x or "") for k in ("z3", "sm") for x in (list(roms[k]) + [""])[:2]]
+        root = os.path.dirname(ui.HERE)
+        try:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-m", "smz3.mapmaker", self.folder] + args, cwd=root, stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE)
+        except OSError as e:
+            self.error = str(e)
+            return
+        threading.Thread(target=self._listen, args=(self.proc,), daemon=True).start()
+        if self.started == 1:
+            threading.Thread(target=self._load, daemon=True).start()
+
+    def _listen(self, proc):
+        for line in iter(proc.stdout.readline, b""):
+            word = line.split()
+            if word[:1] == [b"world"]:
+                self.ready, self.error = True, ""
+                if not self.world:
+                    self.jobs.put(None)
+            elif word[:1] == [b"menus"] and not self.menus:
+                self.jobs.put("menus")
+            elif word[:1] == [b"failed"] and len(word) > 1:
+                self.bad.add(int(word[1], 16))
+            self.app.changed()
+        proc.wait()
+        proc.stdout.close()
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        self.app.post(lambda: self._ended(proc))
+
+    def _ended(self, proc):
+        if self.proc is proc:           # (not stopped by us: a file it couldn't read or write, say)
+            self.proc = None
+            self.asked.clear()
+            self.start()
+            if not self.proc:
+                self.error = "The maps can't be drawn"
+
+    def stop(self):
+        proc, self.proc = self.proc, None
+        self.jobs.put(0)
+        if proc:
+            proc.terminate()
+
+    def want(self, room):
+        """this one next"""
+        if self.proc and room not in self.asked and room not in self.bad:
+            self.asked.add(room)
+            try:
+                self.proc.stdin.write(b"%x\n" % room)
+                self.proc.stdin.flush()
+            except (OSError, ValueError):
+                pass
+
+    def room(self, room, size, cave=None):
+        """The name of a room's picture, or None while it isn't there. cave: only these tiles of it"""
+        name = "m%x.%d" % (room, size) + (".%d.%d" % min(cave) if cave else "")
+        if name in self.kept:
+            self.kept.move_to_end(name)
+            return name
+        if name not in self.loading:
+            path = mapmaker.room_file(self.folder, room, size == mapmaker.SIZES[0])
+            if os.path.exists(path):
+                self.loading.add(name)
+                self.jobs.put((name, path, size, cave))
+            else:
+                self.start()
+                self.want(room)
+        return None
+
+    def _load(self):
+        while True:
+            job = self.jobs.get()
+            if job == 0:
+                return
+            try:
+                if job is None:
+                    d = mapmaker.unpack(self._read(os.path.join(self.folder, "world")))
+                    for n in ("z0", "z1"):
+                        d[n] = d[n][:2] + (cloudless(d[n][2]),)
+                    self.app.post(lambda d=d: self._world(d))
+                    continue
+                if job == "menus":
+                    d = mapmaker.unpack(self._read(os.path.join(self.folder, mapmaker.MENUS)))
+                    self.app.post(lambda d=d: self._menus(d))
+                    continue
+                name, path, size, cave = job
+                w, h, px = mapmaker.unpack(self._read(path))[str(size)]
+                if cave:
+                    px = only(px, size, cave)
+                self.app.post(lambda n=name, w=w, h=h, px=px: self._have(n, w, h, px))
+            except Exception:           # a file cut short: made again the next time
+                self.app.post(lambda j=job: self._broken(j))
+
+    def _broken(self, job):
+        try:
+            path = job[1] if isinstance(job, tuple) else os.path.join(self.folder, mapmaker.MENUS if job else "world")
+            os.unlink(path)
+        except OSError:
+            pass
+        if isinstance(job, tuple):
+            self.asked.clear()
+            self.loading.discard(job[0])
+        elif self.proc:
+            self.proc.terminate()       # (it only makes these as it starts)
+
+    @staticmethod
+    def _read(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def _world(self, d):
+        for n, p in d.items():
+            self.app.backend.image("map." + n, *p, bottom=True)
+        self.world = True
+
+    def _menus(self, d):
+        for n in ("z", "s", "bits"):
+            self.app.backend.image("menu." + n, *d[n], bottom=True)
+        self.menus = True
+
+    def _have(self, name, w, h, px):
+        self.app.backend.image(name, w, h, px, bottom=True)
+        self.loading.discard(name)
+        self.kept[name] = len(px)
+        while sum(self.kept.values()) > KEEP:
+            self.app.backend.drop(self.kept.popitem(last=False)[0])
+
+
+def cloudless(px):
+    """a world's picture with the clouds clear"""
+    return b"".join(bytes(4) if px[i:i + 4] in CLOUDS else px[i:i + 4] for i in range(0, len(px), 4))
+
+
+def only(px, size, tiles):
+    """a room's picture with everything but these tiles clear"""
+    n, out = size // 64, bytearray(len(px))
+    for y in range(64):
+        x = 0
+        while x < 64:
+            if (x, y) not in tiles:
+                x += 1
+                continue
+            a = x
+            while x < 64 and (x, y) in tiles:
+                x += 1
+            for j in range(y * n, y * n + n):
+                k = j * size * 4
+                out[k + a * n * 4:k + x * n * 4] = px[k + a * n * 4:k + x * n * 4]
+    return bytes(out)
+
+
+class MapView:
+    def __init__(self, app, room):
+        self.app, self.room = app, room
+        self.view, self.world, self.area = "z", 0, 0
+        self.inside, self.floor = None, 0           # a place of where.floors, and which of them
+        self.follow = True
+        self.cam = None                             # what is in the middle, once dragged there
+        self.loads = 0                              # states loaded, when last looked at
+        self.stood = None                           # me(), when last looked at
+        self.was = None                             # the map the player was on
+        self.middle, self.per = (0, 0), (1, 1)
+        self.done = set()
+        self.picking, self.group = False, 0         # the list of places is open, and which of them
+        self.treasure = lambda ids, name: ""        # what is there, if the player wants to know
+        self.chosen = None                          # the mark last tapped: its ids, or a warp's name
+        self.target = None                          # a place chosen there: (world, x, y, name)
+        self.told = None                            # what that was, for spot's words: (name, ids, sm)
+        self.trail = collections.deque(maxlen=16)   # where the player was seen: [time, me()]
+        self.late, self.now, self.gap = 0.1, 0, 0.08        # how long ago the picture is of; now; the time between two
+        self.at = None                              # where they are drawn
+        self.drawn = None                           # what the zoomed map was drawn around: (which, x, y)
+        self.off = 0, 0                             # how far it has slid since, on the panel
+
+    # -- the player ------------------------------------------------------
+
+    def me(self):
+        """-> which map the player is on, and where on it: (("z", world) | ("in", place, floor) | ("s", area),
+        x, y), or None"""
+        p = self.room.where
+        if not p:
+            return None
+        if p["g"] == "s":
+            return ("s", p["a"]), p["x"], p["y"]
+        if "room" in p:
+            place, floor, x, y = where.find(p)
+            return ("in", place, floor), x, y
+        return ("z", p["w"]), p["x"], p["y"]
+
+    def glide(self):
+        """me() a moment ago, in between the places where the game was asked: that is a smooth walk however unevenly
+        the answers come. The moment is a little longer than the time from one to the next"""
+        me, now, trail = self.me(), self.app.now, self.trail
+        if not me:
+            trail.clear()
+            self.at = None
+            return None
+        last = trail[-1] if trail else None
+        seen = self.room.where_at or now
+        if last and me != last[1]:
+            (key, x0, y0), (new, x, y) = last[1], me
+            if key != new or max(abs(x - x0), abs(y - y0)) > JUMPS[key[0]]:
+                trail.clear()                       # there at once
+            elif seen - last[0] > 0.25:
+                last[0] = seen - self.gap           # (they stood there, or the map didn't show)
+            seen = max(seen, last[0] + 0.001)
+        if not trail or me != trail[-1][1]:
+            trail.append([seen, me])
+        elif seen > last[0]:
+            if len(trail) > 1 and trail[-2][1] == me:
+                last[0] = seen
+            else:
+                trail.append([seen, me])
+        if last and 0 < seen - last[0] < 0.25:
+            self.gap = max(seen - last[0], self.gap * 0.98)
+        step = min(0.1, now - self.now) * 0.2       # (a change of it is a change of pace: a slight one)
+        self.late += max(-step, min(step, min(0.2, self.gap + 0.03) - self.late))
+        self.now, then = now, now - self.late
+        while len(trail) > 1 and trail[1][0] <= then:
+            trail.popleft()
+        t0, (key, x, y) = trail[0]
+        if len(trail) > 1 and then > t0:
+            t1, (_, x1, y1) = trail[1]
+            k = (then - t0) / (t1 - t0)
+            x, y = x + (x1 - x) * k, y + (y1 - y) * k
+        self.at = key, x, y
+        return self.at
+
+    def outdoors(self):
+        """where to stand on the world's map while indoors: the way in, or the place itself"""
+        p = self.room.where
+        if not p or p["g"] == "s":
+            return None
+        p = self.room.outdoors or p
+        if "w" in p:
+            return p["w"], p["x"], p["y"]
+        name = where.find(p)[0]
+        return next(((w, x, y) for w, x, y, _, _, n in PLACES["z"] if n == name), None)
+
+    def track(self):
+        """back to the player, and on with them"""
+        self.follow, self.cam, self.picking, self.chosen = True, None, False, None
+        self._go()
+
+    def _go(self):
+        me = self.me()
+        if not me:
+            return
+        kind, self.target = me[0][0], None
+        self.view = "s" if kind == "s" else "z"
+        self.inside = None
+        if kind == "s":
+            self.area = me[0][1]
+        elif kind == "z":
+            self.world = me[0][1]
+        else:
+            self.inside, self.floor = me[0][1:]
+
+    def look(self):
+        """the player of the panel looks elsewhere"""
+        self.follow, self.cam, self.target = False, None, None
+        if self.app.note_text == "Following you":
+            self.app.note_text = ""
+
+    def update(self):
+        """-> whether the map now shows something else"""
+        me, was = self.me(), (self.view, self.world, self.area, self.inside, self.floor)
+        here, emu = me and me[0][:2], self.room.emu
+        loaded = emu is not None and emu.loads != self.loads
+        if loaded:                          # they are somewhere else, maybe on the same map
+            self.loads = emu.loads
+            self.trail.clear()
+            self.track()
+        if here and here != self.was:       # somewhere new: the map goes there too
+            self.was, self.follow, self.cam, self.chosen = here, True, None, None
+        if self.follow:
+            self._go()
+        old, self.stood = self.stood, me
+        return was != (self.view, self.world, self.area, self.inside, self.floor) or \
+            (old and old[0]) != (me and me[0]) or loaded
+
+    # -- what is tapped ----------------------------------------------------
+
+    def open(self, place):
+        me = self.me()
+        self.look()
+        self.chosen = None
+        self.view, self.inside, self.picking = "z", place, False
+        self.floor = me[0][2] if me and me[0][:2] == ("in", place) else PLACES["start"].get(place, 0)
+
+    def game(self, view):
+        if view == self.view == "z":
+            self.inside = None
+        self.view, self.picking, self.chosen = view, False, None
+        self.look()
+
+    def pick_area(self, i):
+        self.area, self.chosen, self.picking = i, None, False
+        self.look()
+
+    def leave(self):
+        o, me, place = self.outdoors(), self.me(), self.inside
+        self.inside, self.picking, self.chosen = None, False, None
+        self.look()
+        z = next((z for z in PLACES["z"] if z[5] == place), None)
+        if z and not (me and me[0][:2] == ("in", place)):
+            self.show(z)            # (where it is that was looked into)
+        elif o:
+            self.world = o[0]
+
+    # -- the list of places ------------------------------------------------
+
+    def turn_places(self):
+        self.picking = not self.picking
+        self.app.dirty = True
+
+    def show(self, z):
+        """a place on the world's map"""
+        self.look()
+        self.view, self.inside, self.picking, self.chosen = "z", None, False, None
+        self.world, self.target = z[0], tuple(z[:4])
+        self.cam = [z[1], z[2]]
+
+    def whole(self):
+        self.look()
+        self.inside, self.picking = None, False
+
+    @staticmethod
+    def places(group):
+        """what to choose from: the dungeons, or what else a world has -> [(name, ids, place's row or None)]"""
+        if group == 0:
+            return [(n, ids_in(n), None) for n in DUNGEONS]
+        out = [(z[3], z[4], z) for z in PLACES["z"] if z[0] == group - 1 and z[5] not in DUNGEONS]
+        return sorted(out, key=lambda p: p[0])
+
+    def _places(self, c, top, h):
+        c.frame(12, top, 616, h)
+        c.button("world", 20, top + 7, 122, 34, "World map", self.whole, size=15)
+        for i, n in enumerate(("Dungeons", "Light World", "Dark World")):
+            k, x = "group:%d" % i, 150 + i * 158
+            c.chip(k, x, top + 7, 154, 34, n, i == self.group, 15)
+            c.hit(k, x, top + 7, 154, 34, lambda i=i: self.pick_group(i))
+        all_, me = self.places(self.group), self.me()
+        here = me[0][1] if me and me[0][0] == "in" else None
+        show = self.app.settings["map_show"] == CAN and self.room.reach
+
+        def draw(i, x, y, w):
+            for n, (name, ids, z) in enumerate(all_[i * 3:i * 3 + 3]):
+                wide = w / 3
+                k, bx = "place:" + name, x + n * wide
+                left, can = sum(1 for q in ids if q not in self.done), self.can(ids) if show else 0
+                down = c.pressed == k
+                at = name == here
+                c.plate(bx, y, wide - 5, 38, INK if down else c.th.raised if left else c.th.panel,
+                        INK if down else GOLD if at else None)
+                ink = BLACK if down else INK if left else DIM
+                c.mid(bx + 10, y, 38, name, 14, ink, int(bool(left)), "l", wide - (58 if left else 62))
+                c.mid(bx + wide - 14, y, 38, "%d now" % can if can else "%d left" % left if left else "Done", 12,
+                      ink if down else NOW if can else DIM if show or not left else GOLD, 0, "r")
+                c.hit(k, bx, y, wide - 5, 38, lambda n=name, z=z: self.choose(n, z))
+                c.ring(k, bx, y, wide - 5, 38)
+        self.app.screen.list(c, "places", top + 47, h - 55, (len(all_) + 2) // 3, 42, draw, 20, 604)
+
+    def _areas(self, c, top, h):
+        """Super Metroid's areas, and what is left in each"""
+        c.frame(12, top, 616, h)
+        me, show = self.me(), self.app.settings["map_show"] == CAN and self.room.reach
+        for i, name in enumerate(AREAS):
+            k, x, y = "area:%d" % i, 24 + i % 2 * 299, top + 12 + i // 2 * 81
+            n, left, can = len(ids_of(i)), self.left_of(i), self.can(ids_of(i)) if show else 0
+            down, here = c.pressed == k, me and me[0] == ("s", i)
+            c.plate(x, y, 293, 75, INK if down else c.th.raised if left else c.th.panel,
+                    INK if down else GOLD if here else c.th.lit if i == self.area else None)
+            ink = BLACK if down else INK if left else DIM
+            c.mid(x + 16, y + 9, 28, name, 18, ink, 1)
+            c.mid(x + 16, y + 38, 24, "%d now, %d left" % (can, left) if can else "%d left" % left if left else
+                  "All taken" if n else "No items here", 15,
+                  ink if down else NOW if can else DIM if show or not left else GOLD)
+            if n:
+                c.mid(x + 277, y + 38, 24, "%d of %d taken" % (n - left, n), 14, ink if down else DIM, 0, "r")
+            if here:
+                c.mid(x + 277, y + 9, 28, "You are here", 14, ink if down else GOLD, 1, "r")
+            c.hit(k, x, y, 293, 75, lambda i=i: self.pick_area(i))
+            c.ring(k, x, y, 293, 75)
+
+    def pick_group(self, i):
+        self.group = i
+        self.app.scroll["places"] = 0
+
+    def choose(self, name, z):
+        """a place to go into opens, another shows on its world's map"""
+        if z and not z[5]:
+            self.show(z)
+        else:
+            self.open(z[5] if z else name)
+
+    def _aim(self, c, x, y, left, right, top):
+        """the corners around the place chosen, and its name"""
+        self._corners(c, x, y, 15)
+        x, y, r = round(x), round(y), 18
+        name = self.target[3]
+        w = ui.width(name, 14, 1) + 18
+        a = min(right - w - 2, max(left + 2, x - w / 2))
+        b = y - r - 28 if y - r - 28 > top else y + r + 4
+        c.rect(a, b, w, 24, GOLD, 4)
+        c.rect(a + 2, b + 2, w - 4, 20, BLACK, 3)
+        c.mid(a + w / 2, b, 24, name, 14, INK, 1, "c")
+
+    def _corners(self, c, x, y, r):
+        """four that close in and out about a place"""
+        x, y = round(x), round(y)
+
+        def draw(c):
+            far = round(r + 1.5 + 1.5 * math.sin(self.app.now * 7))
+            for grow, color in ((1, BLACK), (0, GOLD)):
+                for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                    for w, hh in ((10, 3), (3, 10)):
+                        a = x + sx * far - (w if sx > 0 else 0)
+                        b = y + sy * far - (hh if sy > 0 else 0)
+                        c.rect(a - grow, b - grow, w + grow * 2, hh + grow * 2, color)
+            self.app.animate(0.05)
+        c.on_top(draw)
+
+    def pick_floor(self, n):
+        self.floor = n
+        self.look()
+
+    def spot(self, name, ids, place, sm):
+        if place:
+            self.open(place)
+        one = len(ids) == 1 or not place
+        self.target, self.chosen = None, tuple(ids) if one else None
+        self.app.dirty = True
+        self.told = (name, ids, sm) if one else None
+        if not self.say() and not place:
+            self.app.note(self.count(name, ids, sm))
+
+    def say(self):
+        """tells what the treasure tapped last is, where the player wants to know -> whether it did"""
+        name, ids, _ = self.told or ("", (), 0)
+        what = self.treasure(ids, name) if ids and self.chosen == tuple(ids) else ""
+        if what:
+            self.app.note(what, 5)
+        return bool(what)
+
+    def turned(self):
+        """the eye opened or shut: what the status line tells of the treasure tapped last changes with it"""
+        if not self.told or self.chosen != tuple(self.told[1]):
+            if not isinstance(self.chosen, str):
+                self.app.note_text = ""
+        elif not self.say():
+            self.app.note(self.count(*self.told))
+
+    def count(self, name, ids, sm):
+        left, n = len([i for i in ids if i not in self.done]), len(ids)
+        if left and self.app.settings["map_show"] == CAN and self.room.reach:
+            can = self.can(ids)
+            if can:
+                return name + (": %d of the %d left reachable now" % (can, left) if left > 1 else ": reachable now")
+            soon = any(i in self.room.reach[1] for i in ids)
+            return name + (": reachable once you beat a boss" if soon else ": not reachable yet")
+        return name + (": %d of %d %s" % (n - left, n, "taken" if sm else "opened") if n > 1 else
+                       ": " + ("not " if left else "") + ("taken" if sm else "opened"))
+
+    def warp(self, n, side):
+        """from this end of a warp to the other"""
+        name, page, x, y = WARPS[n][1 - side]
+        self.look()
+        self.picking, self.inside, self.chosen, self.cam = False, None, name, [x, y]
+        if side:
+            self.view, self.world = "z", page
+        else:
+            self.view, self.area = "s", page
+        self.app.note("Warp %d: %s\nIts other end: %s" % (n + 1, name, WARPS[n][side][0]), 5)
+
+    def turn_world(self):
+        """the same place in the other world"""
+        cam = list(self.middle)
+        self.look()
+        self.world, self.cam, self.chosen = 1 - self.world, cam, None
+
+    def into(self, world, at):
+        """zooms in on a world, where it was tapped. at: a place on it -> on the panel"""
+        cam, (x0, y0), (x1, y1) = [128, 128], at(0, 0), at(1, 1)
+        if self.app.tapped:
+            x, y = self.app.tapped
+            cam = [min(256, max(0, (x - x0) / (x1 - x0))), min(256, max(0, (y - y0) / (y1 - y0)))]
+        self.look()
+        self.world, self.cam, self.chosen = world, cam, None
+        self.app.set("map_zoom", True)
+
+    def _drag(self):
+        start = self.middle
+
+        def move(dx, dy):
+            if not self.zoom:
+                return
+            if self.follow:
+                self.look()
+                self.app.dirty = True
+            w, h = self.limits
+            self.cam = [min(w, max(0, start[0] - dx / self.per[0])), min(h, max(0, start[1] - dy / self.per[1]))]
+        return move
+
+    @property
+    def zoom(self):
+        return self.app.settings["map_zoom"]
+
+    # -- drawing -----------------------------------------------------------
+
+    def left(self, world=None):
+        return sum(1 for z in PLACES["z"] if world in (None, z[0]) for i in z[4] if i not in self.done)
+
+    def left_of(self, area):
+        return sum(1 for i in ids_of(area) if i not in self.done)
+
+    def left_in(self, place):
+        return sum(1 for i in ids_in(place) if i not in self.done)
+
+    def draw(self, c, top, h):
+        if self.picking:
+            return (self._places if self.view == "z" else self._areas)(c, top, h)
+        a = self.app.atlas
+        if not a.world:
+            a.start()
+            if self.view == "s":
+                c.rect(12, top, 616, h, DARK)
+            c.text(320, top + h / 2 - 12, a.error or "Drawing the maps from your games", 17, DIM, 0, "c")
+            return
+        c.pan(12, top, 616, h, self._drag)
+        self.off = 0, 0
+        if self.view == "s":
+            self._metroid(c, top, h)
+        elif self.inside is not None:
+            self._indoors(c, top, h)
+        else:
+            self._worlds(c, top, h)
+
+    def _map(self, c, key, own, middle, per, limits, box, paint):
+        """a zoomed map in its box, with the player always in the middle; or what it was dragged to, or its own middle.
+        paint(canvas, x, y) draws it around a place -> at(x, y), a place on it -> on the panel"""
+        self.per, self.limits, at = (per, per), limits, []
+        dragged = self.cam and not self.follow
+        follows = own and not dragged
+        eye = tuple(self.cam if dragged else own[1:] if own else middle)
+        far = lambda p: max(abs(p[0] - self.drawn[1]), abs(p[1] - self.drawn[2])) * per
+        if not self.drawn or self.drawn[0] != key or far(eye) > 616:
+            self.drawn = (key,) + eye
+        elif far(eye) > MORE - 24:              # drawn anew, with more of it on the side they are going to
+            lead = MORE * 0.6 / per
+            self.drawn = (key,) + tuple(e + max(-lead, min(lead, e - d)) for e, d in zip(eye, self.drawn[1:]))
+
+        def slide(_):
+            p = self.glide() if follows else None
+            self.middle = tuple(self.cam or eye) if dragged else p[1:] if p and p[0] == own[0] else eye
+            self.off = tuple((a - b) * per for a, b in zip(self.drawn[1:], self.middle))
+            c.shift = tuple(map(round, self.off))
+            c.short = far(self.middle) > MORE - 16
+        c.clip(*box)
+        c.on_top(slide)
+        c.sheet(*box, MORE, lambda s: at.append(paint(s, *self.drawn[1:])))
+        return at[0]
+
+    def _marks(self, c, spots, sm=False, big=False):
+        """spots: (x on the panel, y, name, ids, place)"""
+        at = None
+        show = self.app.settings["map_show"]
+        now, soon = self.room.reach or ((), ())
+        rows = [(all(i in self.done for i in s[3]), s) for s in spots]
+        for closed, (x, y, name, ids, place) in sorted(rows, key=lambda r: (not r[0], r[1][1])):
+            if show == 2 or closed and show in (0, CAN):
+                continue
+            x, y = round(x), round(y)
+            if not self._seen(c, x, y, 18):
+                continue
+            left, color, dim = sum(1 for i in ids if i not in self.done), GOLD, closed
+            if show == CAN:             # what they can get stands out, in a colour of its own
+                can = self.can(ids)
+                color = NOW if can else SOON if any(i in soon for i in ids) else None
+                left, dim = can, not color
+                if color:
+                    r, q = (13, 11) if big else (11, 11) if sm else (9, 8)
+                    c.rect(x - r - 1, y - q - 1, r * 2 + 2, q * 2 + 2, BLACK, 4)
+                    c.rect(x - r, y - q, r * 2, q * 2, color, 4)
+            if dim and not closed and not (place and big):      # something is there, but not for them yet
+                c.rect(x - 5, y - 5, 10, 10, BLACK, 3)
+                c.rect(x - 3, y - 3, 6, 6, "#9AA4AE", 2)
+            elif place:                 # one goes in there
+                kind = "dungeon" if place in DUNGEONS else "house" if place in HOUSES else "cave"
+                s = ui.glyph("%s%d%d" % (kind, not big, dim))
+                c.image("glyphs", s, x - s[2] // 2, y - s[3] // 2, s[2], s[3])
+            else:
+                n = (2 if sm else 0 if big else 4) + (1 if closed else 0)
+                c.image("map.marks", (n * MARKS, 0, MARKS, MARKS), x - 9, y - 9, MARKS, MARKS)
+            if big and left and (place or len(ids) > 1):
+                t, far = str(left), 3 if place else 0
+                w = len(t) * 8 + 7
+                c.rect(x + 13 + far - w, y - 2 + far, w, 15, BG, 3)
+                c.mid(x + 13 + far - w / 2, y - 3 + far, 15, t, 12, color, 1, "c")
+            c.hit("m:" + name, x - 15, y - 15, 30, 30,
+                  lambda n=name, i=ids, p=place: self.spot(n, i, p, sm), near=True)
+            if self.chosen == tuple(ids):
+                at = x, y
+        if at:
+            self._corners(c, *at, 11)
+
+    def can(self, ids):
+        """how many of these they can get now"""
+        now = self.room.reach[0] if self.room.reach else ()
+        return sum(1 for i in ids if i in now and i not in self.done)
+
+    def shown(self):
+        """the treasures on the map that shows"""
+        if self.view == "s":
+            return ids_of(self.area)
+        if self.inside is not None:
+            return ids_in(self.inside)
+        one = self.zoom and not self.picking        # (of the two worlds)
+        return [i for z in PLACES["z"] if not one or z[0] == self.world for i in z[4]]
+
+    def next_show(self):
+        n = {0: CAN, CAN: 1, 1: 2, 2: 0}[self.app.settings["map_show"]]
+        self.app.set("map_show", n)
+        if n == CAN:
+            self.app.note("Blue: reachable now\nOrange: once you beat a boss" if self.room.reach else
+                          "Start the game: then this shows what is reachable", 5)
+
+    # -- pins --------------------------------------------------------------
+
+    def _pins(self, c, key, at):
+        """the player's own on this map. at: a place on it -> on the panel"""
+        have = (self.room.items or {}).get("have", {})
+        big = self.zoom or key[0] == "in"
+        for n, row in enumerate(self.pins):
+            if tuple(row[0]) != key:
+                continue
+            x, y = map(round, at(*row[1:3]))
+            if not self._seen(c, x, y - 14, 20):
+                continue
+            k, what = "pinned:%d" % n, row[3]
+            tile = _TILES.get(what)
+            ready = have.get(tile[0], 0) >= tile[1] if tile else bool(have.get(what))
+            r, color = 13 if big else 10, NOW if ready else "#FF5A5A"
+            top = y - 6 - r * 2
+            c.rect(x - 4, y - 8, 8, 9, BLACK, 2)
+            c.rect(x - r - 1, top - 1, r * 2 + 2, r * 2 + 2, BLACK, 6)
+            c.rect(x - r, top, r * 2, r * 2, color, 5)
+            c.rect(x - 2, y - 7, 4, 6, color, 1)
+            c.rect(x - r + 2, top + 2, r * 2 - 4, r * 2 - 4, BG, 4)
+            if what == "flag":
+                flag(c, x, top + r)
+            else:
+                s = 20 if big else 16
+                c.image("icons", icons.source(what, True), x - s // 2, top + r - s // 2, s, s, True)
+            c.hit(k, x - r - 3, top - 3, r * 2 + 6, r * 2 + 10, lambda row=row: self.app.screen.edit_pin(row),
+                  near=True)
+
+    def _hold(self, c, key, box, at, slides=False):
+        """a finger held still on this map pins the spot"""
+        x0, y0 = at(0, 0)
+        x1, y1 = at(1, 1)
+
+        def held(x, y):
+            dx, dy = self.off if slides else (0, 0)
+            self.app.screen.edit_pin([list(key), round((x - dx - x0) / (x1 - x0), 2),
+                                      round((y - dy - y0) / (y1 - y0), 2), "flag"])
+        c.long(*box, held)
+
+    @property
+    def pins(self):
+        return self.room.g.setdefault("pins", [])
+
+    @staticmethod
+    def _seen(c, x, y, r):
+        """whether some of a mark there shows; r: half its size"""
+        a, b, w, h = c.clip_box
+        return a - r < x < a + w + r and b - r < y < b + h + r
+
+    def _warps(self, c, side, page, at):
+        """the ways into the other game on this world's or area's map; the two ends of one have the same number"""
+        for n, w in enumerate(WARPS):
+            name, on, x, y = w[side]
+            if on != page:
+                continue
+            x, y = map(round, at(x, y))
+            if not self._seen(c, x, y, 15):
+                continue
+            s = ui.glyph("warp_z" if side else "warp_s")
+            c.image("glyphs", s, x - 15, y - 15, 30, 30)
+            c.mid(x, y - 10, 20, str(n + 1), 14, INK, 1, "c")
+            c.hit("warp:%d" % n, x - 17, y - 17, 34, 34, lambda n=n: self.warp(n, side), near=True)
+            if self.chosen == name:
+                self._corners(c, x, y, 17)
+
+    def _me(self, c, at, me, key=None):
+        """the player: Link or Samus in what they wear, in rings that spread. at: a place on the map -> on the panel;
+        key: the map this is, if they are on it and go about there"""
+        sm, zoom, app = self.view == "s", self.zoom, self.app
+        have = (self.room.items or {}).get("have", {})
+        if sm:
+            name, (w, h), k = ("me.s", players.SAMUS, 1) if zoom else ("me.s-", players.SMALLER, 1)
+            row = 2 if have.get("gravity") else 1 if have.get("varia") else 0
+        else:
+            name, (w, h), k, row = "me.z", players.LINK, 2 if zoom else 1, min(2, have.get("mail", 0))
+
+        def draw(c):
+            p = self.glide() if key else me
+            if not p or key and p[0] != key:
+                return
+            x, y = (round(a + b) for a, b in zip(at(*p[-2:]), self.off))
+            s = ui.glyph("ring%d" % (int(app.now * 30 + 0.5) % ui.RINGS) if app.players else
+                         "me%d" % (int(app.now / 0.3) % ui.PHASES))
+            big = s[2] * (3 if zoom and app.players else 2) // 2
+            c.image("glyphs", s, x - big // 2, y - big // 2, big, big)
+            app.animate()
+            if app.players:                     # (they come with the game)
+                c.image(name, (0, row * h, w, h), x - w * k // 2, y - h * k // 2, w * k, h * k)
+        c.on_top(draw)
+
+    def _worlds(self, c, top, h):
+        me = self.glide()
+        walks = me and me[0][0] == "z"
+        own = me[0][1:] + me[1:] if walks else self.outdoors()
+        for i, k in enumerate([self.world] if self.zoom else [0, 1]):
+            x, w, s = (12, 616, 2) if self.zoom else (12 + i * 310, 306, 1)
+            here = own and own[0] == k
+
+            def paint(c, mx=128, my=128, k=k, s=s, x=x, w=w):
+                ox, oy = round(x + w / 2 - (mx + 4) * s), round(top + h / 2 - (my + 4) * s)
+                c.image("map.z%d" % k, (0, 0, 264, 264), ox, oy, 264 * s, 264 * s)
+                at = lambda x, y: (ox + (x + 4) * s, oy + (y + 4) * s)
+                self._marks(c, [at(z[1], z[2]) + tuple(z[3:]) for z in PLACES["z"] if z[0] == k], big=self.zoom)
+                self._warps(c, 0, k, at)
+                self._pins(c, ("z", k), at)
+                if self.target and self.target[0] == k:
+                    self._aim(c, *at(*self.target[1:3]), x, x + w, top)
+                return at
+            if self.zoom:
+                at = self._map(c, ("z", k), here and (me if walks else own), (128, 128), s, (256, 256), (x, top, w, h),
+                               paint)
+            else:
+                c.clip(x, top, w, h)
+                n = len(c.hits)
+                at = paint(c)
+                c.hits.insert(n, {"key": "into:%d" % k, "box": (x, top, w, h), "hold": None, "clip": None, "near": False,
+                                  "fn": lambda k=k, at=at: self.into(k, at)})       # (under all that lies on it)
+                c.ring("into:%d" % k, x, top, w, h)
+            self._hold(c, ("z", k), (x, top, w, h), at, self.zoom)
+            if here:
+                self._me(c, at, me if walks else own, ("z", k) if walks else None)
+            c.unclip()
+
+    def _metroid(self, c, top, h):
+        me = self.glide()
+        own = me if me and me[0] == ("s", self.area) else None
+        x0, y0, x1, y1 = BOUNDS[self.area]
+        s = 3 if self.zoom else math.floor(min(616 / ((x1 - x0 + 1) * 8), h / ((y1 - y0 + 1) * 8), 2.5) * 8) / 8
+        middle = (x0 + x1) / 2, (y0 + y1) / 2
+        c.rect(12, top, 616, h, DARK)
+
+        def paint(c, mx, my):
+            ox, oy = round(320 - (mx + 0.5) * 8 * s), round(top + h / 2 - (my + 0.5) * 8 * s)
+            c.image("map.s%d" % self.area, (0, 0, 512, 256), ox, oy, 512 * s, 256 * s)
+            at = lambda x, y: (ox + (x * 8 + 4) * s, oy + (y * 8 + 4) * s)
+            self._marks(c, [at(q[1], q[2]) + (q[3], q[4], None) for q in PLACES["s"] if q[0] == self.area], True,
+                        self.zoom)
+            self._warps(c, 1, self.area, at)
+            self._pins(c, ("s", self.area), at)
+            return at
+        if self.zoom:
+            at = self._map(c, ("s", self.area), own, middle, 8 * s, (64, 32), (12, top, 616, h), paint)
+        else:
+            c.clip(12, top, 616, h)
+            at = paint(c, *middle)
+        self._hold(c, ("s", self.area), (12, top, 616, h), at, self.zoom)
+        if own:
+            self._me(c, at, own, own[0])
+        c.unclip()
+
+    def _indoors(self, c, top, h):
+        floors = where.floors(self.inside)
+        self.floor = min(self.floor, len(floors) - 1)
+        f, me = floors[self.floor], self.glide()
+        own = me if me and me[0] == ("in", self.inside, self.floor) else None
+        bar = 52 if len(floors) > 1 else 0
+        x, w = 12 + bar, 616 - bar
+        bx, by, bw, bh = f["b"]
+        fit = min((w - 8) / bw, (h - 8) / bh)
+        t = max(6, fit * 1.6) if self.zoom else min(fit, 8)     # pixels a tile
+        side = math.floor(64 * t)
+        t = side / 64
+        size = next((n for n in reversed(mapmaker.SIZES) if n >= side), mapmaker.SIZES[0])
+        cave = where.cells(f) if "c" in f else None
+        middle, missing = (bx + bw / 2, by + bh / 2), []
+
+        def paint(c, mx, my):
+            ox, oy = round(x + w / 2 - mx * t), round(top + h / 2 - my * t)
+            near = sorted(f["r"], key=lambda r: abs(ox + r[0] * side + side / 2 - x - w / 2) +
+                          abs(oy + r[1] * side + side / 2 - top - h / 2), reverse=True)
+            for gx, gy, r in near:          # (the one in the middle is asked for last: it is made first)
+                rx, ry = ox + gx * side, oy + gy * side
+                if not self._seen(c, rx + side / 2, ry + side / 2, side / 2):
+                    continue
+                name = self.app.atlas.room(r, size, cave)
+                if name:
+                    c.image(name, (0, 0, size, size), rx, ry, side, side, size != side)
+                elif x - side < rx < x + w and top - side < ry < top + h:
+                    missing.append(r in self.app.atlas.bad or bool(self.app.atlas.error))
+            at = lambda a, b: (ox + a * t, oy + b * t)
+            self._marks(c, [at(i[0], i[1]) + (i[2], i[3], None) for i in f["i"]], big=True)
+            self._pins(c, ("in", self.inside, self.floor), at)
+            return at
+        if self.zoom:
+            at = self._map(c, ("in", self.inside, self.floor), own, middle, t, (bx + bw, by + bh),
+                           (x, top, w, h), paint)
+        else:
+            c.clip(x, top, w, h)
+            at = paint(c, *middle)
+        self._hold(c, ("in", self.inside, self.floor), (x, top, w, h), at, self.zoom)
+        if own:
+            self._me(c, at, own, own[0])
+        if missing:
+            s = "This place can't be drawn" if all(missing) else "Drawing this place"
+            tw = ui.width(s, 15, 0) + 24
+
+            def say(c):
+                c.rect(x + (w - tw) / 2, top + h - 34, tw, 26, PANEL, 4)
+                c.mid(x + w / 2, top + h - 34, 26, s, 15, DIM, 0, "c")
+            c.on_top(say)
+        c.unclip()
+        if bar:
+            each = min(40, h / len(floors))
+            for i, g in enumerate(floors):
+                y, on = top + h - (i + 1) * each, i == self.floor
+                inside = [n for q in g["i"] for n in q[3]]
+                left = any(n not in self.done for n in inside)
+                can = self.app.settings["map_show"] == CAN and self.can(inside)
+                k = "floor:%d" % i
+                fill = INK if c.pressed == k else c.th.lit if on else RAISED
+                ink = INK if fill == RAISED else BLACK
+                c.plate(12, y + 1, 48, each - 2, None if fill == RAISED else fill, None if fill == RAISED else fill)
+                c.mid(30 if left else 36, y, each, g["l"], 12 if len(g["l"]) > 3 else 14, ink, int(on), "c")
+                if left:
+                    c.rect(49, y + each / 2 - 3, 7, 7, BLACK if fill != RAISED else NOW if can else GOLD, 2)
+                c.hit(k, 12, y, 48, each, lambda i=i: self.pick_floor(i))

@@ -1,0 +1,53 @@
+"""Settings and the player's games, kept in one JSON file on the card."""
+import json
+import os
+import threading
+
+from . import hotkeys
+
+DEFAULTS = {
+    "name": "", "link": "", "samus": "", "heart_color": "red", "heart_beep": "half", "quick_swap": False,
+    "energy_beep": True, "spinjumps": False,
+    "shader": "", "last_shader": "", "ff_speed": 0, "ff_hold": True, "rewind": True, "resume": True, "integer": False,
+    "chat_popups": True, "map_zoom": False, "map_show": 0, "told_pins": False, "last_options": {}}
+
+
+class Store:
+    def __init__(self, folder):
+        self.folder = folder
+        self.path = os.path.join(folder, "companion.json")
+        self.lock = threading.RLock()
+        os.makedirs(folder, exist_ok=True)
+        d = {}
+        for p in (self.path, self.path + ".bak"):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    d = json.load(f)
+                if isinstance(d, dict):
+                    break
+            except (OSError, ValueError):
+                d = {}
+        self.settings = json.loads(json.dumps(DEFAULTS))
+        self.settings.update({k: v for k, v in d.get("settings", {}).items() if k in DEFAULTS})
+        self.hotkeys = {a: list(c) for a, c in hotkeys.DEFAULTS.items()}
+        self.hotkeys.update({a: c for a, c in d.get("hotkeys", {}).items() if a in hotkeys.DEFAULTS})
+        self.roms = d.get("roms", {})
+        self.games = d.get("games", {})     # seed id -> what is known of it
+
+    def save(self):
+        with self.lock:
+            data = json.dumps({"settings": self.settings, "hotkeys": self.hotkeys, "roms": self.roms,
+                               "games": self.games}, indent=1)
+            tmp = self.path + ".new"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(self.path):
+                os.replace(self.path, self.path + ".bak")
+            os.replace(tmp, self.path)
+
+    def game_folder(self, guid):
+        p = os.path.join(self.folder, "games", guid)
+        os.makedirs(p, exist_ok=True)
+        return p
