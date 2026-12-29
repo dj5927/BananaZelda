@@ -68,7 +68,7 @@ Store's installed, take the port's two out of `roms/ports`.
   Tap either world to zoom in there; the sun or moon
   in its upper right corner goes to the same spot in the other one. Drag the zoomed map to look around, and press the arrow beside the zoom button to come back. The
   first button turns from one game's map to the other's, and the list beside the arrow picks which chests or items
-  show: all, none, those left, those you can reach or those you have. The pictures are drawn from your own games, once, in the
+  show: none, all, those you have, those left or those you can reach. The pictures are drawn from your own games, once, in the
   background: the first start takes some minutes for all of them, and the room you are in comes first.
 - **Reachable**, in that list, marks what you can get with the items you have, by samus.link's
   own rules for your seed: blue now, orange once you beat a boss you are ready for, a gray dot not yet. It goes by the

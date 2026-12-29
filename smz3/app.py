@@ -15,7 +15,6 @@ from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE,
                  W, ZELDA)
 
 NEWS = 3.0                  # seconds an item found shows on the status line
-SLATE = "#46525F", "#2A333D"     # what a hint is written on
 SLIDE = 0.28                # seconds the row of buttons takes to slide away
 DPAD = {544: (0, -1), 545: (0, 1), 546: (-1, 0), 547: (1, 0)}
 STATES = {net.DISCONNECTED: ("Away", FAINT), net.REGISTERING: ("Joining", DIM), net.REGISTERED: ("Joined", DIM),
@@ -63,6 +62,7 @@ class App:
         self.voyage = None                  # voyage.Voyage: the player is on the way to another world
         self.hot = None                     # what a hotkey just did: (icon, words, until when it shows)
         self.slow = self.mute = False
+        self.built_look = None              # the look() the game that runs was built with
         self.flashes = {}                   # a hotkey's button looks pressed until then
         self.due = None                     # when to draw again at the latest
         self.room = None
@@ -743,7 +743,7 @@ class App:
     def build(self, room, say):
         """-> the path of the seed's ROM, built again only when something in it changed"""
         folder = self.store.game_folder(room.guid)
-        look = self.look()
+        look = self.built_look = self.look()
         key = hashlib.md5(json.dumps([3, look, room.seed["version"], room.world], sort_keys=True).encode()).hexdigest()
         path = room.g.get("rom")
         if path and room.g.get("rom_key") == key and os.path.exists(path) and os.path.getsize(path) == 0x600000:
@@ -1814,7 +1814,7 @@ class RoomScreen(Screen):
             c.th = self.app.theme()
             c.rect(x - 2, y - 2, w + 4, rh * 5 + 8, BLACK, 6)
             c.rect(x, y, w, rh * 5 + 4, c.th.edge, 6)
-        for i, v in enumerate((1, 2, 0, mapview.CAN, mapview.OPEN)):
+        for i, v in enumerate((2, 1, mapview.OPEN, 0, mapview.CAN)):
             k, at = "shows:%d" % v, y + 2 + i * rh
             if touch:
                 c.hit(k, x, at, w, rh, lambda v=v: m.set_show(v))
@@ -2142,7 +2142,7 @@ class RoomScreen(Screen):
     def draw_activity(self, c):
         a, r = self.app, self.room
         if a.game_up:
-            self.bar(c, "Activity")
+            self.bar(c)
         else:
             self.header(c, "Activity")
         if r.multiworld:
@@ -2299,21 +2299,23 @@ class RoomScreen(Screen):
     def draw_spoiler(self, c):
         a, r = self.app, self.room
         if not self.spoiler_open:
-            self.bar(c, "Hints")
+            self.bar(c)
             h = self.hint
-            c.frame(12, 60, W - 24, 214, fill=SLATE, edge="#A9B6C2")        # (in the button's silver)
+            c.frame(12, 60, W - 24, 214, edge=c.th.lit)
+            c.rect(28, 76, W - 56, 122, c.th.line, 5)                       # what a hint is written on
+            c.rect(29, 77, W - 58, 120, c.th.raised, 4)
             text = "A nudge past the step you are on: where to look, and only for what you can't go on without." \
                 if not h else h if isinstance(h, str) else self.hint_words(h)
-            size = next((n for n in (18, 17, 16) if len(ui.wrap(text, n, 0, W - 72)) <= 4), 15)
-            c.para(36, 78, W - 72, text, size, DIM)
+            size = next((n for n in (18, 17, 16) if len(ui.wrap(text, n, 0, W - 80)) <= 3), 15)
+            c.para(40, 84, W - 80, text, size, INK)
             if h and not isinstance(h, str):
-                c.mid(36, 178, 24, "Step %d, hint %d of %d" % ((h.step + 1,) + self.hint_of), 15, DIM)
-                c.button("hinted", 36, 206, 260, 52, "Show on the map", self.show_hint)
-            c.button("hint", 324, 206, 280, 52, "Get a hint", self.get_hint, kind="second", off=self.spoiler_busy)
+                c.mid(40, 170, 24, "Step %d, hint %d of %d" % ((h.step + 1,) + self.hint_of), 15, DIM)
+                c.button("hinted", 28, 206, 280, 52, "Show on the map", self.show_hint)
+            c.button("hint", 332, 206, 280, 52, "Get a hint", self.get_hint, kind="second", off=self.spoiler_busy)
             c.frame(12, 282, W - 24, 138)
             c.para(36, 296, W - 72, self.spoiler_error or "Shows where every item in this seed is, and the order it can "
                    "be finished in. Hide puts it away again.", 17, RED if self.spoiler_error else DIM)
-            c.button("show", 324, 354, 280, 52, "Asking samus.link" if self.spoiler_busy else "Show the spoiler",
+            c.button("show", 332, 354, 280, 52, "Asking samus.link" if self.spoiler_busy else "Show the spoiler",
                      self.get_spoiler, kind="main", off=self.spoiler_busy)
             return
         x = self.bar(c)
@@ -2394,8 +2396,11 @@ class RoomScreen(Screen):
 
     def draw_players(self, c):
         a, r = self.app, self.room
-        (self.bar if a.game_up else self.header)(
-            c, "Players", "Connected" if r.online else "Offline" if r.multiworld else "", GREEN if r.online else ORANGE)
+        says = "Connected" if r.online else "Offline" if r.multiworld else "", GREEN if r.online else ORANGE
+        if a.game_up:
+            self.bar(c, None, *says)
+        else:
+            self.header(c, "Players", *says)
         ev = [e for e in r.events.values() if e["type"] == net.ITEM_FOUND]
 
         def draw(i, x, y, w):
@@ -2599,16 +2604,19 @@ class Look(Rows):
         def sure(v):
             if v == a.settings[key]:
                 return
+            if a.emu.running and a.built_look and a.built_look[key] == v:     # (the one the game shows, after all)
+                return a.set(key, v)
             name = next(n for n, x in names if x == v)
-            a.push(Ask(a, "Change the sprite?", "%s shows after you %s. The colors may be wrong at first: they come right "
-                       "once you go into another area." % (
-                           name, "close the game and start it again" if a.emu.running else "start the game the next time"),
+            a.push(Ask(a, "Change the sprite?", "%s will show up after you %s. The colors may look wrong until you enter "
+                       "another area." % (
+                           name, "close the game and start it again" if a.emu.running else "start the game"),
                        "Change", lambda: a.set(key, v)))
         a.push(Choose(a, title, names, a.settings[key], sure, key))
 
     def draw(self, c):
         super().draw(c)
-        if self.app.emu.running:
+        a = self.app
+        if a.emu.running and a.built_look not in (None, a.look()):
             c.rect(0, H - 34, W, 34, c.th.raised)
             c.mid(W / 2, H - 34, 34, "Changes show the next time you start the game", 15, GOLD, 0, "c")
 

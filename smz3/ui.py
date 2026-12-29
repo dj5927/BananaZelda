@@ -329,8 +329,8 @@ class Canvas:
     def button(self, key, x, y, w, h, label, fn=None, hold=None, kind="plain", sub="", on=False, off=False, size=17,
                menu=False, emblem=None):
         """menu: in the menu's letters; emblem: a picture at its left; kind: plain, main (the one
-        thing to do here, in gold), second (in silver), danger; on: a switch that is on; off: can't be used now"""
-        fill, ink = {"plain": (None, INK), "main": (("#FFE48A", "#DB9A22"), BLACK), "second": (("#F6F9FB", "#8C9AA8"), BLACK), "danger": (None, RED)}[kind]
+        thing to do here, in gold), second (in the game's own color), danger; on: a switch that is on; off: can't be used now"""
+        fill, ink = {"plain": (None, INK), "main": (("#FFE48A", "#DB9A22"), BLACK), "second": ((self.th.lit, self.th.edge), BLACK), "danger": (None, RED)}[kind]
         edge, main = None, kind in ("main", "second") and not off and not on and self.pressed != key
         if on:
             fill, ink, edge = self.th.lit, BLACK, self.th.lit
@@ -341,7 +341,7 @@ class Canvas:
         self.plate(x, y, w, h, fill, edge)
         if main:                            # metal: a white line and a dark one around it, thicker once the pad is on it
             n = 5 if self.focus == key else 2
-            for i, color in ((0, INK), (n, "#3B1D00" if kind == "main" else "#1D2731"), (n + 3, fill)):
+            for i, color in ((0, INK), (n, "#3B1D00" if kind == "main" else self.th.back_low), (n + 3, fill)):
                 self.rect(x + i, y + i, w - 2 * i, h - 2 * i, color, max(1, 6 - i))
         mid, room = x + w / 2, w - 12
         if emblem:

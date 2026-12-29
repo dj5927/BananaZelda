@@ -921,6 +921,24 @@ class Play(unittest.TestCase):
         self.assertIn("another area", " ".join(words(a)))
         next(h for h in a.canvas.hits if h["key"] == "yes")["fn"]()
         self.assertEqual(a.settings["link"], "boo")
+        while a.screen is not look:
+            a.pop()
+        note = lambda: (setattr(a, "dirty", True), a.tick(0), any(w.startswith("Changes show") for w in words(a)))[2]
+        self.assertFalse(note())                                        # no game runs
+        a.emu.proc = type("P", (), {"poll": lambda s: None, "stdin": None, "returncode": 0})()
+        a.built_look = a.look()
+        self.assertFalse(note())                                        # nothing is different from the game's
+        a.settings["quick_swap"] = not a.settings["quick_swap"]
+        self.assertTrue(note())
+        a.settings["quick_swap"] = not a.settings["quick_swap"]
+        self.assertFalse(note())                                        # and back again
+        a.settings["link"] = ""
+        look.sprite("Link's sprite", "link")
+        a.tick(0)
+        tap(a, "c:1")                                                   # back to the one the game shows: no question
+        self.assertNotIsInstance(a.screen, app.Ask)
+        self.assertEqual(a.settings["link"], "boo")
+        a.emu.proc = None
 
     def test_alone_there_are_no_players(self):
         a, r, room = screen()
@@ -1614,7 +1632,7 @@ class Play(unittest.TestCase):
         for n in (mapview.CAN, 1, 2, 0):
             show(a, n)
             taps.append(mapview.SHOWS[0][a.settings["map_show"]])
-        self.assertEqual(taps, ["Unopened", "Reachable", "All chests", "Chests off", "Unopened"])
+        self.assertEqual(taps, ["Unopened", "Reachable", "All chests", "No chests", "Unopened"])
         room.items = {"have": {"boots": 1}, "done": {271}, "game": "z3"}
         show(a, mapview.CAN)
         self.assertIn("Start the game", a.note_text)            # (no game yet: nothing is made up)
@@ -2023,6 +2041,10 @@ class Play(unittest.TestCase):
         a.tick(0)
         keys = lambda: {h["key"] for h in a.canvas.hits}
         self.assertNotIn("m:Eastern Palace", keys())
+        tap(a, "show")
+        self.assertEqual([h["key"] for h in a.canvas.hits if h["key"].startswith("shows:")],
+                         ["shows:%d" % n for n in (2, 1, mapview.OPEN, 0, mapview.CAN)])
+        r.back()
         show(a, mapview.CAN)
         self.assertNotIn("m:Eastern Palace", keys())             # (nor among what they can get)
         show(a, mapview.OPEN)

@@ -16,8 +16,8 @@ from .ui import BG, BLACK, DIM, GOLD, INK, PANEL, RAISED
 DARK = "#05080D"                                # behind the Metroid maps; the Zelda ones lie on the screen's own
 AREAS = ("Crateria", "Brinstar", "Norfair", "Wrecked Ship", "Maridia", "Tourian")
 BOUNDS = ((5, 0, 58, 22), (4, 0, 58, 22), (1, 1, 38, 19), (9, 9, 23, 21), (8, 0, 44, 22), (11, 9, 22, 22))
-SHOWS = (("Unopened", "All chests", "Chests off", "Reachable", "Opened"),
-         ("Not taken", "All items", "Items off", "Reachable", "Obtained"))
+SHOWS = (("Unopened", "All chests", "No chests", "Reachable", "Opened"),
+         ("Not taken", "All items", "No items", "Reachable", "Obtained"))
 CAN, OPEN = 3, 4                                # of these: what the player can get now; what they have
 NOW, SOON = "#3DF0FF", "#FF9A3D"                # its colours: now, and once a boss is beaten
 DUNGEONS = ("Hyrule Castle", "Castle Tower", "Eastern Palace", "Desert Palace", "Tower of Hera", "Palace of Darkness",
