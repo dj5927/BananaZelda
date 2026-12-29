@@ -1,12 +1,12 @@
-"""Who should look where next: the places a player can get to now, with something in them that opens more for them or
-for another. By the spoiler log and what samus.link and the running game tell of what is taken."""
+"""Who should look where next: the places a player can get to now, with what samus.link's playthrough takes in the step
+they are at, and nothing of a later one. By the spoiler log and what samus.link and the running game tell of what is taken."""
 import collections
 import json
 
 from . import game, logic, net
 
-Hint = collections.namedtuple("Hint", "world place owner sure")     # a player, a location's id, whose item lies there;
-#                                                                     sure: it is known that it is still there
+Hint = collections.namedtuple("Hint", "world place owner sure step")      # a player, a location's id, whose item lies
+#   there; sure: it is known that it is still there; step: which of the playthrough's takes it
 _KINDS = {"CrystalBlue": "Crystal", "PendantNonGreen": "Pendant"}
 _KEYS = {"Missile": 5, "Super": 5, "PowerBomb": 5}
 
@@ -76,18 +76,71 @@ class _World:
         return len(logic.State(self.seed, more(self.have, name)).all() - self.can)
 
 
-def find(locations, spheres, states, worlds, events, me, inv=None, can=None, done=()):
-    """-> the Hints, the best first. locations, spheres, states: the spoiler log's; worlds: a Room's; events: all the
-    ITEM_FOUND ones; me: this player's world, with their inventory(), what they can get now and what they have"""
-    items = {(l["worldId"], l["locationId"]): (l["itemWorldId"], game.ITEM_KEYS.get(l["itemId"], ""))
-             for l in locations}
+def steps_of(locations, spheres, worlds):
+    """(world, location) -> when samus.link's own playthrough takes it, or None"""
     names = {w["world"]: w["name"] for w in worlds}
-    step = {}                                       # when samus.link's own playthrough takes it
+    step = {}
     for n, sphere in enumerate(spheres):
         for k in sphere:
             step.setdefault(k, n)
-    when = {(l["worldId"], l["locationId"]): step.get("%s (%s)" % (l["locationName"], names.get(l["worldId"])))
+    return {(l["worldId"], l["locationId"]): step.get("%s (%s)" % (l["locationName"], names.get(l["worldId"])))
             for l in locations}
+
+
+def needed(locations, spheres, states, worlds):
+    """the playthrough takes all that can help; of that, what it can't do without: from its end on, whatever all the
+    later steps and bosses go without is left out -> {(world, location)}"""
+    when, by = steps_of(locations, spheres, worlds), {}
+    for l in locations:                             # by whom it is for
+        name = game.ITEM_KEYS.get(l["itemId"], "")
+        if name:
+            by.setdefault(l["itemWorldId"], []).append(((l["worldId"], l["locationId"]), name))
+    seeds = {w["world"]: seed_of(w["world"], states[w["world"]], w["settings"]) for w in worlds if w["world"] in states}
+    for w, seed in seeds.items():
+        seed.keys = {k[1]: name for k, name in by.get(w, ()) if k[0] == w and "Key" in name}
+    keep, end = {k for k, n in when.items() if n is not None}, len(spheres)
+
+    def state(w, step):
+        """what w can do before that step, with the keys in reach that it doesn't speak of"""
+        have = collections.Counter(name for k, name in by.get(w, ()) if when[k] is not None and when[k] < step and
+                                   k in keep)
+        keys = {k[1]: name for k, name in by.get(w, ()) if k[0] == w and when[k] is None and "Key" in name}
+        while True:
+            s = logic.State(seeds[w], held(have))
+            new = [i for i in keys if s.get_(i)]
+            if not new:
+                return s
+            have.update(keys.pop(i) for i in new)
+
+    def does(s, what):
+        return s.get_(what) if isinstance(what, int) else s.beat(what)
+    goals = {}                                      # (world, step) -> what one must get at by then
+    for w in seeds:
+        s = state(w, end)
+        goals[w, end] = [b for b in logic.BOSSES if s.beat(b)]
+    for step in range(end - 1, -1, -1):
+        for w in seeds:
+            for k, _ in by.get(w, ()):
+                if when[k] == step:
+                    keep.discard(k)
+                    if any(not does(s, what) for t in range(step + 1, end + 1) if goals.get((w, t))
+                           for s in (state(w, t),) for what in goals[w, t]):
+                        keep.add(k)
+        for w in seeds:
+            s = state(w, step)
+            goals[w, step] = [i for v, i in keep if v == w and when[v, i] == step and s.get_(i)]
+    return keep
+
+
+def find(locations, spheres, states, worlds, events, me, inv=None, can=None, done=(), need=None):
+    """-> the Hints for the step they are at, the best first. locations, spheres, states: the spoiler log's; worlds: a
+    Room's; events: all the ITEM_FOUND ones; me: this player's world, with their inventory(), what they can get now and what they have; need: needed()"""
+    items = {(l["worldId"], l["locationId"]): (l["itemWorldId"], game.ITEM_KEYS.get(l["itemId"], ""))
+             for l in locations}
+    names = {w["world"]: w["name"] for w in worlds}
+    when = steps_of(locations, spheres, worlds)
+    if need is None:
+        need = needed(locations, spheres, states, worlds)
     taken = {(me, i) for i in done}
     got = {w: collections.Counter() for w in names}
     for e in events:
@@ -112,22 +165,27 @@ def find(locations, spheres, states, worlds, events, me, inv=None, can=None, don
             p.can = p.sure = logic.State(seed, p.have).all() | set(can or ())
         else:
             p.prove({i for v, i in taken if v == w}, [i for i in own if when[w, i] is not None])
+    # what of the playthrough is still to be taken, and the step they are at: the first with such in it
+    known = lambda w, owner: w != owner or w == me  # (what they found for themselves nobody is told)
+    left = [(when[k], k) for k, (owner, name) in items.items() if k in need and k not in taken and name and
+            k[0] in players and owner in players and (known(k[0], owner) or k[1] not in players[k[0]].has)]
+    there = [(n, k) for n, k in left if k[1] in players[k[0]].can]
+    firm = [n for n, k in there if known(k[0], items[k][0])]
+    now = min(firm or [n for n, _ in there], default=None)
+    # one who may not have got as far may lack something of their own from before
+    behind = {k[0] for n, k in there if n == now and k[1] not in players[k[0]].sure}
     gains, out = {}, []
-    for (w, i), (owner, name) in items.items():
-        p, q = players.get(w), players.get(owner)
-        if (w, i) in taken or not name or not p or not q or i not in p.can:
+    for n, (w, i) in there:
+        p, (owner, name) = players[w], items[w, i]
+        if n != now and not (n < now and w in behind and i in p.sure):
             continue
-        known, at = w != owner or w == me, when[w, i]
-        if known:                                   # (what they found for themselves nobody is told)
-            if (owner, name) not in gains:
-                gains[owner, name] = q.gain(name)
-            gain = gains[owner, name]
-        elif at is None or i in p.has:
-            continue
+        sure = known(w, owner)
+        if not sure:
+            gain = len(p.can - p.reach(lambda k: k != i)[0])
         else:
-            gain = len(p.can - p.reach(lambda n: n != i)[0])
-        if gain or at is not None:
-            # first what is there and in reach for certain, then what is if they have all of their own, then that
-            out.append(((not known, not gain, i not in p.sure, owner != me, 99 if at is None else at,
-                         -gain, w, i), Hint(w, i, owner, known)))
+            if (owner, name) not in gains:
+                gains[owner, name] = players[owner].gain(name)
+            gain = gains[owner, name]
+        # first what is there and in reach for certain, then what is if they have all of their own, then that
+        out.append(((not sure, i not in p.sure, not gain, owner != me, -gain, n, w, i), Hint(w, i, owner, sure, n)))
     return [h for _, h in sorted(out)]

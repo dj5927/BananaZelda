@@ -329,6 +329,7 @@ class MapView:
         self.near = None                            # the zoom while they are indoors; None: outside, the setting's
         self.middle, self.per = (0, 0), (1, 1)
         self.done = set()
+        self.box_x, self.box_w = 12, 616              # the box the maps are in
         self.picking, self.group = False, 0         # the list of places is open, and which of them
         self.treasure = lambda ids, name: ""        # what is there, if the player wants to know
         self.chosen = None                          # the mark last tapped: its ids, or a warp's name
@@ -597,7 +598,7 @@ class MapView:
         p, state, flags = self.room.where, self.room.player, self.room.g.get("flags", "")
         if not p or not state or self.room.resting:
             return self.way[1:]                     # (as it was: between two rooms, say)
-        room, here = (p["id"], (p["x"], p["y"])) if p["g"] == "s" else (0, None)
+        room, here = (p["id"], (round(p["x"]), round(p["y"]))) if p["g"] == "s" else (0, None)     # (its square)
         for_ = room, here, state.key, flags, self.going
         if for_ == self.way[0]:
             return self.way[1:]
@@ -611,7 +612,7 @@ class MapView:
             square = here[0] - route.ROOMS[room]["x"], here[1] - route.ROOMS[room]["y"]
             starts = r.start(room, square)
         if start != (self.going, set(starts)):      # (not for each step they take)
-            to = next(i for i in self.going if i not in self.done)
+            to = next((i for i in self.going if i not in self.done), self.going[0])
             start, way = (self.going, set(starts)), r.find(starts, route.home(to))
             self.paths = key, r, start, way
         legs, lack = route.legs(r, way, room, square) if way else ([], None)
@@ -844,17 +845,19 @@ class MapView:
     def left_in(self, place):
         return sum(1 for i in ids_in(place) if i not in self.done)
 
-    def draw(self, c, top, h):
+    def draw(self, c, top, h, wide=False):
+        """wide: from edge to edge"""
+        self.box_x, self.box_w = (0, ui.W) if wide else (12, 616)
         if self.picking:
             return (self._places if self.view == "z" else self._areas)(c, top, h)
         a = self.app.atlas
         if not a.world:
             a.start()
             if self.view == "s":
-                c.rect(12, top, 616, h, DARK)
+                c.rect(self.box_x, top, self.box_w, h, DARK)
             c.text(320, top + h / 2 - 12, a.error or "Drawing the maps from your games", 17, DIM, 0, "c")
             return
-        c.pan(12, top, 616, h, self._drag)
+        c.pan(self.box_x, top, self.box_w, h, self._drag)
         self.off = 0, 0
         if self.view == "s":
             self._metroid(c, top, h)
@@ -871,7 +874,7 @@ class MapView:
         follows = own and not dragged
         eye = tuple(self.cam if dragged else own[1:] if own else middle)
         far = lambda p: max(abs(p[0] - self.drawn[1]), abs(p[1] - self.drawn[2])) * per
-        if not self.drawn or self.drawn[0] != key or far(eye) > 616:
+        if not self.drawn or self.drawn[0] != key or far(eye) > self.box_w:
             self.drawn = (key,) + eye
         elif far(eye) > MORE - 24:              # drawn anew, with more of it on the side they are going to
             lead = MORE * 0.6 / per
@@ -1054,12 +1057,13 @@ class MapView:
         walks = me and me[0][0] == "z"
         own = me[0][1:] + me[1:] if walks else self.outdoors()
         for i, k in enumerate([self.world] if self.zoom else [0, 1]):
-            x, w, s = (12, 616, 2) if self.zoom else (12 + i * 310, 306, 1)
+            x, w, s = (self.box_x, self.box_w, 2) if self.zoom else (3 + i * 307, 304, 304 / 264) if self.box_w > 616 else \
+                (12 + i * 310, 306, 1)
             here = own and own[0] == k
 
             def paint(c, mx=128, my=128, k=k, s=s, x=x, w=w):
                 ox, oy = round(x + w / 2 - (mx + 4) * s), round(top + h / 2 - (my + 4) * s)
-                c.image("map.z%d" % k, (0, 0, 264, 264), ox, oy, 264 * s, 264 * s)
+                c.image("map.z%d" % k, (0, 0, 264, 264), ox, oy, round(264 * s), round(264 * s))
                 at = lambda x, y: (ox + (x + 4) * s, oy + (y + 4) * s)
                 self._marks(c, [at(z[1], z[2]) + tuple(z[3:]) for z in PLACES["z"] if z[0] == k], big=self.zoom)
                 self._warps(c, 0, k, at)
@@ -1144,36 +1148,41 @@ class MapView:
 
     def _lifts(self, c, at):
         """where the elevators to other maps go; a tap on the arrow or the name goes there"""
-        size, r = (15, 13) if self.zoom else (11, 8)
+        k, r = (2, 13) if self.zoom else (1, 8)
         for n, ends in enumerate(zebes.LIFTS):
             for end, (area, x, y, _, side) in enumerate(ends):
                 if area != self.area:
                     continue
                 x, y = map(round, at(x, y))
-                name = ends[1 - end][3]
-                w = math.ceil(ui.width(name, size, 1)) + 10
+                name = ends[1 - end][3].upper()
+                w, high = len(name) * 8 * k + 7 * k, 12 * k
                 left = x + r if side > 0 else x + r - w if side == 0 else x - r
-                top = y - r + (0, r * 2 + 1, -r * 2 - 1)[1 - side]
+                top = y - high // 2 + (0, r + high // 2 + 1, -r - high // 2 - 1)[1 - side]
                 if not self._seen(c, x, y, w + r):
                     continue
                 go = lambda n=n, end=end: self.ride(n, 1 - end)
                 lit = self.chosen == "lift:%d" % n
                 if (area, end, n) == (1, 1, 0):     # the one the game's own map has no arrow for: another's
-                    k = round(8 * (3 if self.zoom else r / 6))
-                    c.image("map.s1", (26 * 8, 8 * 8, 8, 8), x - k // 2, y - k // 2, k, k)
-                c.rect(left - 1, top - 1, w + 2, r * 2 + 2, BLACK, 4)
-                c.rect(left, top, w, r * 2, GOLD if lit else RAISED, 4)
-                c.mid(left + 5, top, r * 2, name, size, BLACK if lit else INK, 1)
+                    big = 24 if self.zoom else 11
+                    c.image("map.s1", (26 * 8, 8 * 8, 8, 8), x - big // 2, y - big // 2, big, big)
+                c.rect(left - 1, top - 1, w + 2, high + 2, BLACK)       # (as the game's own maps name them)
+                c.rect(left, top, w, high, GOLD if lit else "#A5FFFF")
+                c.rect(left + k, top + k, w - 2 * k, high - 2 * k, "#3A2654")
+                for i, ch in enumerate(name):
+                    if ch != " ":
+                        c.image("map.letters", ((ord(ch) - 65) * 8, 0, 8, 8), left + (4 + i * 8) * k, top + 3 * k,
+                                8 * k, 8 * k)
                 c.hit("lift:%d.%d" % (n, end), x - 14, y - 14, 28, 28, go, near=True)
-                c.hit("lift:%d.%d-" % (n, end), left, top + r - 14, w, 28, go, near=True)
+                c.hit("lift:%d.%d-" % (n, end), left, top + high // 2 - 14, w, 28, go, near=True)
 
     def _metroid(self, c, top, h):
         me = self.glide()
         own = me if me and me[0] == ("s", self.area) else None
         x0, y0, x1, y1 = BOUNDS[self.area]
-        s = 3 if self.zoom else math.floor(min(616 / ((x1 - x0 + 1) * 8), h / ((y1 - y0 + 1) * 8), 2.5) * 8) / 8
+        box = self.box_x, top, self.box_w, h
+        s = 3 if self.zoom else math.floor(min((self.box_w - 8 * (self.box_w > 616)) / ((x1 - x0 + 1) * 8), h / ((y1 - y0 + 1) * 8), 2.5) * 8) / 8
         middle = (x0 + x1) / 2, (y0 + y1) / 2
-        c.rect(12, top, 616, h, DARK)
+        c.rect(*box, DARK)
 
         def paint(c, mx, my):
             ox, oy = round(320 - (mx + 0.5) * 8 * s), round(top + h / 2 - (my + 0.5) * 8 * s)
@@ -1200,11 +1209,11 @@ class MapView:
             self._pins(c, ("s", self.area), at)
             return at
         if self.zoom:
-            at = self._map(c, ("s", self.area), own, middle, 8 * s, (64, 32), (12, top, 616, h), paint)
+            at = self._map(c, ("s", self.area), own, middle, 8 * s, (64, 32), box, paint)
         else:
-            c.clip(12, top, 616, h)
+            c.clip(*box)
             at = paint(c, *middle)
-        self._hold(c, ("s", self.area), (12, top, 616, h), at, self.zoom)
+        self._hold(c, ("s", self.area), box, at, self.zoom)
         if own:
             self._me(c, at, own, own[0])
         c.unclip()
@@ -1215,7 +1224,9 @@ class MapView:
         f, me = floors[self.floor], self.glide()
         own = me if me and me[0] == ("in", self.inside, self.floor) else None
         bar = 52 if len(floors) > 1 else 0
-        x, w = 12 + bar, 616 - bar
+        edge = max(4, self.box_x)
+        x = edge + bar if bar else self.box_x
+        w = self.box_x + self.box_w - x
         bx, by, bw, bh = f["b"]
         fit = min((w - 8) / bw, (h - 8) / bh)
         t = max(6, fit * 1.6) if self.zoom else min(fit, 8)     # pixels a tile
@@ -1270,8 +1281,8 @@ class MapView:
                 k = "floor:%d" % i
                 fill = INK if c.pressed == k else c.th.lit if on else RAISED
                 ink = INK if fill == RAISED else BLACK
-                c.plate(12, y + 1, 48, each - 2, None if fill == RAISED else fill, None if fill == RAISED else fill)
-                c.mid(30 if left else 36, y, each, g["l"], 12 if len(g["l"]) > 3 else 14, ink, int(on), "c")
+                c.plate(edge, y + 1, 48, each - 2, None if fill == RAISED else fill, None if fill == RAISED else fill)
+                c.mid(edge + (18 if left else 24), y, each, g["l"], 12 if len(g["l"]) > 3 else 14, ink, int(on), "c")
                 if left:
-                    c.rect(49, y + each / 2 - 3, 7, 7, BLACK if fill != RAISED else NOW if can else GOLD, 2)
-                c.hit(k, 12, y, 48, each, lambda i=i: self.pick_floor(i))
+                    c.rect(edge + 37, y + each / 2 - 3, 7, 7, BLACK if fill != RAISED else NOW if can else GOLD, 2)
+                c.hit(k, edge, y, 48, each, lambda i=i: self.pick_floor(i))

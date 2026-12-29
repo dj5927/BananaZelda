@@ -10,11 +10,12 @@ import traceback
 from . import emu as emu_mod
 from . import (
     battery, fanfare, game, hints, hotkeys, icons, logic, mapmaker, mapview, menus, names, net, players, qr, rom, summary, sync,
-    ui, where)
+    ui, voyage, where)
 from .ui import (BLACK, BLUE, BOTH, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED, W,
                  ZELDA)
 
 NEWS = 3.0                  # seconds an item found shows on the status line
+SLIDE = 0.28                # seconds the row of buttons takes to slide away
 HOLD = 0.5                  # seconds a finger rests on the map to pin a spot
 DPAD = {544: (0, -1), 545: (0, 1), 546: (-1, 0), 547: (1, 0)}
 STATES = {net.DISCONNECTED: ("Away", FAINT), net.REGISTERING: ("Joining", DIM), net.REGISTERED: ("Joined", DIM),
@@ -58,6 +59,7 @@ class App:
         self.note_text, self.note_until = "", 0     # an answer to a button, on the Play tab's status line
         self.news_text, self.news_until = "", 0     # and the items found, one after the other
         self.party = None                           # the one the fanfare is for, and since when
+        self.voyage = None                  # voyage.Voyage: the player is on the way to another world
         self.flashes = {}                   # a hotkey's button looks pressed until then
         self.due = None                     # when to draw again at the latest
         self.room = None
@@ -201,6 +203,20 @@ class App:
             if self.settings["fanfare"] and self.game_up and isinstance(self.screen, RoomScreen) and \
                     isinstance(self.news_text, sync.News) and len(news) < fanfare.MANY:
                 self.party, self.news_until = (self.news_text, now), now + fanfare.LASTS     # (one after the other)
+        r = self.room
+        if r and r.crossing is not None:
+            to, r.crossing = r.crossing, None
+            if not to:
+                if self.voyage:
+                    self.voyage.ends = self.voyage.ends or now
+            elif self.settings["voyage"] and self.game_up and isinstance(self.screen, RoomScreen):
+                self.voyage, self.dirty = voyage.Voyage(to, now), True
+        if self.voyage and not self.game_up:
+            self.voyage, self.dirty = None, True
+        elif self.voyage and r and r.where:
+            kind = self.voyage.kind
+            if kind == r.where["g"] or kind == {0: "light", 1: "dark"}.get(r.where.get("w")):
+                self.voyage.arrive(now)
         if self.due is not None and now >= self.due:
             self.due, self.dirty = None, True
         ends = list(self.flashes.values()) + [t for t in (self.due, self.over_due) if t is not None]
@@ -213,6 +229,13 @@ class App:
     def push(self, screen):
         self.stack.append(screen)
         self.focus = None
+        self.dirty = True
+
+    def plain(self):
+        """something can't be drawn: the game's page anew, without all that was open or on the way"""
+        self.party = self.voyage = self.touch = self.focus = self.pressed = None
+        if self.room:
+            self.stack = self.stack[:1] + [RoomScreen(self, self.room)]
         self.dirty = True
 
     def pop(self):
@@ -264,6 +287,8 @@ class App:
         c.th = self.worn = self.theme()
         c.image(c.th.back, (0, 0, W // 2, H // 2), 0, 0, W, H)
         self.screen.draw(c)
+        if self.voyage:
+            c.on_top(self._voyage)
         if self.toast_text:
             lines = ui.wrap(self.toast_text, 16, 1, W - 60)[:3]
 
@@ -288,6 +313,12 @@ class App:
         self.over = c.over()
         waited = self.backend.present(t.ops if t else None, c.ops, self.over) or 0
         self.cost += (time.monotonic() - start - waited - self.cost) / 8
+
+    def _voyage(self, c):
+        if self.voyage and self.voyage.draw(c, self.now):
+            self.animate()
+        else:
+            self.voyage = None
 
     def _party(self, c):
         if self.party and fanfare.draw(c, self.party[0], self.now - self.party[1], self.atlas.world):
@@ -332,6 +363,8 @@ class App:
     def on_touch(self, phase, x, y):
         if phase != "move" or not self.touch or not self.touch["pan"]:
             self.dirty = True
+        if phase == "down" and self.voyage and self.voyage.covers(time.monotonic()):
+            return                          # (nothing of what lies there is to be seen)
         if phase == "down":
             self.pad = False
             h = self._under(x, y)
@@ -722,6 +755,7 @@ class App:
                     rules = logic.read_seed(f)
                 fd = self.backend.lease()
                 self.game_up = True
+                self.work(voyage.ready)
                 try:
                     self.emu.start(path, self.store.game_folder(room.guid), self.settings, fd)
                 finally:
@@ -1301,6 +1335,7 @@ class RoomScreen(Screen):
         self.told_key = ""
         self.steps = []             # samus.link's playthrough as it came
         self.hint, self.hinted, self.hint_of = "", [], (0, 0)      # the one that shows, those shown, which of how many
+        self.need = None            # of it, what one can't do without: hints.needed()
         self.spoiler_open = False   # hidden again, it stays here: showing it once more asks nobody
         self.who, self.where, self.find = -1, "", ""
         self.code = None
@@ -1310,6 +1345,7 @@ class RoomScreen(Screen):
         self.treasures = None       # what lies where in this player's world: location id -> (item, whose)
         self.peeking = False        # being fetched
         self.gear = False
+        self.slid = 0               # since when the row of buttons slides
         self.ended = None           # the credits whose summary was shown
 
     def show_end(self):
@@ -1552,30 +1588,80 @@ class RoomScreen(Screen):
         if self.gear:
             return self.draw_gear(c)
         self.draw_map(c)
-        e, lit = a.emu, a.lit
-        states = a.states()
-        c.plate(12, 362, 188, 60)
-        for key, x, icon, by in (("slot_down", 12, "down", -1), ("slot_up", 106, "up", 1)):
+        if self.map.picking:
+            if not self.slid and a.settings["tools"]:
+                self.draw_tools(c, 0)
+        elif self.slid:
+            c.on_top(self._slide)
+        elif a.settings["tools"]:
+            self.draw_tools(c, 0)
+            self.draw_tab(c, False)
+        else:
+            c.on_top(lambda c: self.draw_tab(c, True))      # (over the map)
+            self.hit_tab(c)
+
+    def hit_tab(self, c):
+        c.hit("tools", 598, 356, 42, 70, self.turn_tools)
+
+    def turn_tools(self):
+        """the row of the emulator's buttons slides out of the way, and the map gets its place; or back"""
+        a = self.app
+        a.set("tools", not a.settings["tools"])
+        self.slid = time.monotonic()
+
+    def _slide(self, c):
+        a = self.app
+        k = min(1, (a.now - self.slid) / SLIDE)
+        k = k * k * (3 - 2 * k)
+        away = not a.settings["tools"]
+        self.draw_tools(c, round((k if away else 1 - k) * 628))
+        self.draw_tab(c, False, away)
+        if k < 1:
+            a.animate()
+        else:
+            self.slid, a.dirty = 0, True
+
+    def draw_tab(self, c, big, away=False):
+        """what the row goes away with, at the edge of the screen. big: the map is behind it"""
+        a = self.app
+        c.th = a.theme()
+        x, y, h = (616, 364, 56) if big else (608, 362, 60)
+        c.plate(x, y, 44, h, INK if a.pressed == "tools" else c.th.raised, None)
+        for k in range(9):                                  # an arrow's head
+            n = min(k, 8 - k)
+            c.rect(x + (15 - n * 2 if big or away else 11 + n * 2) - 4 * big, y + h // 2 - 9 + k * 2, 5, 3,
+                   BLACK if a.pressed == "tools" else INK, 1)
+        if not big:
+            self.hit_tab(c)
+
+    def draw_tools(self, c, off):
+        """off: how far they have slid"""
+        a = self.app
+        e, lit, states = a.emu, a.lit, a.states()
+        c.th = a.theme()
+        c.plate(12 + off, 362, 172, 60)
+        for key, x, icon, by in (("slot_down", 12 + off, "down", -1), ("slot_up", 98 + off, "up", 1)):
             on = c.pressed == key or lit(key)
             if on:
-                c.rect(x if by < 0 else x + 46, 362, 48, 60, INK, 6)
-            c.glyph(icon, x if by < 0 else x + 46, 362, 48, 60, BLACK if on else INK)
-            c.hit(key, x, 362, 94, 60, lambda by=by: e.set_slot(e.slot + by))
-        c.mid(106, 368, 26, "Slot %d" % e.slot, 18, INK, 1, "c")
-        c.mid(106, 392, 22, ago(states[e.slot]) if e.slot in states else "empty", 13,
-              GREEN if e.slot in states else DIM, 0, "c", 96)
-        hold, x = a.settings["ff_hold"], 206
+                c.rect(x if by < 0 else x + 38, 362, 48, 60, INK, 6)
+            c.glyph(icon, x if by < 0 else x + 38, 362, 48, 60, BLACK if on else INK)
+            c.hit(key, x, 362, 86, 60, lambda by=by: e.set_slot(e.slot + by))
+        if off < 490:                                       # (words stay on the panel)
+            c.mid(98 + off, 368, 26, "Slot %d" % e.slot, 18, INK, 1, "c")
+            c.mid(98 + off, 392, 22, ago(states[e.slot]) if e.slot in states else "empty", 13,
+                  GREEN if e.slot in states else DIM, 0, "c", 88)
+        hold, x = a.settings["ff_hold"], 190 + off
         rewinds = a.settings["rewind"]
-        c.tool("save", x, 362, 67, 60, "save", lambda: a.act("save"), lit=lit("save"))
-        c.tool("load", x + 71, 362, 67, 60, "load", lambda: a.act("load"), off=e.slot not in states, lit=lit("load"))
-        c.tool("rewind", x + 142, 362, 67, 60, "rewind", hold=lambda d: a.act("rewind", d), on="REWIND" in e.held,
+        c.tool("save", x, 362, 65, 60, "save", lambda: a.act("save"), lit=lit("save"))
+        c.tool("load", x + 69, 362, 65, 60, "load", lambda: a.act("load"), off=e.slot not in states, lit=lit("load"))
+        c.tool("rewind", x + 138, 362, 65, 60, "rewind", hold=lambda d: a.act("rewind", d), on="REWIND" in e.held,
                off=not rewinds)
         if not rewinds:
-            c.hit("rewind", x + 142, 362, 67, 60, lambda: a.act("rewind"))
-        c.tool("fast", x + 213, 362, 67, 60, "fast", None if hold else lambda: a.act("fast"),
+            c.hit("rewind", x + 138, 362, 65, 60, lambda: a.act("rewind"))
+        c.tool("fast", x + 207, 362, 65, 60, "fast", None if hold else lambda: a.act("fast"),
                hold=(lambda d: a.act("fast", d)) if hold else None, on=e.fast)
-        c.tool("pause", x + 284, 362, 67, 60, "play" if e.paused else "pause", lambda: a.act("pause"), on=e.paused)
-        c.tool("shot", x + 355, 362, 67, 60, "shot", lambda: a.act("screenshot"), lit=lit("screenshot"))
+        c.tool("pause", x + 276, 362, 65, 60, "play" if e.paused else "pause", lambda: a.act("pause"), on=e.paused)
+        c.tool("shot", x + 345, 362, 65, 60, "shot", lambda: a.act("screenshot"), lit=lit("screenshot"))
 
     def draw_battery(self, c, x, y, percent, charging):
         color = GREEN if charging or percent > 20 else ORANGE if percent > 10 else RED
@@ -1633,19 +1719,21 @@ class RoomScreen(Screen):
         rests = a.game_up and self.room.resting
         self.lifted = self.lifted if rests == self.lifted else None
         had = [len(z) for z in (c.hits, c.pans, c.longs)]
-        m.draw(c, 92, 264)
+        wide = not a.settings["tools"] and not self.slid      # (the map has the row's place too)
+        box = (0, 92, W, 336) if wide else (12, 92, 616, 264)
+        m.draw(c, 92, box[3], wide)
         if rests and not self.lifted and not m.picking:
             for z, n in zip((c.hits, c.pans, c.longs), had):
                 del z[n:]
-            c.on_top(lambda c: self.veil(c, rests))
-            c.hit("veil", 12, 92, 616, 264, lambda: self.lift(rests))
+            c.on_top(lambda c: self.veil(c, rests, box))
+            c.hit("veil", *box, lambda: self.lift(rests))
         elif a.game_up and not rests and not a.settings["told_pins"] and not a.note_text and self.room.where:
             a.set("told_pins", True)
             a.note("Hold a finger on the map to pin a spot", 6)
 
-    def veil(self, c, rests):
+    def veil(self, c, rests, box):
         """over the map while there is nobody on it"""
-        c.image("veil", (0, 0, 1, 1), 12, 92, 616, 264)
+        c.image("veil", (0, 0, 1, 1), *box)
         c.menu(320, 206, rests, "r" if rests == where.OVER else "g", "c")
         c.text(320, 234, "Tap to look at the map", 14, DIM, 0, "c")
 
@@ -2042,15 +2130,17 @@ class RoomScreen(Screen):
             events = {e["id"]: e for got in [*r.others.values(), r.events] for e in list(got.values())}
             items, received = counted
             can = r.reach[0] if r.reach else ()
+            if self.need is None:
+                self.need = hints.needed(self.spoiler, self.steps, self.state, r.worlds)
             return hints.find(self.spoiler, self.steps, self.state, r.worlds, events.values(), r.world or 0,
-                              logic.inventory(r.rules, items, received), can, items["done"])
+                              logic.inventory(r.rules, items, received), can, items["done"], self.need)
 
         def done(got):
             self.spoiler_busy = False
             new = [h for h in got if h not in self.hinted]
             if got and not new:                     # (round again)
                 self.hinted, new = [], got
-            self.hint = new[0] if got else "Nobody has anything in reach that opens more just now."
+            self.hint = new[0] if got else "Nothing the playthrough still needs is in reach just now."
             self.hinted += new[:1]
             self.hint_of = len([h for h in got if h in self.hinted]), len(got)
 
@@ -2110,15 +2200,15 @@ class RoomScreen(Screen):
             c.button("show", 36, max(y + 14, 176), 260, 56, "Asking samus.link" if self.spoiler_busy else
                      "Show the spoiler", self.get_spoiler, kind="main", off=self.spoiler_busy)
             c.button("hint", 308, max(y + 14, 176), 296, 56, "Another hint" if self.hinted else "Get a hint",
-                     self.get_hint, off=self.spoiler_busy)
+                     self.get_hint, kind="second", off=self.spoiler_busy)
             h = self.hint
             if h:
                 c.frame(12, 264, W - 24, 152)
                 text = h if isinstance(h, str) else self.hint_words(h)
-                size = next((n for n in (20, 18, 16) if len(ui.wrap(text, n, 1, W - 72)) <= 3), 15)
-                c.para(36, 282, W - 72, text, size, INK, 1)
+                size = next((n for n in (18, 17, 16) if len(ui.wrap(text, n, 0, W - 72)) <= 4), 15)
+                c.para(36, 282, W - 72, text, size, DIM)
                 if not isinstance(h, str):
-                    c.mid(36, 382, 24, "Hint %d of %d" % self.hint_of, 15, DIM)
+                    c.mid(36, 382, 24, "Step %d, hint %d of %d" % ((h.step + 1,) + self.hint_of), 15, DIM)
                     c.button("hinted", W - 196, 372, 160, 36, "Show on the map", self.show_hint, size=15)
             return
         c.segments("sv", 12, 6, 508, 40, ("Locations", "Playthrough", "Dungeons"), self.spoiler_view, self.set_sv)
@@ -2353,6 +2443,8 @@ class Settings(Rows):
              "Messages show over the game"),
             ("Item fanfare", "On" if a.settings["fanfare"] else "Off", lambda: self.switch("fanfare"),
              "A banner on this screen when an item comes or goes"),
+            ("World effect", "On" if a.settings["voyage"] else "Off", lambda: self.switch("voyage"),
+             "A tunnel on this screen on the way to another world"),
             ("Trap warnings", "On" if a.settings["traps"] else "Off", lambda: self.switch("traps"),
              "Red on Metroid's map: you could get stuck")]
 

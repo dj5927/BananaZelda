@@ -1,6 +1,7 @@
 import os
 import signal
 import sys
+import time
 import traceback
 
 from . import app, device, emu, store
@@ -42,8 +43,13 @@ def main():
             except Exception:           # (a drawing or input mistake must not take the running game down)
                 traceback.print_exc()
                 failures += 1
-                if failures > 5:
-                    if a.emu.running or len(a.stack) == 1:
+                if a.emu.running:
+                    if failures == 3:
+                        a.plain()
+                    elif failures > 3:      # (the game goes on, whatever is wrong with the panel)
+                        time.sleep(0.25)
+                elif failures > 5:
+                    if len(a.stack) == 1:
                         raise
                     a.stack = a.stack[:1]
                 a.dirty = True

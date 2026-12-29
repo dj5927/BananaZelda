@@ -89,6 +89,7 @@ typedef struct { int x, y, w, h; } R;
 static S *mk(int w, int h, int pitch, void *px, uint32_t f) { S *s = NEW(S); s->w = w; s->h = h; s->pitch = pitch; s->pixels = px ? px : calloc(h, pitch); s->own = !px; s->format = (void *)(uintptr_t)f; s->clip.w = w; s->clip.h = h; return s; }
 S *SDL_CreateRGBSurfaceWithFormat(uint32_t fl, int w, int h, int d, uint32_t f) { return mk(w, h, w * 4, 0, f); }
 S *SDL_CreateRGBSurfaceWithFormatFrom(void *p, int w, int h, int d, int pitch, uint32_t f) { return mk(w, h, pitch, p, f); }
+int SDL_SetSurfaceBlendMode(S *s, int m) { return 0; }
 void SDL_FreeSurface(S *s) { if (s->own) free(s->pixels); free(s); }
 int SDL_SetClipRect(S *s, const R *r) {
   R c = {0, 0, s->w, s->h};

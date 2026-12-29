@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
     app, battery, emu, ending, fanfare, game, hotkeys, hints, icons, logic, mapmaker, mapview, menus, names, net, players, rom, route,
-    store, sync, ui, where, zebes)
+    store, sync, ui, voyage, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
 SEED = json.load(open(HERE + "/seed.json"))
@@ -471,7 +471,8 @@ class Play(unittest.TestCase):
                         self.assertIn(key, hits)
                         bx, by, w, h = hits[key]["box"]
                         if not zoom:                            # (zoomed, the words are on the sheet that slides)
-                            self.assertIn(ends[1 - end][3], words(a))
+                            wide, high = hits[key]["box"][2:]
+                            self.assertEqual((wide, high), (len(ends[1 - end][3]) * 8 + 7, 28) if part else (28, 28))
                             self.assertTrue(12 <= bx and bx + w <= 628, (key, bx, w))
                             plates = [h["box"] for k, h in hits.items() if k.startswith("lift:") and k[-1] == "-"]
                             for i, q in enumerate(plates):      # (their plates are 16 high, their boxes 28)
@@ -482,6 +483,50 @@ class Play(unittest.TestCase):
                         there = ends[1 - end]
                         self.assertEqual((r.map.view, r.map.area, r.map.cam), ("s", there[0], list(there[1:3])))
 
+    def test_the_buttons_slide_away(self):
+        a, r, room = screen(map_zoom=False)
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), {h["key"]: h for h in a.canvas.hits})[2]
+        row = {"slot_down", "slot_up", "save", "rewind", "fast", "pause", "shot"}
+        spots = [{"g": "z", "w": 0, "x": 100, "y": 100}, {"g": "s", "a": 2, "id": 0xA7DE, "x": 10.3, "y": 4.4},
+                 {"g": "z", "room": 0x12, "door": 0, "x": 20, "y": 20}]
+
+        def boxes():
+            return [b for b, _ in a.canvas.longs]
+        self.assertLessEqual(row | {"tools"}, set(look()))
+        tap(a, "tools")
+        self.assertFalse(a.settings["tools"])
+        self.assertFalse(row & set(look()))                     # on their way nothing is to be touched
+        self.assertTrue(a.over)
+        for k in (0.1, 0.2):
+            r.slid = time.monotonic() - k
+            look()
+        r.slid -= 1
+        a.tick(0)
+        look()
+        self.assertEqual(r.slid, 0)
+        for spot in spots:
+            room.where = spot
+            for zoom in (False, True):
+                r.map.set_zoom(zoom)
+                r.map.track()
+                hits = look()
+                self.assertFalse(row & set(hits))
+                self.assertIn("tools", hits)
+                self.assertIs(a._under(630, 390), hits["tools"])            # over whatever of the map lies there
+                self.assertTrue(all(y == 92 and h == 336 for _, y, _, h in boxes()), boxes())
+                self.assertEqual(max(x + w for x, _, w, _ in boxes()) > 630, True if zoom or spot["g"] == "s" or
+                                 "room" in spot else False)
+        r.map.turn_places()
+        self.assertNotIn("tools", look())                       # (a list takes all of the place)
+        r.map.turn_places()
+        look()
+        tap(a, "tools")
+        self.assertTrue(a.settings["tools"])
+        r.slid -= 1
+        look()
+        self.assertLessEqual(row | {"tools"}, set(look()))
+        self.assertTrue(all(h == 264 for _, _, _, h in boxes()))
+
     def test_the_game_is_watched_through_a_death(self):
         a, r, room = screen()
         spot = {"g": "z", "w": 0, "x": 50, "y": 120}
@@ -489,7 +534,7 @@ class Play(unittest.TestCase):
         seen, real = [], where.ask
         room.emu = type("E", (), {"sram": 1, "running": True, "paused": False, "fresh": False, "loads": 0})()
 
-        def ask(emu, flag):
+        def ask(emu, flag, tell=None):
             seen.append((room.where, room.resting))
             room.closed = len(answers) == 1
             return answers.pop(0)
@@ -820,6 +865,81 @@ class Play(unittest.TestCase):
         room.news.append(news(0x0B))
         a._clock(time.monotonic())
         self.assertEqual((a.news_text, a.party), ("You found Bow", None))
+
+    def test_crossing_to_another_world(self):
+        a, r, room = screen()
+        emu_ = type("E", (), {"loads": 0, "held": set(), "quiet_until": 0})()
+
+        def see(*looks):
+            """what is told on the way through these"""
+            out = []
+            for side, world in looks:
+                room._cross(emu_, side, world)
+                if room.crossing is not None:
+                    out.append(room.crossing)
+                    room.crossing = None
+            return out
+        z, d, s, inside = ("z", 0), ("z", 1), ("s", None), ("z", None)
+        self.assertEqual(see(z, z, inside, z), [])                      # the first sight, and a house
+        self.assertEqual(see(d, d, inside, inside, z, z), ["dark", "light"])
+        self.assertEqual(see(s, z, z), [])                              # (one slip is none)
+        self.assertEqual(see(s, s, s, inside, inside, d, d), ["s", "z"])
+        emu_.loads = 1
+        self.assertEqual(see(s, s), [""])                               # a state
+        emu_.held.add("REWIND")
+        self.assertEqual(see(z, z), ["", ""])
+        emu_.held.clear()
+        self.assertEqual(see(z, z), [])
+        emu_.quiet_until = time.monotonic() + 9
+        self.assertEqual(see(d), [""])
+        emu_.quiet_until = 0
+        room.about = None                                               # a new start
+        self.assertEqual(see(s, s), [])
+
+        over = lambda: [o for o in a.over if o[0] == "v"]
+        spot = {"g": "s", "a": 0, "id": 0x91F8, "x": 23.2, "y": 5.1}
+        room.crossing, room.where = "s", None
+        a.tick(0)
+        self.assertEqual((a.voyage.kind, room.crossing, len(over())), ("s", None, 1))
+        self.assertFalse(over()[0][8])                                  # it opens: the page is still around it
+        a.voyage.began -= 1.2
+        a.dirty = True
+        a.tick(0)
+        self.assertTrue(over()[0][8])
+        page = r.page
+        tap(a, "tab:2")                                                  # nobody can see what they'd touch
+        self.assertEqual((r.page, a.touch), (page, None))
+        a.voyage.began -= 3
+        a.tick(0)
+        self.assertIsNone(a.voyage.ends)                                # still on the way
+        room.where = spot
+        a.tick(0)
+        self.assertIsNotNone(a.voyage.ends)
+        a.voyage.ends -= 1
+        a.dirty = True
+        a.tick(0)
+        self.assertEqual((a.voyage, over()), (None, []))
+        room.crossing = "dark"
+        a.tick(0)
+        a.voyage.began -= voyage.MOST + 1                               # whatever happens, it ends
+        a.dirty = True
+        a.tick(0)
+        self.assertIsNotNone(a.voyage.ends)
+        room.crossing = ""
+        a.voyage = voyage.Voyage("s", time.monotonic())
+        a.tick(0)
+        self.assertIsNotNone(a.voyage.ends)
+        a.voyage = None
+        a.settings["voyage"], room.crossing = False, "z"
+        a.tick(0)
+        self.assertEqual((a.voyage, room.crossing), (None, None))
+        for kind in voyage.KINDS:
+            for t, left in ((0, None), (0.3, None), (0.6, None), (2, None), (3, 0.01), (3, 0.3), (3, 0.69)):
+                c, v = ui.Canvas(), voyage.Voyage(kind, 100 - t)
+                v.ends = None if left is None else 100 - left
+                self.assertTrue(v.draw(c, 100))
+                self.assertEqual(len(c.ops[0][7]), voyage.ACROSS * voyage.DOWN * 4)
+                a.backend.present(None, c.ops)
 
     def test_the_top_rows_line_up(self):
         a, r, room = screen()
@@ -2029,6 +2149,11 @@ class Hints(unittest.TestCase):
             if owner != w:
                 events.append({"type": net.ITEM_FOUND, "location": game.location_index(i), "from": w, "to": owner,
                                "item": n})
+        names_ = {w["world"]: w["name"] for w in self.worlds}
+        at = {"%s (%s)" % (l["locationName"], names_[l["worldId"]]): (l["worldId"], l["locationId"]) for l in self.locs}
+        steps = {at[k]: n for n, sphere in reversed(list(enumerate(self.steps))) for k in sphere if k in at}
+        need, count = hints.needed(self.locs, self.steps, self.states, self.worlds), []
+        self.assertLess(len(need), len(steps) * 0.7)
         for _ in range(200):
             new = True
             while new:
@@ -2043,11 +2168,17 @@ class Hints(unittest.TestCase):
             if not firm:
                 break
             self.assertEqual(found[0], firm[0])
+            self.assertEqual({h.step for h in firm}, {min(steps[k] for k in need if k not in got)})      # none of later
+            count.append(len(firm))
+            self.assertTrue(all(h.step <= firm[0].step for h in found))
             self.assertFalse({(h.world, h.place) for h in firm} & got)
             for h in firm:
                 self.assertIn(h.place, can[h.world])
             take(firm[0].world, firm[0].place)
-        self.assertGreater(min(map(len, can.values())), 310)        # (of 316: nobody is stuck)
+        for w, s in seeds.items():                                  # with no more than that from the other
+            self.assertTrue(all(logic.State(s, hints.held(have[w])).beat(b) for b in logic.BOSSES))
+        self.assertLess(max(count), 9)
+        self.assertLessEqual(need, got)                             # nobody is stuck: all of it is taken
 
     def test_the_page(self):
         a, r, room = screen()
@@ -2180,6 +2311,10 @@ class Route(unittest.TestCase):
         self.assertEqual(m.going, (53,))
         self.assertEqual(m.directions(), "1 of 5: down to Blue Brinstar\nNeeds Power Bombs later on")
         self.assertIn("Needs Power Bombs later on", words(a))
+        for k in range(40):                                             # wherever in the room they stand
+            room.where = dict(ship, x=22.6 + k * 0.21, y=0.55 + k * 0.119)
+            look()
+            self.assertEqual(m.trip()[0][0].cells[0], (round(room.where["x"]), round(room.where["y"])))
         room.where = {"g": "s", "a": 1, "id": 0x9E9F, "x": 26, "y": 11}
         self.assertTrue(m.update())
         look()
@@ -2199,6 +2334,48 @@ class Route(unittest.TestCase):
         m.going, m.done, room.where = (53,), {53}, ship                 # once they have it, it is over
         m.update()
         self.assertIsNone(m.going)
+
+    def test_every_room(self):
+        """a real place in each room, where the game says it is, to somewhere far off"""
+        a, r, room = screen()
+        room.items = {"have": {"morph": 1, "missile": 5}, "done": set()}
+        room.player = logic.now(logic.Seed(), room.items)
+        room.player.key = 1
+        rnd, r.map.going = random.Random(3), (53,)
+        for at, k in route.ROOMS.items():
+            room.where = {"g": "s", "a": k["a"], "id": at, "x": k["x"] + rnd.uniform(-0.5, k["w"] - 0.5),
+                          "y": k["y"] + rnd.uniform(-0.5, k["h"] - 0.5)}
+            r.map.update()
+            a.dirty = True
+            a.tick(0)
+
+    def test_a_mistake_on_the_panel_leaves_the_game_running(self):
+        from smz3 import __main__ as main_
+        a, r, room = screen()
+        count, closed = [0], []
+
+        def draw(c):
+            count[0] += 1
+            raise ValueError("a mistake")
+        r.draw, a.shutdown = draw, lambda: closed.append(count[0])
+        a.emu.proc = type("P", (), {"poll": lambda s: None})()
+        tick, ticks = a.tick, [0]
+
+        def one():
+            ticks[0] += 1
+            a.quit = ticks[0] > 12
+            tick(0)
+        a.tick = one
+        real = main_.app.App, main_.device.Backend, main_.traceback.print_exc, main_.signal.signal
+        main_.app.App, main_.device.Backend = lambda *k: a, lambda: type("B", (), {"close": lambda s: 0, "wake": 0})()
+        main_.traceback.print_exc = main_.signal.signal = lambda *k: None
+        try:
+            os.environ["SMZ3_DATA"] = tempfile.mkdtemp()
+            self.assertEqual(main_.main(), 0)
+        finally:
+            main_.app.App, main_.device.Backend, main_.traceback.print_exc, main_.signal.signal = real
+        self.assertEqual((count, ticks[0]), ([3], 13))                  # its page was made anew, and all went on
+        self.assertIsNot(a.screen, r)
 
 
 class Soak(unittest.TestCase):

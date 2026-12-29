@@ -19,7 +19,7 @@ from .z3cpu import I, M, X, Cpu
 
 VERSION = "3"               # of the pictures: a folder of its own for each
 SIZES = (384, 192, 128, 64)     # a room's pictures: 6, 3, 2 and 1 pixels a tile
-WORLD = "world-2"           # the maps' file, and another number whenever something is added to it
+WORLD = "world-3"           # the maps' file, and another number whenever something is added to it
 MENUS = "menus-3"           # the item screens' file; another number whenever menus.py lays them out anew
 with open(os.path.join(ui.HERE, "data", "places.json"), encoding="utf-8") as _f:
     PLACES = json.load(_f)
@@ -137,6 +137,16 @@ def signs(sm):
         for y, r in enumerate(_tile(sm, at + 0x4000 + tile * 32)):
             out[y] += [colors[v] for v in (r[::-1] if flip else r)]
     return 48, 8, b"".join(b"".join(r) for r in out)
+
+
+def letters(sm):
+    """the capitals Super Metroid writes its areas' names with, side by side, 8x8 each"""
+    at, rows = ((0x9A & 0x7F) << 15) + 0x3200 + 0xE0 * 16, []
+    for y in range(8):
+        for n in range(26):
+            a, b = sm[at + n * 16 + y * 2:][:2]
+            rows += [b"\0\0\0\0" if (a & b) >> x & 1 else b"\xe8\xf8\xf8\xff" for x in range(7, -1, -1)]
+    return 26 * 8, 8, b"".join(rows)
 
 
 def _lz(d, i):
@@ -366,13 +376,14 @@ def main(where, z3_path, z3_member, sm_path, sm_member):
     z3 = rom.read_game(z3_path, z3_member or None)[1]
     say = lambda *a: print(*a, flush=True)
     path = os.path.join(where, WORLD)
-    if os.path.exists(os.path.join(where, "world")):
-        os.unlink(os.path.join(where, "world"))     # (the one before)
+    for n in os.listdir(where):
+        if n == "world" or n.startswith("world-") and n != WORLD:
+            os.unlink(os.path.join(where, n))       # (the one before)
     if not os.path.exists(path):
         sm = rom.read_game(sm_path, sm_member or None)[1]
         d = {"z%d" % k: world(z3, k) for k in (0, 1)}
         d.update({"s%d" % n: area(sm, n) for n in range(6)})
-        d["marks"], d["signs"] = marks(z3, sm), signs(sm)
+        d["marks"], d["signs"], d["letters"] = marks(z3, sm), signs(sm), letters(sm)
         _keep(path, d)
     say("world")
     path = os.path.join(where, MENUS)

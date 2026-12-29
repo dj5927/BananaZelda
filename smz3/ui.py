@@ -138,6 +138,7 @@ class Canvas:
     """ops: ("r", x, y, w, h, colour, notch), ("t", x, y, text, size, bold, colour), ("c", x, y, w, h) clip,
     ("u",) unclip, ("g", x, y, w, h, top colour, bottom colour, notch),
     ("i", image, sx, sy, sw, sh, x, y, w, h, 1 to smooth it),
+    ("v", x, y, w, h, across, down, pixels, whether they hide all) pixels made for this moment: blue green red alpha,
     ("s", x, y, w, h, x0, y0, ops) a sheet: ops for a box at x0, y0, drawn once and laid down at x, y
     hits: what a touch or the d-pad can reach"""
     def __init__(self, focus=None, pressed=None):
@@ -240,6 +241,9 @@ class Canvas:
     def image(self, name, src, x, y, w, h, smooth=False):
         self.ops.append(("i", name) + tuple(src) + (x, y, w, h, int(smooth)))
 
+    def pixels(self, x, y, w, h, across, down, data, whole=False):
+        self.ops.append(("v", x, y, w, h, across, down, data, whole))
+
     def glyph(self, name, x, y, w, h, color=INK):
         """one of the icons, in the middle of the box"""
         s = glyph(name, color)
@@ -326,9 +330,9 @@ class Canvas:
     def button(self, key, x, y, w, h, label, fn=None, hold=None, kind="plain", sub="", on=False, off=False, size=17,
                menu=False, emblem=None):
         """menu: in the menu's letters; emblem: a picture at its left; kind: plain, main (the one
-        thing to do here), danger; on: a switch that is on; off: can't be used now"""
-        fill, ink = {"plain": (None, INK), "main": (("#FFE48A", "#DB9A22"), BLACK), "danger": (None, RED)}[kind]
-        edge, main = None, kind == "main" and not off and not on and self.pressed != key
+        thing to do here, in gold), second (in silver), danger; on: a switch that is on; off: can't be used now"""
+        fill, ink = {"plain": (None, INK), "main": (("#FFE48A", "#DB9A22"), BLACK), "second": (("#F6F9FB", "#8C9AA8"), BLACK), "danger": (None, RED)}[kind]
+        edge, main = None, kind in ("main", "second") and not off and not on and self.pressed != key
         if on:
             fill, ink, edge = self.th.lit, BLACK, self.th.lit
         if off:
@@ -336,9 +340,9 @@ class Canvas:
         if self.pressed == key and not off:
             fill, ink, edge = INK, BLACK, INK
         self.plate(x, y, w, h, fill, edge)
-        if main:                            # gold: a white line and a dark one around it, thicker once the pad is on it
+        if main:                            # metal: a white line and a dark one around it, thicker once the pad is on it
             n = 5 if self.focus == key else 2
-            for i, color in ((0, INK), (n, "#3B1D00"), (n + 3, fill)):
+            for i, color in ((0, INK), (n, "#3B1D00" if kind == "main" else "#1D2731"), (n + 3, fill)):
                 self.rect(x + i, y + i, w - 2 * i, h - 2 * i, color, max(1, 6 - i))
         mid, room = x + w / 2, w - 12
         if emblem:

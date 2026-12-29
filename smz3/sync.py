@@ -66,6 +66,8 @@ class Room:
         self.reach = None                   # logic.reach()'s: what they can get now, and after a boss
         self.player = None                  # logic.now()'s, for the ways there
         self.counted = None
+        self.crossing = None                # another world they are on their way to: "s", "z", "light" or "dark"; "": to none after all
+        self.about = None                   # (states loaded, the game, Zelda's world) when last looked
         self.credits = None                 # while they roll: this game's g["end"]
         self.mail = None
         self.trouble_at = 0.0               # since when the game hasn't answered
@@ -352,7 +354,7 @@ class Room:
         self.rules = rules
         self.seen = self.had = None
         self.items = self.reach = self.player = self.counted = self.mail = self.where = self.outdoors = self._side = None
-        self.resting = None
+        self.resting = self.crossing = self.about = None
         self.game_error = ""
         self.trouble_at = 0.0
         self.linked = False
@@ -482,12 +484,14 @@ class Room:
                 continue
             try:
                 start = time.monotonic()
-                p = where.ask(emu, game.GAME_FLAG)
+                p = where.ask(emu, game.GAME_FLAG, lambda *now: self._cross(emu, *now))
                 end = time.monotonic()
                 self.asking += (end - start - self.asking) / 16
             except Exception:           # (no answer now)
                 time.sleep(0.05 if emu.fresh else 0.5)
                 continue
+            if p is None or isinstance(p, str):         # (from there they may start anywhere)
+                self.about = None
             if p is False or emu is not self.emu:
                 continue
             rests = p if isinstance(p, str) else None
@@ -504,6 +508,25 @@ class Room:
             self.outdoors = p if p and "w" in p else self.outdoors if p else None
             if self.watched:
                 self.moved()
+
+    def _cross(self, emu, side, world):
+        """tells when they leave for another world, by themselves: not by a state, a rewind or a new start"""
+        was, now = self.about, [emu.loads, side, world]
+        if "REWIND" in emu.held or time.monotonic() < emu.quiet_until or was and was[0] != emu.loads:
+            self.crossing = ""              # (one that is shown is over, too)
+        elif was:
+            if was[1] != side:
+                if was[-1] != side:         # (once more: it must not be a slip)
+                    self.about = was[:3] + [side]
+                    return
+                self.crossing = side
+            elif world is None:
+                now[2] = was[2]
+            elif was[2] not in (None, world):
+                self.crossing = ("light", "dark")[world]
+            if self.crossing:
+                self.moved()
+        self.about = now + [side]
 
     def _walk(self, emu, p):
         """keeps the squares of Metroid's map that the game has as seen; it counts a new one a moment later"""

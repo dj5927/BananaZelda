@@ -48,6 +48,10 @@ Store's installed, take the port's two out of `roms/ports`.
   it takes to get out. It knows the rooms that lock or drop you, not every jump (Settings, Trap warnings).
 - On either game's game over screen and where you choose a start, the map is gray; tap it to look at it all the same.
 - When you find an item, get one or send one, a **banner** with it runs across the touch screen (Settings, Item fanfare).
+- On the way to another world a **tunnel** fills the touch screen: between the two games, and between the Light and the
+  Dark World (Settings, World effect).
+- The arrow at the right end of the **row of buttons** slides it out of the way, and the maps get larger; it brings the
+  row back too. The hotkeys go on working.
 - The battery is at the top left, with a bolt while it charges; it turns orange at 20% and red at 10%.
 - The colours are those of the game you are in: green in A Link to the Past, purple in Super Metroid.
 - Its **map** follows you, in both games, into dungeons and caves too: Link or Samus stands where you are, as they look
@@ -75,8 +79,8 @@ Store's installed, take the port's two out of `roms/ports`.
 - The **eye** beside the gear is shut until you press it. Open, a tap on a treasure on the map tells where and what
   it is, out of the seed's spoiler log. It is remembered for each game; a race seed keeps its secrets.
 - **Spoiler** keeps the seed's log shut until you ask for it. **Get a hint** says who should look where next, without
-  what is there: a place they can get to, with something that opens more for them or for another. Press it again for the
-  next one. In the open log, a tap on an item shows its place on the zoomed map, in anyone's world.
+  what is there: a place they can get to, with something the seed can't be finished without. It keeps to the step of the
+  playthrough you are all at; press it again for the next one in that step. In the open log, a tap on an item shows its place on the zoomed map, in anyone's world.
 - **Items** opens on the game you are in and changes with it. Each game has its own menu there, drawn from your ROMs
   (gray until you have a thing; tap for its name). **Summary** counts what is
   found in all, by game and by area (tap an area for its list). Checks lists the 316 places by area.

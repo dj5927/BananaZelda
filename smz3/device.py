@@ -342,7 +342,7 @@ class Painter:
                 (s, "SDL_FillRect", C.c_int, [S, P(Rect), u32]), (s, "SDL_FreeSurface", None, [S]),
                 (s, "SDL_UpperBlit", C.c_int, [S, P(Rect), S, P(Rect)]),
                 (s, "SDL_UpperBlitScaled", C.c_int, [S, P(Rect), S, P(Rect)]),
-                (s, "SDL_SetClipRect", C.c_int, [S, P(Rect)]),
+                (s, "SDL_SetClipRect", C.c_int, [S, P(Rect)]), (s, "SDL_SetSurfaceBlendMode", C.c_int, [S, C.c_int]),
                 (s, "SDL_SoftStretchLinear", C.c_int, [S, P(Rect), S, P(Rect)]),
                 (t, "TTF_Init", C.c_int, []), (t, "TTF_OpenFont", C.c_void_p, [C.c_char_p, C.c_int]),
                 (t, "TTF_SetFontKerning", None, [C.c_void_p, C.c_int]),
@@ -587,6 +587,13 @@ class Painter:
                 r = self._box(*op[1:5])
                 s.SDL_UpperBlit(self._sheet(op, round(op[3] * self.k), round(op[4] * self.k)), None, self.surface,
                                 C.byref(Rect(r.x, r.y, 0, 0)))
+            elif kind == "v":
+                pic = s.SDL_CreateRGBSurfaceWithFormatFrom(C.cast(C.c_char_p(op[7]), C.c_void_p), op[5], op[6], 32,
+                                                           op[5] * 4, ARGB8888)
+                if pic:
+                    s.SDL_SetSurfaceBlendMode(pic, 0 if op[8] else 1)       # (as they are, or by their alpha)
+                    s.SDL_UpperBlitScaled(pic, None, self.surface, C.byref(self._box(*op[1:5])))
+                    s.SDL_FreeSurface(pic)
             elif kind == "i" and op[1].startswith("bg."):
                 back = self._back(op[1])
                 if back:

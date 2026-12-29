@@ -93,6 +93,13 @@ for step in range(150):
     quick = bits(p.paint(ops, over))
     p.done, p.stale = None, (0, 0, w, h)
     assert quick == bits(p.paint(ops, over)), step
+# pixels made for the moment: their holes show what is below, and they leave nothing behind
+base = [("r", 0, 0, ui.W, ui.H, "#204060", 0)]
+clean = bits(p.paint(base))
+data = b"\x10\x20\x30\xff" * 2 + bytes(8)
+got = bits(p.paint(base, [("v", 0, 0, ui.W, ui.H, 2, 2, data, False)]))
+assert got[:3] == b"\x10\x20\x30" and got[(h - 1) * w * 4:][:3] == clean[:3]
+assert bits(p.paint(base)) == clean
 # a sheet that has slid looks as if all on it had been drawn there
 full = [o for o in some(40) if o[0] in "rti" and o[1] != ui.ZELDA.back]
 base = [("r", 0, 0, ui.W, ui.H, "#204060", 0)]
