@@ -70,6 +70,7 @@ class Room:
         self.trouble_at = 0.0               # since when the game hasn't answered
         self.moved = self.changed           # called when only the player did
         self.where_at, self.asking = 0, 0.0     # when they were seen there; the seconds an answer takes
+        self.resting = None                 # where.OVER or PICK, while the game is at that screen
         self.where = None                   # where.read()'s answer; the last one while there is none
         self.outdoors = None                # the last one on the world's map
         self._side = None                   # (not known yet: g["side"] is the one they were in when last seen)
@@ -347,6 +348,7 @@ class Room:
         self.rules = rules
         self.seen = self.had = None
         self.items = self.reach = self.counted = self.mail = self.where = self.outdoors = self._side = None
+        self.resting = None
         self.game_error = ""
         self.trouble_at = 0.0
         self.linked = False
@@ -448,7 +450,7 @@ class Room:
         same = all(old.get(k) == v for k, v in now.items())         # (a state from the credits: not another end)
         self.g["end"] = dict(now, at=old["at"] if same else time.time(), mail=items["have"]["mail"],
                              places=ending.places(items["done"]))
-        self.where, self.credits = None, self.g["end"]
+        self.where, self.resting, self.credits = None, None, self.g["end"]
         self.store.save()
         self.changed()
 
@@ -475,6 +477,12 @@ class Room:
                 time.sleep(0.05 if emu.fresh else 0.5)
                 continue
             if p is False or emu is not self.emu:
+                continue
+            rests = p if isinstance(p, str) else None
+            if rests != self.resting:
+                self.resting = rests
+                self.changed()
+            if rests:
                 continue
             self.where_at = (start + end) / 2
             if p == self.where:

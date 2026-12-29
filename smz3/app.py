@@ -71,6 +71,7 @@ class App:
         self.leaving = False
         self.atlas = mapview.Atlas(self)
         backend.image("glyphs", *ui.glyph_sheet(), bottom=True)
+        backend.image("veil", 1, 1, bytes((12, 15, 18, 205)), bottom=True)
         with open(os.path.join(ui.HERE, "data", "theme.pack"), "rb") as f:
             for name, p in mapmaker.unpack(f.read()).items():
                 backend.image(name, *p)
@@ -1291,6 +1292,7 @@ class RoomScreen(Screen):
         self.view = 0               # Items: Zelda's, Metroid's, summary, checks, keys
         self.playing = None         # which of the first two the player is in, when last looked
         self.area = None
+        self.lifted = None          # the screen of the game's whose veil over the map was tapped away
         self.others_at = 0          # when the activity last asked what the others found for each other
         self.spoiler = self.spheres = self.state = None
         self.spoiler_view, self.spoiler_busy, self.spoiler_error = 0, False, ""
@@ -1512,7 +1514,9 @@ class RoomScreen(Screen):
         if a.party and news is a.party[0]:
             news = ""                               # the banner has it
         started = r.linked or not r.multiworld or not r.online
-        here = names.here(r.where) if r.where and started and not say and not news else None
+        here = None
+        if started and not say and not news:
+            here = (r.resting, "") if r.resting else names.here(r.where) if r.where else None
         lines = (say or news or (here[0] if here else text)).split("\n")
         size = 16 if len(lines) == 1 else 14
         if here:                                    # where they are, and the floor, the world or the area
@@ -1612,10 +1616,27 @@ class RoomScreen(Screen):
         c.hit("follow", 518, 50, 52, 36, self.follow)
         zoom = m.zoom
         c.tool("zoom", 576, 50, 52, 36, "zoom_out" if zoom else "zoom_in", lambda: m.set_zoom(not zoom), on=zoom)
+        rests = a.game_up and self.room.resting
+        self.lifted = self.lifted if rests == self.lifted else None
+        had = [len(z) for z in (c.hits, c.pans, c.longs)]
         m.draw(c, 92, 264)
-        if a.game_up and not a.settings["told_pins"] and not a.note_text and self.room.where:
+        if rests and not self.lifted and not m.picking:
+            for z, n in zip((c.hits, c.pans, c.longs), had):
+                del z[n:]
+            c.on_top(lambda c: self.veil(c, rests))
+            c.hit("veil", 12, 92, 616, 264, lambda: self.lift(rests))
+        elif a.game_up and not rests and not a.settings["told_pins"] and not a.note_text and self.room.where:
             a.set("told_pins", True)
             a.note("Hold a finger on the map to pin a spot", 6)
+
+    def veil(self, c, rests):
+        """over the map while there is nobody on it"""
+        c.image("veil", (0, 0, 1, 1), 12, 92, 616, 264)
+        c.menu(320, 206, rests, "r" if rests == where.OVER else "g", "c")
+        c.text(320, 234, "Tap to look at the map", 14, DIM, 0, "c")
+
+    def lift(self, rests):
+        self.lifted = rests
 
     def edit_pin(self, row):
         a = self.app

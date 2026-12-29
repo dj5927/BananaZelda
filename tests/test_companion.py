@@ -195,6 +195,9 @@ class Where(unittest.TestCase):
         self.assertEqual(where.read(self.ram(a10=9, a8A=0x5B), True)["w"], 1)
         self.assertEqual(where.read(self.ram(a10=0x0B, a8A=0x80), True)["x"], 10)
         self.assertIsNone(where.read(self.ram(a10=1), True))
+        self.assertEqual(where.read(self.ram(a10=0x12, a11=9), True), where.OVER)       # as the game went
+        self.assertEqual(where.read(self.ram(a10=0x1B, a11=2, a10C=5), True), where.PICK)
+        self.assertIs(where.read(self.ram(a10=5), True), False)
         self.assertIs(where.read(self.ram(a10=0x0E, a1A=0x100), True), False)       # a menu: where they were
         p = where.read(self.ram(a10=0x0E, a10C=9, a22=3106, a20=1329, a8A=0x16), True)      # unless that is known
         self.assertEqual((p["w"], int(p["x"]), int(p["y"])), (0, 194, 83))
@@ -316,6 +319,45 @@ class Play(unittest.TestCase):
         self.assertEqual(r.status(), ("Sending 1 item to your friends", ui.GOLD))
         room.online = False
         self.assertEqual(r.status()[1], ui.ORANGE)
+
+    def test_nobody_on_the_map(self):
+        """the game over screen and the one to choose a start on gray the map out"""
+        a, r, room = screen()
+        room.where = {"g": "z", "w": 0, "x": 50, "y": 120}
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), [h["key"] for h in a.canvas.hits])[2]
+        veiled = lambda: any(o[:2] == ("i", "veil") for o in a.over)
+        self.assertTrue(any(k.startswith("m:") for k in look()) and not veiled())
+        for rests in (where.OVER, where.PICK):
+            room.resting, a.note_text = rests, ""
+            keys = look()
+            self.assertTrue(veiled() and "veil" in keys and rests in words(a))
+            self.assertFalse(any(k.startswith("m:") for k in keys) or a.canvas.longs)
+            tap(a, "veil")                                      # to plan where to go
+            self.assertTrue(any(k.startswith("m:") for k in look()) and not veiled())
+        room.resting = None
+        self.assertNotIn("veil", look())
+        room.resting = where.PICK                               # the next time it is there again
+        self.assertIn("veil", look())
+
+    def test_the_game_is_watched_through_a_death(self):
+        a, r, room = screen()
+        spot = {"g": "z", "w": 0, "x": 50, "y": 120}
+        answers = [spot, False, where.OVER, where.OVER, False, spot, where.PICK, False, None]
+        seen, real = [], where.ask
+        room.emu = type("E", (), {"sram": 1, "running": True, "paused": False, "fresh": False, "loads": 0})()
+
+        def ask(emu, flag):
+            seen.append((room.where, room.resting))
+            room.closed = len(answers) == 1
+            return answers.pop(0)
+        where.ask, room.closed = ask, False
+        try:
+            room._where_loop()
+        finally:
+            where.ask = real
+        seen.append((room.where, room.resting))
+        over, pick = (spot, where.OVER), (spot, where.PICK)
+        self.assertEqual(seen[1:], [(spot, None)] * 2 + [over] * 3 + [(spot, None), pick, pick, (None, None)])
 
     def test_the_bar_says_where_you_are(self):
         a, r, room = screen()

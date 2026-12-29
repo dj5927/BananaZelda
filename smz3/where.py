@@ -7,6 +7,7 @@ from .mapmaker import PLACES, is_out, mask
 SPECIAL = {0x80: (0, 10, 12)}       # the grove of the Master Sword; the others lie by the waterfall
 WATERFALL = (0, 247, 37)
 BRIDGE = (0, 181, 178)              # where the hobo sleeps: the right half of the grove's screen
+OVER, PICK = "Game over", "Choose where to start"
 _floors = {}                        # dungeon room -> [(place, floor, column, row)]
 _caves = {}                         # cave room -> [(place, its cells)]
 _parts, _cells = {}, {}
@@ -25,7 +26,7 @@ def ask(emu, flag):
 def read(ram, in_z3):
     """-> {"g": "z", "w": 0 or 1, "x", "y"} on a world's map (0..256), {"g": "z", "room", "door", "x", "y"}
     indoors (tiles of its 64x64; the door they came in by), {"g": "s", "a": area, "id": room, "x", "y"} on an area's map
-    (cells); None: no game is being
+    (cells); OVER or PICK on those two screens of Zelda's; None: no game is being
     played; False: nothing to go by just now (a menu, a door, a text box)"""
     if in_z3:
         b = ram(0x7E0010, 0x92)
@@ -48,7 +49,9 @@ def read(ram, in_z3):
                 w, x, y = BRIDGE if area == 0x80 and (x & 511) >= 256 else SPECIAL.get(area, WATERFALL)
                 return {"g": "z", "w": w, "x": x, "y": y}
             return {"g": "z", "w": area >> 6 & 1, "x": min(x / 16 + 0.5, 256), "y": min(y / 16 + 0.75, 256)}
-        return None if module < 6 and not menu else False
+        if module == 0x12 or b[0] == 0x1B:
+            return OVER if module == 0x12 else PICK
+        return None if module < 5 and not menu else False       # (5: on the way into the game)
     state, = struct.unpack("<H", ram(0x7E0998, 2))
     if state != 8 and not 0x0C <= state <= 0x12:        # playing, or its pause screen
         return None if state < 5 else False

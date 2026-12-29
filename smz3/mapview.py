@@ -830,7 +830,7 @@ class MapView:
 
         def draw(c):
             p = self.glide() if key else me
-            if not p or key and p[0] != key:
+            if self.room.resting or not p or key and p[0] != key:
                 return
             x, y = (round(a + b) for a, b in zip(at(*p[-2:]), self.off))
             s = ui.glyph("ring%d" % (int(app.now * 30 + 0.5) % ui.RINGS) if app.players else
