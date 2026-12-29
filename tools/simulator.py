@@ -58,9 +58,13 @@ class Web:
     def wake(self):
         self.events.put(None)
 
-    def present(self, top, bottom, over=()):
+    def present(self, top, bottom, over=(), above=()):
         with self.cond:
-            self.n, self.top, self.bottom = self.n + 1, top, ui.flat(bottom + list(over))
+            self.n += 1
+            if top is not None or bottom is not None:
+                self.top = top if top is None else ui.flat(top + list(above))
+            if bottom is not None:
+                self.bottom = ui.flat(bottom + list(over))
             self.cond.notify_all()
 
     def drop(self, name):

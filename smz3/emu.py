@@ -140,6 +140,7 @@ class Emulator:
         self.fast = self.paused = False
         self.quiet_until = 0.0          # no mailbox work before this: a state is loading, or the game rewinds
         self.loads, self.loaded_at = 0, -9.0    # states loaded so far, and when the last one was
+        self.tuner = None               # music.Tuner, while a pack plays
         self.on_exit = lambda: None
         self.log = None
 

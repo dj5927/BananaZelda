@@ -395,6 +395,8 @@ class Room:
             try:
                 if not emu.find_memory():
                     continue
+                if emu.tuner:
+                    emu.tuner.look(emu)
                 if self.multiworld:
                     with self.mail_lock:
                         self.exchange(emu)

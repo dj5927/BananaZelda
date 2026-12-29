@@ -932,9 +932,6 @@ class MapView:
     def set_show(self, n):
         self.choosing = False
         self.app.set("map_show", n)
-        if n == CAN:
-            self.app.note("Blue: reachable now\nOrange: once you beat a boss" if self.room.reach else
-                          "Start the game: then this shows what is reachable", 5)
 
     @staticmethod
     def _seen(c, x, y, r):

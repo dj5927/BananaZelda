@@ -6,6 +6,7 @@ import io
 import json
 import os
 import random
+import shutil
 import struct
 import sys
 import tempfile
@@ -18,8 +19,8 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, emu, ending, fanfare, game, hotkeys, hints, icons, logic, mapmaker, mapview, menus, names, net, players, rom, route,
-    store, sync, ui, voyage, where, zebes)
+    app, battery, emu, ending, fanfare, game, hotkeys, hints, icons, logic, mapmaker, mapview, menus, music, names, net, players,
+    rom, route, store, sync, title, ui, voyage, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
 SEED = json.load(open(HERE + "/seed.json"))
@@ -322,6 +323,181 @@ class Chests(unittest.TestCase):
         self.assertEqual(done(), {300})
         ram[0x10] = 9
         self.assertEqual(done(), set())
+
+
+class Music(unittest.TestCase):
+    """MSU-1 packs"""
+    def setUp(self):
+        self.a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        self.a.work = lambda fn, done=None, fail=None: done(fn()) if done else fn()
+        self.room = sync.Room(self.a.store, GUID)
+        self.rom = os.path.join(self.a.store.folder, "SMZ3-x.sfc")
+        with open(self.rom, "wb") as f:
+            f.write(b"ab" + music.CODE + b"cd")
+
+    def pack(self, folder, tracks, stem="t", head=b"MSU1"):
+        d = os.path.join(self.a.music_folder(), folder)
+        os.makedirs(d, exist_ok=True)
+        for n in tracks:
+            with open(os.path.join(d, "%s-%d.pcm" % (stem, n)), "wb") as f:
+                f.write(head + bytes(9))
+
+    @staticmethod
+    def state(chip=False, zipped=False, version=14):
+        core = b"#!s9xsnp:%04d\n" % version + b"NAM:000008:Removed\0" + b"RAM:-0" + b"\0\0\0\5" + b":" + b"abcde"
+        core += music.CHIP[14] if chip else b""
+        d = b"RASTATE\x01MEM " + struct.pack("<I", len(core)) + core + bytes(-len(core) % 8) + b"ACHV\3\0\0\0xyz" + bytes(5) + \
+            b"END " + bytes(4)
+        if zipped:
+            z = [zlib.compress(d[i:i + 50]) for i in range(0, len(d), 50)]
+            d = b"#RZIPv\x01#" + struct.pack("<IQ", 50, len(d)) + b"".join(struct.pack("<I", len(p)) + p for p in z)
+        return d
+
+    def test_packs(self):
+        self.pack("Both", [1, 2, 35, 99, 101, 140])
+        self.pack("Both", [3], head=b"RIFF")
+        self.pack("Both", [4], stem="._t")
+        self.pack("Deep/Zelda", [1, 2])
+        self.pack("Odd", [70])
+        self.pack("", [101], stem="loose")
+        open(os.path.join(self.a.music_folder(), "new.zip"), "wb").close()
+        got, zips = music.packs(self.a.music_folder())
+        self.assertEqual({p.name: p.says() for p in got}, {
+            "Both": "Zelda and Metroid: 3 and 2 tracks, 1 damaged", "Zelda": "Only Zelda: 2 tracks", "Odd": "No tracks SMZ3 plays",
+            "loose": "Only Metroid: 1 tracks"})
+        self.assertEqual(zips, 1)
+        self.assertEqual([music.label(p.key) for p in got], ["Both", "loose", "Odd", "Zelda"])
+
+    def test_the_table(self):
+        t = music.table(range(1, 60))
+        self.assertEqual(t, b"\xff" * 7 + b"\7" + bytes(24))                   # (as the game itself writes it)
+        self.assertEqual(music.table([*range(101, 141)])[16:21], b"\xff" * 5)
+        self.assertEqual(music.table([101, 142, 99, 200])[16:22], b"\1\0\0\0\0\2")
+
+    def test_the_tuner(self):
+        ram = bytearray(0x8000)
+        e = type("E", (), {"read_sram": lambda s, a, n: bytes(ram[a:a + n]),
+                           "write_sram": lambda s, a, d: ram.__setitem__(slice(a, a + len(d)), d)})()
+        t = music.Tuner([1, 101])
+        t.look(e)
+        self.assertEqual(sum(ram), 0)                                   # seen once: the game may be at it
+        ram[music.TABLE] = 4
+        t.look(e)
+        self.assertEqual(ram[music.TABLE], 4)
+        t.look(e)
+        self.assertEqual(bytes(ram[music.TABLE:music.TABLE + 32]), music.table([1, 101]))
+        self.assertEqual(sum(ram), 2)
+
+    def test_lent_and_given_back(self):
+        a = self.a
+        self.assertEqual(a.with_music(self.room, self.rom), self.rom)
+        self.pack("Both", [1, 101])
+        a.settings["music"] = "Both/t"
+        path = a.with_music(self.room, self.rom)
+        self.assertEqual(sorted(os.listdir(os.path.dirname(path))), ["SMZ3-x-1.pcm", "SMZ3-x-101.pcm", "SMZ3-x.msu", "SMZ3-x.sfc"])
+        self.assertTrue(music.sound(os.path.join(os.path.dirname(path), "SMZ3-x-1.pcm")))
+        self.assertTrue(a.emu.tuner and not a.no_music)
+        a.settings["music"] = ""
+        self.assertEqual(a.with_music(self.room, self.rom), self.rom)
+        self.assertFalse(os.path.exists(path))
+        self.assertIsNone(a.emu.tuner)
+        self.assertEqual(len(os.listdir(os.path.join(a.music_folder(), "Both"))), 2)    # the card's own stay
+
+    def test_the_game_starts_all_the_same(self):
+        a = self.a
+        a.settings["music"] = "Gone/t"
+        self.assertEqual(a.with_music(self.room, self.rom), self.rom)
+        self.assertIn("isn't on the card", a.no_music)
+        self.pack("Gone", [1])
+        with open(self.rom, "wb") as f:
+            f.write(b"a seed from before")
+        self.assertEqual(a.with_music(self.room, self.rom), self.rom)
+        self.assertIn("too old", a.no_music)
+
+    def test_states_from_before(self):
+        for zipped in (False, True):
+            self.assertEqual(music.with_chip(self.state(zipped=zipped)), self.state(chip=True))
+            self.assertIsNone(music.with_chip(self.state(chip=True, zipped=zipped)))
+        for bad in (b"", b"RASTATE\x01", self.state()[:60], self.state(zipped=True)[:70], self.state().replace(b"#!s9", b"#!s8")):
+            self.assertRaises((ValueError, struct.error, zlib.error), music.with_chip, bad)
+        self.assertRaises(KeyError, music.with_chip, self.state(version=15))
+        folder = self.a.store.game_folder(self.room.guid)
+        base = os.path.join(folder, "states")
+        os.makedirs(base)
+        for n, d in ((".state", self.state()), (".state.auto", self.state(zipped=True)), (".state3", self.state(chip=True))):
+            with open(os.path.join(base, "SMZ3-x" + n), "wb") as f:
+                f.write(d)
+            os.utime(os.path.join(base, "SMZ3-x" + n), (1e9, 1e9))
+        self.assertEqual(music.ready_states(folder, "SMZ3-x"), 0)
+        self.assertEqual(sorted(os.listdir(os.path.join(base, "before music"))), ["SMZ3-x.state", "SMZ3-x.state.auto"])
+        self.assertEqual(set(emu.state_files(folder, self.rom).values()), {1e9})        # (as old as they were)
+        with open(os.path.join(base, "SMZ3-x.state5"), "wb") as f:                      # one that can't be helped
+            f.write(self.state(version=15))
+        self.pack("Both", [1])
+        self.a.settings["music"] = "Both/t"
+        self.assertEqual(self.a.with_music(self.room, self.rom), self.rom)
+        self.assertIn("save state", self.a.no_music)
+
+    def test_the_screen(self):
+        a = self.a
+        self.pack("Both", [1, 101])
+        self.pack("Odd", [70])
+        a.push(app.Music(a))
+        a.tick(0)
+        self.assertIn("Zelda and Metroid: 1 and 1 tracks", words(a))
+        tap(a, "r:2")
+        self.assertEqual(a.settings["music"], "")                       # nothing in it to play
+        tap(a, "r:1")
+        self.assertEqual(a.settings["music"], "Both/t")
+        shutil.rmtree(os.path.join(a.music_folder(), "Both"))
+        tap(a, "again")
+        a.tick(0)
+        self.assertIn("Not on the card now", words(a))
+        tap(a, "r:0")
+        self.assertEqual(a.settings["music"], "")
+
+
+class TitleScreen(unittest.TestCase):
+    def test_the_checks(self):
+        k = title.Check(0)
+        k.step(0, ["Super Metroid"], True)
+        k.step(9, ["Super Metroid"], True)
+        self.assertIsNone(k.over)                                       # still looking
+        k.step(10, ["Super Metroid"], False)
+        self.assertEqual((k.over, k.good), (10, False))
+        k.step(12, ["Super Metroid"], True)
+        self.assertIsNone(k.over)                                       # looked for again
+        k.step(13, [], True)
+        self.assertIsNone(k.over)                                       # (it takes its time)
+        k.step(15, [], False)
+        self.assertEqual((k.over, k.good), (15, True))
+        k.step(20, [], True)
+        k.step(21, ["Super Metroid"], True)
+        self.assertTrue(k.good)
+        k.step(22, ["Super Metroid"], False)
+        self.assertFalse(k.good)
+
+    def test_it_moves_until_a_game_runs(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.tick(0)
+        self.assertTrue(a.above.tops and a.above_due)
+        seen = set()
+        for miss in ([], ["A Link to the Past"], list(title.NAMES)):
+            a.missing, a.title, born = lambda: miss, title.Title(a), time.monotonic()
+            for n in range(160):                                        # eight seconds of it
+                c = ui.Canvas()
+                a.title.draw(c, born + n / 20)
+                seen |= {o[1] for o in c.ops if o[0] == "i"}
+                self.assertTrue(all(o[0] != "i" or o[1] in a.backend.images for o in c.ops))
+                for o in c.ops:
+                    if o[0] == "i":
+                        self.assertTrue(min(o[2:6]) >= 0, o)
+        self.assertLessEqual({"t.hyrule", "t.zebes", "t.ribbon", "t.across", "t.shine", "t.flash", "t.em", "t.shoot"}, seen)
+        self.assertIn("v" + title.version(), "v" + open(os.path.join(HERE, "..", "VERSION")).read())
+        a.game_up = True
+        a.above_due = 0
+        a.draw_above()
+        self.assertIsNone(a.above_due)
 
 
 class Play(unittest.TestCase):
@@ -1635,7 +1811,7 @@ class Play(unittest.TestCase):
         self.assertEqual(taps, ["Unopened", "Reachable", "All chests", "No chests", "Unopened"])
         room.items = {"have": {"boots": 1}, "done": {271}, "game": "z3"}
         show(a, mapview.CAN)
-        self.assertIn("Start the game", a.note_text)            # (no game yet: nothing is made up)
+        self.assertEqual(a.note_text, "")                       # (switching to it says nothing)
         room.reach = logic.reach(logic.Seed(), room.items)
         a.dirty = True
         a.tick(0)
@@ -2192,13 +2368,13 @@ class Null:
     def wake(self):
         pass
 
-    def present(self, top, bottom, over=()):
-        for ops in (top or [], bottom, over):
+    def present(self, top, bottom, over=(), above=()):
+        for ops in (top or [], bottom or [], over, above):
             depth = 0
             for o in ops:
                 depth += {"c": 1, "u": -1}.get(o[0], 0)
                 assert depth in (0, 1), "clips"
-                if o[0] == "i" and o[1] in ("letters", "metroid") or o[1:2] == ("em.s",):
+                if ops is not above and (o[0] == "i" and o[1] in ("letters", "metroid") or o[1:2] == ("em.s",)):
                     assert 0 <= o[6] and o[6] + o[8] <= ui.W, o
                     assert o[1] in self.images, o
                 if o[0] == "t":

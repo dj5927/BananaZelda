@@ -9,7 +9,7 @@ DEFAULTS = {
     "name": "", "link": "", "samus": "", "heart_color": "red", "heart_beep": "half", "quick_swap": False,
     "energy_beep": True, "spinjumps": False,
     "shader": "", "last_shader": "", "ff_speed": 0, "ff_hold": True, "rewind": True, "resume": True, "integer": False,
-    "top_messages": False, "fanfare": True, "voyage": True, "tools": True, "traps": True, "map_zoom": False, "map_show": 1,
+    "music": "", "top_messages": False, "fanfare": True, "voyage": True, "tools": True, "traps": True, "map_zoom": False, "map_show": 1,
     "last_options": {}}
 
 

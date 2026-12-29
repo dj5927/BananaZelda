@@ -312,7 +312,7 @@ class Color(C.Structure):
     _fields_ = [("r", C.c_uint8), ("g", C.c_uint8), ("b", C.c_uint8), ("a", C.c_uint8)]
 
 
-ARGB8888, XRGB8888, RGBA32 = 0x16362004, 0x16161804, 0x16762004
+ARGB8888, XRGB8888 = 0x16362004, 0x16161804
 
 
 NOWHERE = (1 << 30, 1 << 30, -1, -1)    # parts of the picture are (left, top, right, bottom)
@@ -398,8 +398,10 @@ class Painter:
 
     def image(self, name, w, h, rgba):
         self.drop(name)
-        keep = C.create_string_buffer(rgba, len(rgba))
-        self.images[name] = keep, self.sdl.SDL_CreateRGBSurfaceWithFormatFrom(keep, w, h, 32, w * 4, RGBA32)
+        turned = bytearray(rgba)            # as the screen has its colours: SDL is much quicker at laying those down
+        turned[0::4], turned[2::4] = rgba[2::4], rgba[0::4]
+        keep = C.create_string_buffer(bytes(turned), len(rgba))
+        self.images[name] = keep, self.sdl.SDL_CreateRGBSurfaceWithFormatFrom(keep, w, h, 32, w * 4, ARGB8888)
 
     def drop(self, name):
         self.done = None
@@ -418,13 +420,13 @@ class Painter:
         if s:
             self.smooth.move_to_end(key)
             return s
-        s = self.sdl.SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, RGBA32)
+        s = self.sdl.SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, ARGB8888)
         if not s or self.sdl.SDL_SoftStretchLinear(self.images[name][1], C.byref(Rect(*part)), s, None):
             if s:
                 self.sdl.SDL_FreeSurface(s)
             return None
         self.smooth[key] = s
-        while len(self.smooth) > 1 and (len(self.smooth) > 160 or sum(k[2] * k[3] for k in self.smooth) > 4000000):
+        while len(self.smooth) > 1 and (len(self.smooth) > 400 or sum(k[2] * k[3] for k in self.smooth) > 4000000):
             self.sdl.SDL_FreeSurface(self.smooth.popitem(last=False)[1])
         return s
 
@@ -873,10 +875,10 @@ class Backend:
         except OSError:
             pass
 
-    def present(self, top, bottom, over=()):
-        """over: what lies on top of the bottom panel's picture. -> the seconds spent on waiting for the display"""
+    def present(self, top, bottom, over=(), above=()):
+        """over: what lies on top of the bottom panel's picture; above: of the top one's. -> the seconds spent on waiting for the display"""
         waited = self.display.waited
-        for n, ops, more in ((0, top, ()), (1, bottom, over)):
+        for n, ops, more in ((0, top, above), (1, bottom, over)):
             if ops is not None and (ops, more) != self.last[n]:
                 self.last[n] = ops, more
                 self.display.show(n, *self.painters[n].paint(ops, more))
