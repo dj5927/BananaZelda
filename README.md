@@ -43,6 +43,7 @@ Store's installed, take the port's two out of `roms/ports`.
   all is well, yellow items are on their way, orange no internet. Tap it to have that in words.
 - Super Metroid's map has the squares you have been in in pink, as the game's own map does.
 - It also shows your ship, the save, map, energy and missile stations and the four bosses; tap one for its name.
+- Each elevator to another area says where it goes; tap its arrow or the name to see the map there.
 - **Red stripes** and a **!** mark a Metroid room you could get stuck in with the items you have; tap the sign for what
   it takes to get out. It knows the rooms that lock or drop you, not every jump (Settings, Trap warnings).
 - On either game's game over screen and where you choose a start, the map is gray; tap it to look at it all the same.

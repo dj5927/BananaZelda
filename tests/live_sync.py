@@ -12,7 +12,6 @@ sys.path.insert(0, ROOT)
 from smz3 import emu, game, logic, net, rom, store, sync  # noqa: E402
 
 guid, players = sys.argv[1], json.load(open(sys.argv[2]))
-base = int(time.time()) % 3000          # locations not used by an earlier run: the server refuses repeats
 passed = failed = 0
 
 
@@ -60,6 +59,9 @@ a, b = Side(0), Side(1)
 check("seed and player recognised in the game's memory", until(lambda: a.room.linked and b.room.linked))
 check("events so far arrive", until(lambda: a.room.events and b.room.events))
 time.sleep(4)
+# four locations no earlier run has used: the server refuses repeats
+used = {e["location"] for e in b.room.events.values()}
+base = next(i for i in range(256, 3000) if not used & {(i + k - 256) * 8 + 0x8000 for k in range(4)})
 n = len(b.room.owed)
 check("the backlog is delivered", until(lambda: b.mail()["rptr"] == n, 25 + n / 4))     # (each run leaves more)
 a.find(base, 0x12, 1)

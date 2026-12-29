@@ -1728,6 +1728,9 @@ class RoomScreen(Screen):
                      kind="danger" if k == "quit" else "plain", off=k == "share" and not self.room.multiworld)
 
     def play(self):
+        if self.app.room is not self.room:      # (closed a moment ago)
+            return
+
         def say(t):
             self.busy = t
 

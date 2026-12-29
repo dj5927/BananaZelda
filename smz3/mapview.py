@@ -15,7 +15,7 @@ from .ui import BG, BLACK, DIM, GOLD, INK, PANEL, RAISED
 
 DARK = "#05080D"                                # behind the Metroid maps; the Zelda ones lie on the screen's own
 AREAS = ("Crateria", "Brinstar", "Norfair", "Wrecked Ship", "Maridia", "Tourian")
-BOUNDS = ((5, 0, 58, 22), (4, 0, 58, 21), (1, 1, 38, 19), (9, 9, 23, 21), (8, 0, 44, 22), (11, 9, 22, 22))
+BOUNDS = ((5, 0, 58, 22), (4, 0, 58, 22), (1, 1, 38, 19), (9, 9, 23, 21), (8, 0, 44, 22), (11, 9, 22, 22))
 SHOWS = (("Unopened", "All chests", "Chests off", "Reachable"),
          ("Not taken", "All items", "Items off", "Reachable"))
 CAN = 3                                         # the last of these: what the player can get now
@@ -176,7 +176,7 @@ class Atlas:
                 return
             try:
                 if job is None:
-                    d = mapmaker.unpack(self._read(os.path.join(self.folder, "world")))
+                    d = mapmaker.unpack(self._read(os.path.join(self.folder, mapmaker.WORLD)))
                     for n in ("z0", "z1"):
                         d[n] = d[n][:2] + (cloudless(d[n][2]),)
                     for n in range(6):
@@ -203,7 +203,7 @@ class Atlas:
     def _broken(self, job):
         try:
             path = job[1] if isinstance(job, tuple) else os.path.join(
-                self.folder, {"menus": mapmaker.MENUS, "ending": ending.FILE}.get(job, "world"))
+                self.folder, {"menus": mapmaker.MENUS, "ending": ending.FILE}.get(job, mapmaker.WORLD))
             os.unlink(path)
         except OSError:
             pass
@@ -917,7 +917,7 @@ class MapView:
 
     def _warning(self, c, at, trap):
         """the sign over a room that would hold them; a tap tells what it takes"""
-        room, name, (x, y, w, _), words = trap
+        room, _, (x, y, w, _), words = trap
         warps = [(i, j) for _, (_, on, i, j) in WARPS if on == self.area]
         far = lambda i: min([4] + [math.hypot(i - p, y - 1 - q) for p, q in warps])     # clear of their numbers
         x = max(range(x, x + w), key=lambda i: (far(i), -abs(i - x - (w - 1) / 2)))
@@ -929,33 +929,22 @@ class MapView:
             c.rect(x - r, y - r, r * 2, r * 2, "#F03020", 4)
             c.mid(x, y - r, r * 2, "!", r + 7, INK, 1, "c")
             c.hit("trap:%x" % room, x - 15, y - 15, 30, 30, lambda: self.app.note(
-                "You could get stuck in %s\nBring %s" % (name, words), 6), near=True)
+                "Bring " + words, 6), near=True)
 
     def _stations(self, c, at):
-        """where to save, to fill up and to see a map, and the four bosses: gray once beaten"""
-        r = 10 if self.zoom else 7
+        """where to save, to fill up and to see a map, as the game's own map marks them, and the four bosses: gray
+        once beaten"""
+        k = 3 if self.zoom else 2
         self.app.sheet("icons")
         for n, (kind, area, x, y, name) in enumerate(zebes.STATIONS):
             if area != self.area:
                 continue
             x, y = map(round, at(x, y))
-            if not self._seen(c, x, y, r + 8):
+            if not self._seen(c, x, y, k * 10):
                 continue
-            if kind == "ship":
-                k = 2 if self.zoom else 1
-                for a, b, w, h, color in ((-9, -2, 18, 6, BLACK), (-6, -6, 12, 5, BLACK), (-8, -1, 16, 4, "#E8963C"),
-                                          (-5, -5, 10, 4, "#F4C87A"), (-3, -4, 6, 2, "#5BE08A"),
-                                          (-7, 4, 3, 3, "#B8BEC8"), (4, 4, 3, 3, "#B8BEC8")):
-                    c.rect(x + a * k, y + b * k, w * k, h * k, color, 1)
-            else:
-                c.rect(x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2, BLACK, 3)
-                c.rect(x - r, y - r, r * 2, r * 2, {"save": "#6EE7A0", "map": "#F0F0F4"}.get(kind, "#D04860"), 3)
-                if kind in ("save", "map"):
-                    c.mid(x, y - r, r * 2, kind[0].upper(), r + 6, BLACK, 1, "c")
-                else:
-                    c.rect(x - r + 1, y - r + 1, r * 2 - 2, r * 2 - 2, BG, 2)
-                    c.image("icons", icons.source("missile" if kind == "missile" else "etank", True), x - r + 1,
-                            y - r + 1, r * 2 - 2, r * 2 - 2, True)
+            for sign, by in (("energy", -3), ("missile", 3)) if kind == "both" else ((kind, 0),):
+                left, w = mapmaker.SIGNS[sign]
+                c.image("map.signs", (left, 0, w, 8), x + (by - w // 2) * k, y - 4 * k, w * k, 8 * k)
             c.hit("station:%d" % n, x - 14, y - 14, 28, 28, lambda name=name: self.app.note(name, 4), near=True)
         flags, r = bytes.fromhex(self.room.g.get("flags", "")), 16 if self.zoom else 11
         for name, area, x, y in zebes.BOSSES:
@@ -966,6 +955,37 @@ class MapView:
                     c.image("icons", icons.source(name, not dead), x - r, y - r, r * 2, r * 2, True)
                     c.hit("boss:" + name, x - 15, y - 15, 30, 30, lambda name=name, dead=dead: self.app.note(
                         name.title() + (", beaten" if dead else ""), 4), near=True)
+
+    def ride(self, n, end):
+        """to the map at that end of an elevator, and there to its arrow"""
+        area, x, y = zebes.LIFTS[n][end][:3]
+        self.pick_area(area)
+        self.cam, self.chosen = [x, y], "lift:%d" % n
+
+    def _lifts(self, c, at):
+        """where the elevators to other maps go; a tap on the arrow or the name goes there"""
+        size, r = (15, 13) if self.zoom else (11, 8)
+        for n, ends in enumerate(zebes.LIFTS):
+            for end, (area, x, y, _, side) in enumerate(ends):
+                if area != self.area:
+                    continue
+                x, y = map(round, at(x, y))
+                name = ends[1 - end][3]
+                w = math.ceil(ui.width(name, size, 1)) + 10
+                left = x + r if side > 0 else x + r - w if side == 0 else x - r
+                top = y - r + (0, r * 2 + 1, -r * 2 - 1)[1 - side]
+                if not self._seen(c, x, y, w + r):
+                    continue
+                go = lambda n=n, end=end: self.ride(n, 1 - end)
+                lit = self.chosen == "lift:%d" % n
+                if (area, end, n) == (1, 1, 0):     # the one the game's own map has no arrow for: another's
+                    k = round(8 * (3 if self.zoom else r / 6))
+                    c.image("map.s1", (26 * 8, 8 * 8, 8, 8), x - k // 2, y - k // 2, k, k)
+                c.rect(left - 1, top - 1, w + 2, r * 2 + 2, BLACK, 4)
+                c.rect(left, top, w, r * 2, GOLD if lit else RAISED, 4)
+                c.mid(left + 5, top, r * 2, name, size, BLACK if lit else INK, 1)
+                c.hit("lift:%d.%d" % (n, end), x - 14, y - 14, 28, 28, go, near=True)
+                c.hit("lift:%d.%d-" % (n, end), left, top + r - 14, w, 28, go, near=True)
 
     def _metroid(self, c, top, h):
         me = self.glide()
@@ -987,6 +1007,7 @@ class MapView:
                         round(oy + y * 8 * s), round(wide * 8 * s), round(high * 8 * s))
             at = lambda x, y: (ox + (x * 8 + 4) * s, oy + (y * 8 + 4) * s)
             self._stations(c, at)
+            self._lifts(c, at)
             self._marks(c, [at(q[1], q[2]) + (q[3], q[4], None) for q in PLACES["s"] if q[0] == self.area], True,
                         self.zoom)
             self._warps(c, 1, self.area, at)

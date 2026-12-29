@@ -16,6 +16,14 @@ STATIONS = [(k, a, x, y, n) for k, rows in (
     ("missile", ((1, 5, 8, "Missile refill"),)),
     ("both", ((1, 54, 19, "Energy and missile refill"), (5, 11, 17, "Energy and missile refill"))),
 ) for a, x, y, n in rows]
+# the two ends of each elevator between two maps: area, x, y of its arrow, the name the other end gives it, and
+# where the other's has room: 1 right of the arrow, 0 under it, -1 over it
+LIFTS = (((0, 6, 12, "Crateria", 1), (1, 9, 0, "Green Brinstar", 1)),
+         ((0, 23, 21, "Crateria", 1), (1, 26, 8, "Blue Brinstar", -1)),
+         ((0, 34, 11, "Crateria", 1), (1, 37, 4, "Red Brinstar", 1)),
+         ((0, 17, 13, "Crateria", 0), (5, 20, 9, "Tourian", 1)),
+         ((0, 52, 14, "Crateria", 1), (4, 34, 1, "Maridia", 1)),
+         ((1, 41, 22, "Brinstar", 1), (2, 10, 1, "Norfair", 1)))
 BOSSES = (("kraid", 1, 56, 20), ("phantoon", 3, 19, 20), ("draygon", 4, 40, 11), ("ridley", 2, 23, 18))
 
 _blast = lambda h: h("morph") and (h("bombs") or h("pb"))
@@ -42,7 +50,7 @@ TRAPS = {
     0xA98D: ((2, 12, 11, 8, 1), _HURT, _hurt, (), (2, 2), _never),
     0xD95E: ((4, 24, 9, 2, 1), _HURT, _hurt, (), (4, 2), _never),
     0xB32E: ((2, 23, 17, 1, 2), _HURT, _hurt, (), (2, 1), _never),
-    0xDA60: ((4, 39, 10, 2, 2), "Gravity Suit, and Missiles, Supers or Charge", lambda h: h("gravity") and _hurt(h), (),
+    0xDA60: ((4, 39, 10, 2, 2), "Gravity, and Missiles, Supers or Charge", lambda h: h("gravity") and _hurt(h), (),
              None, _never),
 }
 

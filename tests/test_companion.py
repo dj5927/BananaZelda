@@ -434,9 +434,9 @@ class Play(unittest.TestCase):
             look()
             for h in list(a.canvas.hits):
                 if h["key"].startswith("trap:"):
-                    h["fn"]()
-                    for line in a.note_text.split("\n"):
-                        self.assertLessEqual(ui.width(line, 14, 1), app.SAY, line)
+                    h["fn"]()                               # what to bring, in one line
+                    self.assertTrue(a.note_text.startswith("Bring ") and "\n" not in a.note_text)
+                    self.assertLessEqual(ui.width(a.note_text, 16, 1), app.SAY, a.note_text)
         room.where = dict(room.where, a=1)
         room.items["have"] = {"morph": 1, "bombs": 1}
         self.assertNotIn("trap:9b9d", look())
@@ -446,6 +446,39 @@ class Play(unittest.TestCase):
         px = bytes((58, 38, 84, 255)) * (512 * 256)
         red = mapview.striped(px, 1)
         self.assertEqual((red[(40 * 512 + 48) * 4 + 3], red[(40 * 512 + 47) * 4 + 3], len(red)), (255, 0, len(px)))
+
+    def test_play_after_the_seed_was_closed(self):
+        a, r, room = screen()
+        a.room, ran = None, []
+        a.work = lambda *q: ran.append(q)
+        r.play()
+        self.assertEqual((ran, r.busy), ([], ""))
+
+    def test_elevators_go_to_the_other_map(self):
+        a, r, room = screen()
+        room.where = {"g": "s", "a": 0, "id": 0x92FD, "x": 20.0, "y": 5.0}
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), {h["key"]: h for h in a.canvas.hits})[2]
+        for zoom in (False, True):
+            for n, ends in enumerate(zebes.LIFTS):
+                for end, (area, x, y, _, _) in enumerate(ends):
+                    for part in ("", "-"):                      # its arrow, its name
+                        r.map.set_zoom(zoom)
+                        r.map.ride(n, end)
+                        key = "lift:%d.%d%s" % (n, end, part)
+                        hits = look()
+                        self.assertIn(key, hits)
+                        bx, by, w, h = hits[key]["box"]
+                        if not zoom:                            # (zoomed, the words are on the sheet that slides)
+                            self.assertIn(ends[1 - end][3], words(a))
+                            self.assertTrue(12 <= bx and bx + w <= 628, (key, bx, w))
+                            plates = [h["box"] for k, h in hits.items() if k.startswith("lift:") and k[-1] == "-"]
+                            for i, q in enumerate(plates):      # (their plates are 16 high, their boxes 28)
+                                for o in plates[:i]:
+                                    self.assertTrue(q[0] >= o[0] + o[2] or o[0] >= q[0] + q[2] or
+                                                    abs(q[1] - o[1]) >= 18, (q, o))
+                        hits[key]["fn"]()
+                        there = ends[1 - end]
+                        self.assertEqual((r.map.view, r.map.area, r.map.cam), ("s", there[0], list(there[1:3])))
 
     def test_the_game_is_watched_through_a_death(self):
         a, r, room = screen()
@@ -1765,7 +1798,8 @@ class Maps(unittest.TestCase):
     def test_the_real_games(self):
         found = rom.find_games([os.environ["SMZ3_ROMS"]])
         z3, sm = (rom.read_game(*found[k])[1] for k in ("z3", "sm"))
-        for w, h, px in [mapmaker.world(z3, k) for k in (0, 1)] + [mapmaker.area(sm, 5), mapmaker.marks(z3, sm)]:
+        for w, h, px in [mapmaker.world(z3, k) for k in (0, 1)] + [mapmaker.area(sm, 5), mapmaker.marks(z3, sm),
+                                                                     mapmaker.signs(sm)]:
             self.assertEqual(len(px), w * h * 4)
             self.assertGreater(len({px[i:i + 4] for i in range(0, len(px), 4)}), 3)
         path = os.path.join(tempfile.mkdtemp(), "x.sfc")

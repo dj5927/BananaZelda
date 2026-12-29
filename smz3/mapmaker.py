@@ -19,6 +19,7 @@ from .z3cpu import I, M, X, Cpu
 
 VERSION = "2"               # of the pictures: a folder of its own for each
 SIZES = (384, 192, 128, 64)     # a room's pictures: 6, 3, 2 and 1 pixels a tile
+WORLD = "world-2"           # the maps' file, and another number whenever something is added to it
 MENUS = "menus-3"           # the item screens' file; another number whenever menus.py lays them out anew
 with open(os.path.join(ui.HERE, "data", "places.json"), encoding="utf-8") as _f:
     PLACES = json.load(_f)
@@ -122,6 +123,20 @@ def area(sm, n):
                 kept[w] = [b"".join(colors[v] for v in (r[::-1] if w >> 14 & 1 else r)) for r in t]
         rows += [b"".join(kept[w][y] for w in line) for y in range(8)]
     return 512, 256, b"".join(rows)
+
+
+SIGNS = {"save": (0, 8), "map": (8, 8), "energy": (16, 8), "missile": (24, 8), "ship": (32, 16)}      # x, width
+
+
+def signs(sm):
+    """what Super Metroid's own map marks its stations and the ship with, side by side"""
+    at, out = (0xB6 & 0x7F) << 15, [[] for _ in range(8)]
+    for n, tile in enumerate((0x8D, 0x8E, 0x8C, 0x8B, 0x8F, 0x8F)):
+        shades, flip = 15 if n else 10, n == 5          # (the ship is one half, twice)
+        colors = [b"\0\0\0\0"] + [_rgb(c) + b"\xff" for c in struct.unpack_from("<15H", sm, at + 0x7002 + shades * 32)]
+        for y, r in enumerate(_tile(sm, at + 0x4000 + tile * 32)):
+            out[y] += [colors[v] for v in (r[::-1] if flip else r)]
+    return 48, 8, b"".join(b"".join(r) for r in out)
 
 
 def _lz(d, i):
@@ -346,12 +361,14 @@ def main(where, z3_path, z3_member, sm_path, sm_member):
                 shutil.rmtree(os.path.join(home, n), ignore_errors=True)
     z3 = rom.read_game(z3_path, z3_member or None)[1]
     say = lambda *a: print(*a, flush=True)
-    path = os.path.join(where, "world")
+    path = os.path.join(where, WORLD)
+    if os.path.exists(os.path.join(where, "world")):
+        os.unlink(os.path.join(where, "world"))     # (the one before)
     if not os.path.exists(path):
         sm = rom.read_game(sm_path, sm_member or None)[1]
         d = {"z%d" % k: world(z3, k) for k in (0, 1)}
         d.update({"s%d" % n: area(sm, n) for n in range(6)})
-        d["marks"] = marks(z3, sm)
+        d["marks"], d["signs"] = marks(z3, sm), signs(sm)
         _keep(path, d)
     say("world")
     path = os.path.join(where, MENUS)
