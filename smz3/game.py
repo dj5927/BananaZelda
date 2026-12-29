@@ -136,6 +136,12 @@ def read_items(mem, checks=None, saved=False):
     """-> {'game': 'z3' or 'sm', 'have': {...}, 'done': set of location ids}, or None at the start-up screens.
     saved: neither game runs, both are read as they were saved"""
     in_z3 = not saved and mem.sram(GAME_FLAG, 2) == b"\0\0"
+    if not saved:
+        # a new game's save RAM holds anything until the game has made it and put A Link to the Past's mark there, and
+        # Super Metroid's work RAM until that has loaded its save (its state $1F)
+        state = 8 if in_z3 else struct.unpack("<H", mem.ram(0x7E0998, 2))[0]
+        if mem.sram(0x3E1, 2) != b"\xaa\x55" or not 5 <= state <= 0x2C or state == 0x1F:
+            return None
     have = {}
     # Super Metroid: live in work RAM while it plays, else its copy in the save RAM
     if in_z3 or saved:

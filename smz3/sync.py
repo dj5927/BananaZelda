@@ -67,9 +67,12 @@ class Room:
         self.player = None                  # logic.now()'s, for the ways there
         self.counted = None
         self.crossing = None                # another world they are on their way to: "s", "z", "light", "dark" or, by
-        # elevator, the room they leave; "": to none after all
+        # elevator or tunnel, a key of zebes.RIDES, or voyage.STARTS'; "": to none after all
         self.dark = False                   # Link is in the Dark World, or was when he was last seen
-        self.ride = None                    # the room they are leaving by its elevator
+        self.ride = None                    # the elevator's room or the door they are leaving by
+        self.place = None                   # the world or area they were seen in last, as crossing has it
+        self.leap, self.leapt = False, None     # a state or a new start may have moved them; the loads of the last told
+        self.flag = False                   # the game's own word for the Dark World
         self.about = None                   # (states loaded, the game, Zelda's world) when last looked
         self.credits = None                 # while they roll: this game's g["end"]
         self.mail = None
@@ -357,7 +360,8 @@ class Room:
         self.rules = rules
         self.seen = self.had = None
         self.items = self.reach = self.player = self.counted = self.mail = self.where = self.outdoors = self._side = None
-        self.resting = self.crossing = self.about = None
+        self.resting = self.crossing = self.about = self.place = self.ride = self.leapt = None
+        self.leap = False
         self.game_error = ""
         self.trouble_at = 0.0
         self.linked = False
@@ -416,9 +420,12 @@ class Room:
                 return
             self.credits = None
             items = game.read_items(emu.memory(), self.checks)
+            if items is None:
+                self._taken(None)
+                return
             sent = self.owed[:self.mail["rptr"]] if self.multiworld and self.mail else []
             count = items, [o[2] for o in sent]
-            if self.rules and items and count != self.counted:
+            if self.rules and count != self.counted:
                 self.reach, self.counted = logic.reach(self.rules, *count), count
                 self.player = logic.now(self.rules, *count)
                 self.player.key = time.monotonic()   # (which one this is, for who keeps an answer)
@@ -426,7 +433,7 @@ class Room:
             if self.loads != emu.loads:
                 self.loads, self.seen, self.had = emu.loads, None, None
             if self.rules:
-                self._taken(items and items["done"])
+                self._taken(items["done"])
             if items != self.items:
                 self.items = items
                 self.changed()
@@ -454,6 +461,13 @@ class Room:
         """what this player found for themselves, which samus.link is never told: [when, location, item]; when 0:
         before the app kept count"""
         own, at = self.g.get("own"), time.time() if "own" in self.g else 0
+        if not self.g.get("own_right"):             # up to 1.0.12 what the RAM held before a save was loaded counted, all
+            self.g["own_right"] = True              # of it at once: what isn't taken goes
+            if own:
+                many = collections.Counter(o[0] for o in own)
+                own = self.g["own"] = [o for o in own if many[o[0]] <= AT_ONCE or o[1] in done]
+                self.store.save()
+                self.changed()
         known = {o[1] for o in own or ()}
         new = [[at, i, self.rules.own[i]] for i in sorted(done - known) if i in self.rules.own]
         if new or own is None:
@@ -494,7 +508,7 @@ class Room:
                 time.sleep(0.05 if emu.fresh else 0.5)
                 continue
             if p is None or isinstance(p, str):         # (from there they may start anywhere)
-                self.about = None
+                self.about, self.leap = None, True
             if p is False or emu is not self.emu:
                 continue
             rests = p if isinstance(p, str) else None
@@ -503,6 +517,8 @@ class Room:
                 self.changed()
             if rests:
                 continue
+            if p:
+                self._land(emu, p)
             self._walk(emu, p)
             self.where_at = (start + end) / 2
             if p == self.where:
@@ -513,30 +529,55 @@ class Room:
                 self.moved()
 
     def _cross(self, emu, side, world, more=None):
-        """tells when they leave for another world or take an elevator, by themselves: not by a state, a rewind or a new
-        start. more: as where.ask() tells it"""
-        if side == "z" and more is not None and more != self.dark:
-            self.dark = more
+        """tells when they leave for another world or area by themselves; by a state or a new start _land() does. more:
+        as where.ask() tells it"""
+        self._way(emu, side, world, more)
+        if side == "z" and more is not None and world in (None, int(more)):     # (outdoors the two must agree)
+            self.flag = more
+            if not self.leap:
+                self._shade(more)           # (after the word that they leave)
+
+    def _shade(self, dark):
+        if dark != self.dark:
+            self.dark = dark
             self.changed()
+
+    def _way(self, emu, side, world, more):
         ride, self.ride = self.ride, more if side == "s" else None
         was, now = self.about, [emu.loads, side, world]
-        if "REWIND" in emu.held or time.monotonic() < emu.quiet_until or was and was[0] != emu.loads:
-            self.crossing = ""              # (one that is shown is over, too)
+        back = "REWIND" in emu.held
+        if back or time.monotonic() < emu.quiet_until or was and was[0] != emu.loads:
+            self.leap = not back
+            if back or self.leapt != emu.loads:
+                self.crossing = ""          # (one that is shown is over, too)
         elif was:
             if was[1] != side:
                 if was[-1] != side:         # (once more: it must not be a slip)
                     self.about = was[:3] + [side]
                     return
                 self.crossing = side
-            elif self.ride and not ride and self.ride in zebes.RIDES:
+            elif self.ride != ride and self.ride in zebes.RIDES:
                 self.crossing = self.ride
             elif world is None:
                 now[2] = was[2]
             elif was[2] not in (None, world):
                 self.crossing = ("light", "dark")[world]
             if self.crossing:
+                self.leap = False           # (that is told, then)
                 self.moved()
         self.about = now + [side]
+
+    def _land(self, emu, p):
+        """they are seen. After a state was loaded, or a new start: tells of it if that is in another world or area"""
+        place = "area:%d" % p["a"] if p["g"] == "s" else ("light", "dark")[p["w"] if "w" in p else bool(self.flag)]
+        was, self.place = self.place, place
+        if self.leap:
+            if was not in (None, place):
+                self.crossing, self.leapt = place, emu.loads
+                self.moved()
+            if p["g"] == "z":
+                self._shade(place == "dark")
+            self.leap = time.monotonic() < emu.quiet_until      # (what is seen may still be from before)
 
     def _walk(self, emu, p):
         """keeps the squares of Metroid's map that the game has as seen; it counts a new one a moment later"""

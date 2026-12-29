@@ -19,7 +19,7 @@ from .z3cpu import I, M, X, Cpu
 
 VERSION = "3"               # of the pictures: a folder of its own for each
 SIZES = (384, 192, 128, 64)     # a room's pictures: 6, 3, 2 and 1 pixels a tile
-WORLD = "world-3"           # the maps' file, and another number whenever something is added to it
+WORLD = "world-4"           # the maps' file, and another number whenever something is added to it
 MENUS = "menus-3"           # the item screens' file; another number whenever menus.py lays them out anew
 with open(os.path.join(ui.HERE, "data", "places.json"), encoding="utf-8") as _f:
     PLACES = json.load(_f)
@@ -139,6 +139,45 @@ def signs(sm):
     return 48, 8, b"".join(b"".join(r) for r in out)
 
 
+def station(sm):
+    """the machine in the map stations with its green screen, large and at half the size, with a dark line around: out
+    of the room that has it, whose blocks lie in the ROM packed"""
+    table, tiles, colors, level = (icons.unpack(sm, at) for at in (0x21227B, 0x20060B, 0x213C9C, 0x2703C3))
+    colors = [tuple(_rgb(c)) for c in struct.unpack_from("<128H", colors)]
+    px = [[None] * 64 for _ in range(48)]
+    for by in range(3):                             # its blocks, of which the first 256 are every room's
+        for bx in range(4):
+            v, = struct.unpack_from("<H", level, 2 + ((9 + by) * 16 + 3 + bx) * 2)
+            if v & 1023 in (0xFF, 0x14A, 0x147):    # nothing there; its foot
+                continue
+            for q in range(4):
+                t, = struct.unpack_from("<H", table, ((v & 1023) - 256) * 8 + (q ^ (v >> 10 & 3)) * 2)
+                if (t & 1023) * 32 >= len(tiles):       # (a clear one)
+                    continue
+                rows = _tile(tiles, (t & 1023) * 32)
+                rows = rows[::-1] if (t >> 15) ^ (v >> 11 & 1) else rows
+                for y, r in enumerate(rows):
+                    for x, c in enumerate(r[::-1] if (t >> 14 ^ v >> 10) & 1 else r):
+                        if c:
+                            px[by * 16 + q // 2 * 8 + y][bx * 16 + q % 2 * 8 + x] = colors[(t >> 10 & 7) * 16 + c]
+    half = [[None] * 32 for _ in range(24)]
+    for y in range(24):
+        for x in range(32):
+            four = [p for p in (px[y * 2 + a][x * 2 + b] for a in (0, 1) for b in (0, 1)) if p]
+            if len(four) > 1:
+                half[y][x] = tuple(sum(c) // len(four) for c in zip(*four))
+    w, h, out = STATION[0] + STATION[2], STATION[1], bytearray()
+    for y in range(h):
+        for pic, wide, left in ((px, STATION[0], 9), (half, STATION[2], 4)):
+            there = lambda x, y: 0 <= y < len(pic) and 0 <= x < len(pic[0]) and pic[y][x]
+            for x in range(wide):
+                a, b = x - 1 + left, y - 1
+                p = there(a, b)
+                edge = any(there(a + i, b + j) for i in (-1, 0, 1) for j in (-1, 0, 1))
+                out += bytes(p) + b"\xff" if p else b"\x0b\x11\x16\xff" if edge else b"\0\0\0\0"
+    return w, h, bytes(out)
+
+
 def letters(sm):
     """the capitals Super Metroid writes its areas' names with, side by side, 8x8 each"""
     at, rows = ((0x9A & 0x7F) << 15) + 0x3200 + 0xE0 * 16, []
@@ -188,6 +227,7 @@ _MINI = ((".gRRggRRg.", "gRRRggRRRg", "gRrrggrrRg", "gggGWWGggg", "gRRgWkgRRg", 
           "gdddddddig", "gggggggggg"))
 _INKS = {"g": (240, 184, 40), "G": (255, 224, 120), "R": (208, 56, 48), "r": (144, 32, 40), "W": (255, 248, 220),
          "k": (16, 16, 24), "d": (120, 96, 80), "i": (120, 96, 80)}
+STATION = 48, 34, 26, 18    # the map machine: its width and height, and at half the size, beside it
 MARKS = 18                  # the marks' size, side by side: chest, opened, item, taken, small chest, opened
 
 
@@ -384,6 +424,7 @@ def main(where, z3_path, z3_member, sm_path, sm_member):
         d = {"z%d" % k: world(z3, k) for k in (0, 1)}
         d.update({"s%d" % n: area(sm, n) for n in range(6)})
         d["marks"], d["signs"], d["letters"] = marks(z3, sm), signs(sm), letters(sm)
+        d["station"] = station(sm)
         _keep(path, d)
     say("world")
     path = os.path.join(where, MENUS)

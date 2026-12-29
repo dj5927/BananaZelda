@@ -92,6 +92,8 @@ class Tracker(unittest.TestCase):
         struct.pack_into("<H", sram, 0x3922, 399)
         struct.pack_into("<H", sram, 0x3902, 0x1004)
         sram[0x20C0 + 3] = 4
+        self.assertIsNone(game.read_items(mem, checks))         # (no save is made yet)
+        sram[0x3E1:0x3E3] = b"\xaa\x55"
         r = game.read_items(mem, checks)
         h = r["have"]
         self.assertEqual((r["game"], h["sword"], h["boomerang"], h["hearts"], h["bigkeys"], h["etank"]),
@@ -103,6 +105,8 @@ class Tracker(unittest.TestCase):
         sram[0x3B4A] = 1
         struct.pack_into("<H", ram, 0x09A4, 0x21)
         ram[0xD832] = 9
+        self.assertIsNone(game.read_items(mem, checks))         # (the title screen)
+        ram[0x998] = 8
         h = game.read_items(mem, checks)["have"]
         self.assertTrue(h["lamp"] and h["varia"] and h["gravity"] and h["kraid"] and h["ridley"])
         self.assertFalse(h.get("morph") or h["sword"])
@@ -172,6 +176,12 @@ def screen(**settings):
 
 def words(a):
     return [o[3] for o in a.canvas.ops + a.over if o[0] == "t"]
+
+
+def show(a, n):
+    """picks what the map shows from its list"""
+    tap(a, "show")
+    tap(a, "shows:%d" % n)
 
 
 def tap(a, key):
@@ -303,6 +313,7 @@ class Chests(unittest.TestCase):
 
     def test_a_chest_counts_before_link_leaves_the_room(self):
         ram, sram = bytearray(0x20000), bytearray(0x8000)
+        sram[0x3E1:0x3E3] = b"\xaa\x55"
         mem = game.Memory(lambda a, n: bytes(ram[a - 0x7E0000:][:n]), lambda a, n: bytes(sram[a:a + n]))
         ram[0x10], ram[0x1B], ram[0xA0] = 7, 1, 0x55
         done = lambda: game.read_items(mem, {300: ("room", 0x55, 0x10), 301: ("room", 0x56, 0x10)})["done"]
@@ -335,7 +346,7 @@ class Play(unittest.TestCase):
             room.resting, a.note_text = rests, ""
             keys = look()
             self.assertTrue(veiled() and "veil" in keys and rests in words(a))
-            self.assertFalse(any(k.startswith("m:") for k in keys) or a.canvas.longs)
+            self.assertFalse(any(k.startswith("m:") for k in keys))
             tap(a, "veil")                                      # to plan where to go
             self.assertTrue(any(k.startswith("m:") for k in look()) and not veiled())
         room.resting = None
@@ -461,7 +472,7 @@ class Play(unittest.TestCase):
         room.where = {"g": "s", "a": 0, "id": 0x92FD, "x": 20.0, "y": 5.0}
         look = lambda: (setattr(a, "dirty", True), a.tick(0), {h["key"]: h for h in a.canvas.hits})[2]
         for zoom in (False, True):
-            for n, ends in enumerate(zebes.LIFTS):
+            for n, ends in enumerate(zebes.LIFTS + zebes.HALLS):
                 for end, (area, x, y, _, _) in enumerate(ends):
                     for part in ("", "-"):                      # its arrow, its name
                         r.map.set_zoom(zoom)
@@ -490,8 +501,8 @@ class Play(unittest.TestCase):
         spots = [{"g": "z", "w": 0, "x": 100, "y": 100}, {"g": "s", "a": 2, "id": 0xA7DE, "x": 10.3, "y": 4.4},
                  {"g": "z", "room": 0x12, "door": 0, "x": 20, "y": 20}]
 
-        def boxes():
-            return [b for b, _ in a.canvas.longs]
+        def boxes():                            # (where the map can be dragged: all of its place)
+            return [b for b, _ in a.canvas.pans]
         self.assertLessEqual(row | {"tools"}, set(look()))
         tap(a, "tools")
         self.assertFalse(a.settings["tools"])
@@ -514,8 +525,7 @@ class Play(unittest.TestCase):
                 self.assertIn("tools", hits)
                 self.assertIs(a._under(630, 390), hits["tools"])            # over whatever of the map lies there
                 self.assertTrue(all(y == 92 and h == 336 for _, y, _, h in boxes()), boxes())
-                self.assertEqual(max(x + w for x, _, w, _ in boxes()) > 630, True if zoom or spot["g"] == "s" or
-                                 "room" in spot else False)
+                self.assertGreater(max(x + w for x, _, w, _ in boxes()), 630)
         r.map.turn_places()
         self.assertNotIn("tools", look())                       # (a list takes all of the place)
         r.map.turn_places()
@@ -532,7 +542,8 @@ class Play(unittest.TestCase):
         spot = {"g": "z", "w": 0, "x": 50, "y": 120}
         answers = [spot, False, where.OVER, where.OVER, False, spot, where.PICK, False, None]
         seen, real = [], where.ask
-        room.emu = type("E", (), {"sram": 1, "running": True, "paused": False, "fresh": False, "loads": 0})()
+        room.emu = type("E", (), {"sram": 1, "running": True, "paused": False, "fresh": False, "loads": 0,
+                             "quiet_until": 0, "held": set()})()
 
         def ask(emu, flag, tell=None):
             seen.append((room.where, room.resting))
@@ -650,7 +661,7 @@ class Play(unittest.TestCase):
         a.dirty = True
         a.tick(0)
         self.assertEqual((m.follow, m.middle), (True, (111, 100)))
-        tap(a, "view:s")
+        tap(a, "game")
         self.assertEqual((m.follow, m.view), (False, "s"))
         go({"g": "z", "room": 0xC9, "x": 32, "y": 50})      # a new place: along again
         self.assertEqual((m.follow, m.view, m.inside, m.floor), (True, "z", "Eastern Palace", 0))
@@ -822,6 +833,106 @@ class Play(unittest.TestCase):
         finally:
             game.read_items, ending.running, logic.reach = real
 
+    def test_nothing_is_taken_before_a_save_is(self):
+        """what the RAM holds as a game starts is not what was found"""
+        a, r, room = screen()
+        room.seed["mode"], room.checks, room.rules = "normal", {}, logic.Seed()
+        room.rules.own = {i: 0xC2 for i in range(100)}
+        room.g["own"] = [[0, 1, 0xC2]] + [[50.5, i, 0xC2] for i in range(2, 60)] + [[70.5, 61, 0xC2]]     # as 1.0.12 did
+        wram, sram = bytearray(b"\x55" * 0x20000), bytearray(b"\x60" * 0x8000)
+        e = type("E", (), {"loads": 0, "memory": lambda s: game.Memory(
+            lambda at, n: bytes(wram[at - 0x7E0000:at - 0x7E0000 + n]), lambda at, n: bytes(sram[at:at + n]))})()
+        look = lambda: [room._look(e) for _ in range(3)]
+        look()
+        wram[0x998:0x99A] = b"\x08\0"                                   # the save RAM isn't its own yet
+        look()
+        self.assertIsNone(room.items)
+        self.assertEqual(len(room.g["own"]), 60)
+        wram[:], sram[:] = bytes(0x20000), bytes(0x8000)
+        sram[game.GAME_FLAG:game.GAME_FLAG + 2] = b"\xff\xff"
+        sram[0x3E1:0x3E3] = b"\xaa\x55"
+        wram[0x998], wram[0xD870] = 8, 0x0C                             # two of those it told of
+        look()
+        self.assertEqual(room.items["done"], {2, 3})
+        self.assertEqual([o[1] for o in room.g["own"]], [1, 2, 3, 61])
+        wram[0x998], wram[0xD870:0xD880] = 1, b"\xff" * 16              # begun anew: the title
+        look()
+        self.assertEqual((room.items["done"], len(room.g["own"])), ({2, 3}, 4))
+
+    def test_a_state_into_another_area_is_told(self):
+        a, r, room = screen()
+        e = type("E", (), {"loads": 0, "held": set(), "quiet_until": 0})()
+        zelda, dark, cave = {"g": "z", "w": 0}, {"g": "z", "w": 1}, {"g": "z", "room": 5, "door": 0}
+        area = lambda n: {"g": "s", "a": n, "id": 0x92FD}
+
+        def see(p, side="s", flag=None, load=False):
+            e.loads += load
+            room.crossing = None
+            for _ in range(2):
+                room._cross(e, side, p.get("w"), flag)
+                room._land(e, p)
+            return room.crossing
+        self.assertIsNone(see(area(1)))                                 # the first there is
+        self.assertIsNone(see(area(4)))                                 # by a door: no state
+        self.assertEqual(see(area(2), load=True), "area:2")
+        self.assertIn(see(area(2), load=True), (None, ""))              # the same area
+        self.assertEqual(see(dark, "z", True, load=True), "dark")
+        self.assertTrue(room.dark)
+        self.assertEqual(see(cave, "z", False, load=True), "light")     # indoors by the game's flag
+        self.assertFalse(room.dark)
+        room.about, room.leap = None, True                              # saved and quit
+        self.assertEqual(see(area(0)), "area:0")
+
+    def test_the_hotkeys_say_what_they_do(self):
+        a, r, room = screen()
+        a.emu.proc = type("P", (), {"poll": lambda s: None, "stdin": None, "returncode": 0})()
+        self.assertIsNone(a.doing())
+        a.did("save", "Saved in slot 1")
+        a.emu.fast = True
+        self.assertEqual(a.doing(), ("save", "Saved in slot 1"))
+        a.dirty = True
+        a.tick(0)
+        self.assertIn("Saved in slot 1", words(a))
+        a.hot = a.hot[:2] + (time.monotonic() - 0.01,)                  # its time is up, the other goes on
+        a.tick(0)
+        self.assertEqual(a.doing()[1], "Fast forward")
+        a.emu.held.add("REWIND")
+        for page in range(5):
+            r.go(page)
+            a.dirty = True
+            a.tick(0)
+            self.assertIn("Rewinding", words(a))
+        a.emu.held.clear()
+        a.emu.fast = False
+        self.assertIsNone(a.doing())
+        a.emu.proc = None
+
+    def test_a_sprite_is_asked_about(self):
+        a, r, room = screen()
+        look = app.Look(a)
+        look._lists = {"link": [("Original", ""), ("Boo", "boo")], "samus": [("Original", "")]}
+        a.push(look)
+        look.sprite("Link's sprite", "link")
+        a.tick(0)
+        tap(a, "c:1")
+        self.assertIsInstance(a.screen, app.Ask)
+        self.assertEqual(a.settings["link"], "")
+        a.tick(0)
+        self.assertIn("another area", " ".join(words(a)))
+        next(h for h in a.canvas.hits if h["key"] == "yes")["fn"]()
+        self.assertEqual(a.settings["link"], "boo")
+
+    def test_alone_there_are_no_players(self):
+        a, r, room = screen()
+        room.seed["mode"], a.dirty = "normal", True
+        a.tick(0)
+        self.assertEqual([h["key"] for h in a.canvas.hits if h["key"].startswith("tab:")], ["tab:%d" % i for i in range(4)])
+        r.tab(-1)
+        self.assertEqual(r.page, 3)
+        a.game_up, a.dirty = False, True
+        a.tick(0)
+        self.assertFalse({"share", "players"} & {h["key"] for h in a.canvas.hits})
+
     def test_the_fanfare(self):
         a, r, room = screen()
         a.sheets.add("icons")
@@ -872,13 +983,33 @@ class Play(unittest.TestCase):
         room.g["side"] = room._side = "z"
         a.tick(0)
         self.assertIs(a.hyrule, ui.DARK)
-        a.voyage = voyage.Voyage("light", time.monotonic())             # on the way back it stays until it is covered
-        room.where = room.dark = None
+        for zoom in (False, True):
+            r.map.set_zoom(zoom)
+            for kind, world, colours in (("light", 0, ui.ZELDA), ("dark", 1, ui.DARK)):
+                a.voyage, a.dirty = None, True
+                a.tick(0)
+                before, over, worn = a.canvas, list(a.over), a.worn
+                room.crossing, room.dark = kind, bool(world)            # by the mirror they are there at once
+                room.where = {"g": "z", "w": world, "x": 200, "y": 200}
+                room.moved()
+                for t in (0, 0.2, 0.5):                                 # until it is covered the page stays as it was
+                    a.voyage and setattr(a.voyage, "began", time.monotonic() - t)
+                    a.dirty, a.over_due = True, 0
+                    a.tick(0)
+                    self.assertIs(a.canvas, before)
+                    self.assertIs(a.worn, worn)
+                    self.assertEqual([o for o in a.over[:len(over)]], over)
+                    self.assertFalse([o for o in a.over if o[0] == "v"][0][8])
+                a.voyage.began = time.monotonic() - voyage.OPENS - 0.05
+                a.tick(0)
+                self.assertIsNot(a.canvas, before)                      # and then it changes, behind it
+                self.assertIs(a.worn, colours)
+                self.assertTrue([o for o in a.over if o[0] == "v"][0][8])
+        room.where, room.crossing = None, "dark"                        # called off: at once
         a.tick(0)
-        self.assertIs(a.hyrule, ui.DARK)
-        a.voyage.began -= 1
+        room.crossing, room.dark = "", True
         a.tick(0)
-        self.assertIs(a.hyrule, ui.ZELDA)
+        self.assertIs(a.worn, ui.DARK)
         a.voyage, room.dark = None, True
         a.tick(0)
         self.assertIs(a.hyrule, ui.DARK)
@@ -924,12 +1055,19 @@ class Play(unittest.TestCase):
                 out += [room.crossing] if room.crossing is not None else []
                 room.crossing = None
             return out
+        room.about, room.dark, room.leap = None, False, False
+        for world, more, says in ((0, False, False), (0, True, False), (1, True, True), (None, False, False)):
+            room._cross(emu_, "z", world, more)                         # the flag alone, a moment early, is not enough
+            self.assertEqual(room.dark, says)
+        room.about = room.crossing = None
+        room._cross(emu_, "s", None)
         self.assertEqual(ride(None, 0x9938, 0x9938, None, None), [0x9938])       # once a ride
         self.assertEqual(ride(0x9AD9, None, 0x1234, None), [0x9AD9])             # (not one of an unknown room)
         emu_.loads = 2
         self.assertEqual(ride(0x9938, 0x9938), [""])                    # into the middle of one, by a state
         for start, (to, down, name) in zebes.RIDES.items():
-            self.assertEqual(zebes.RIDES[to][:2], (start, not down))
+            if down in ("up", "down"):                  # (a door's number isn't a room's)
+                self.assertEqual(zebes.RIDES[to][:2], (start, {"up": "down", "down": "up"}[down]))
             self.assertTrue(voyage.Voyage(start, 0).there({"g": "s", "id": to}))
             self.assertFalse(voyage.Voyage(start, 0).there({"g": "s", "id": start}))
             self.assertFalse(voyage.Voyage(start, 0).there({"g": "z", "w": 0}))
@@ -1384,8 +1522,7 @@ class Play(unittest.TestCase):
         end = room.g["end"]
         self.assertEqual([end[k] for k in ("boss1", "boss2", "boss3", "boss4", "gtkey", "missiles", "mail", "places")],
                          [3, 4, 5, 2, 17, 214, 1, ["1/216", "2/100"]])
-        a.on_touch("down", 300, 200)                # (a finger on the map, for a pin say: not under it)
-        a.touch["at"] -= 5
+        a.on_touch("down", 300, 200)                # (a finger on the map)
         a.tick(0)
         self.assertNotIsInstance(a.screen, app.End)
         while a.screen is not r:
@@ -1474,12 +1611,12 @@ class Play(unittest.TestCase):
         a, r, room = screen(map_zoom=False, map_show=0)
         m = r.map
         taps = [mapview.SHOWS[0][a.settings["map_show"]]]
-        for _ in range(4):
-            tap(a, "show")
+        for n in (mapview.CAN, 1, 2, 0):
+            show(a, n)
             taps.append(mapview.SHOWS[0][a.settings["map_show"]])
         self.assertEqual(taps, ["Unopened", "Reachable", "All chests", "Chests off", "Unopened"])
         room.items = {"have": {"boots": 1}, "done": {271}, "game": "z3"}
-        tap(a, "show")
+        show(a, mapview.CAN)
         self.assertIn("Start the game", a.note_text)            # (no game yet: nothing is made up)
         room.reach = logic.reach(logic.Seed(), room.items)
         a.dirty = True
@@ -1500,50 +1637,6 @@ class Play(unittest.TestCase):
             a.tick(0)
             flat = str(a.canvas.ops + a.over)
             self.assertTrue(mapview.NOW in flat and mapview.SOON in flat, zoom)
-
-    def test_pins(self):
-        for zoom in (False, True):
-            a, r, room = screen(map_zoom=zoom)
-            a.settings["told_pins"] = True
-            m = r.map
-            for view, key in (("z", ("z", 0)), ("s", ("s", 1)), ("in", ("in", "Eastern Palace", 0))):
-                m.look()
-                m.view, m.inside = "s" if view == "s" else "z", "Eastern Palace" if view == "in" else None
-                m.world, m.area, m.floor, m.cam, a.dirty, room.g["pins"] = 0, 1, 0, None, True, []
-                a.tick(0)
-                a.on_touch("down", 200, 215)
-                a.tick(0)
-                a.on_touch("move", 203, 213)                    # (a finger is never quite still)
-                a.touch["at"] -= 1
-                a.tick(0)
-                self.assertIsInstance(a.screen, app.Pin)
-                a.on_touch("up", 200, 215)
-                self.assertEqual(m.pins, [])                    # nothing before it is chosen
-                a.tick(0)
-                tap(a, "pin:hookshot" if view != "s" else "pin:grapple")
-                self.assertIs(a.screen, r)
-                a.tick(0)
-                (on, x, y, what), = json.load(open(a.store.path))["games"][GUID]["pins"]
-                self.assertEqual((tuple(on), what), (key, "grapple" if view == "s" else "hookshot"))
-                h = next(h for h in a.canvas.hits if h["key"] == "pinned:0")
-                b = a.canvas.box(h)
-                self.assertTrue(abs(b[0] + b[2] / 2 - 200) < 4 and 0 <= 215 - b[1] - b[3] + 4 < 9, (view, zoom, b))
-                m.look()                                        # it lights up with the item
-                for have, color in (({}, "#FF5A5A"), ({"hookshot": 1, "grapple": 1}, mapview.NOW)):
-                    room.items = {"have": have, "done": set(), "game": "z3"}
-                    a.dirty = True
-                    a.tick(0)
-                    self.assertIn(color, str(a.canvas.ops + a.over))
-                tap(a, "pinned:0")
-                a.tick(0)
-                tap(a, "unpin")
-                self.assertEqual(m.pins, [])
-            a.on_touch("down", 200, 215)                        # a drag pins nothing
-            a.on_touch("move", 240, 215)
-            a.touch["at"] -= 1
-            a.tick(0)
-            self.assertIs(a.screen, r)
-            a.on_touch("up", 240, 215)
 
     def test_a_finger_moves_only_the_map(self):
         a, r, room = screen(map_zoom=True)
@@ -1620,6 +1713,7 @@ class Play(unittest.TestCase):
         room, bit = logic._LIES[353]
         for z3 in (True, False):
             ram, sram = bytearray(0x20000), bytearray(0x8000)
+            sram[0x3E1:0x3E3] = b"\xaa\x55"
             struct.pack_into("<H", sram, game.GAME_FLAG, 0 if z3 else 0xFFFF)
             ram[0x10], ram[0x998] = 7, 8
             (ram if z3 else sram)[(0xF000 if z3 else 0) + room * 2] = 0x50 | bit
@@ -1764,7 +1858,7 @@ class Play(unittest.TestCase):
         a, r, room = screen()
         m = r.map
         room.items = {"have": {}, "done": set(game.AREAS["Crateria"][:3]), "game": "sm"}
-        tap(a, "view:s")
+        tap(a, "game")
         self.assertIn("10 left", words(a))
         tap(a, "places")
         self.assertEqual([w for w in words(a) if w in mapview.AREAS], ["Crateria"] + list(mapview.AREAS))
@@ -1929,15 +2023,22 @@ class Play(unittest.TestCase):
         a.tick(0)
         keys = lambda: {h["key"] for h in a.canvas.hits}
         self.assertNotIn("m:Eastern Palace", keys())
-        tap(a, "show")
+        show(a, mapview.CAN)
         self.assertNotIn("m:Eastern Palace", keys())             # (nor among what they can get)
+        show(a, mapview.OPEN)
+        self.assertIn("m:Eastern Palace", keys())                # what they have, and nothing else
+        self.assertNotIn("m:Library", keys())
         tap(a, "show")
+        self.assertFalse([k for k in keys() if k.startswith("m:")])     # the list lies over the map
+        r.back()
+        self.assertFalse(r.map.choosing)
+        show(a, 1)
         self.assertIn("m:Eastern Palace", keys())
         a.canvas.hits[:] = [h for h in a.canvas.hits if h["key"] == "m:Eastern Palace"]
         tap(a, "m:Eastern Palace")
         self.assertEqual(r.map.inside, "Eastern Palace")
         self.assertNotIn("left", " ".join(words(a)))
-        tap(a, "show")
+        show(a, 2)
         self.assertFalse([k for k in keys() if k.startswith("m:")])
 
 
@@ -2485,7 +2586,7 @@ class Soak(unittest.TestCase):
         d = tempfile.mkdtemp()
         fake_ra = os.path.join(os.path.dirname(HERE), "tools", "fake_retroarch.py")
         n, a = Null(), None
-        seen, played, starts, reached, pinned = {}, 0, 0, 0, 0
+        seen, played, starts, reached = {}, 0, 0, 0
         errors = []
         real = app.traceback.print_exc
         app.traceback.print_exc = lambda *x: (errors.append(sys.exc_info()[1]), real())
@@ -2529,14 +2630,7 @@ class Soak(unittest.TestCase):
                     a.room.items = {"have": {k: rnd.randrange(3) for k in logic.HAVE.values()}, "done": some(90),
                                     "game": rnd.choice(("z3", "sm"))}
                     a.room.reach, a.dirty = (some(90), some(40)), True
-                if a.game_up and rnd.random() < 0.05:   # a finger rests on the map
-                    n.next += [("touch", "down", rnd.randrange(12, 628), rnd.randrange(92, 356))]
-                    a.tick(0)
-                    if a.touch:
-                        a.touch["at"] -= 1
-                    a.tick(0)
-                    n.next += [("touch", "up", 300, 200)]
-                    pinned += isinstance(a.screen, app.Pin)
+                    a.settings["map_show"] = rnd.randrange(5)
                 reached += bool(a.room and a.room.reach and a.settings["map_show"] == mapview.CAN)
                 if rnd.random() < 0.7 and hits:
                     # the less visited buttons first, or it would live in the keyboards
@@ -2568,7 +2662,7 @@ class Soak(unittest.TestCase):
         self.assertEqual(errors, [])
         kinds = {k[0].__name__ for k in seen}
         print("%d steps, %d with a game running (%d starts), screens: %s" % (steps, played, starts, ", ".join(sorted(kinds))))
-        self.assertTrue(played and reached and pinned, (played, reached, pinned))
+        self.assertTrue(played and reached, (played, reached))
         self.assertGreaterEqual(kinds, {"Home", "RoomScreen", "NewGame", "Keyboard", "Choose", "Keys", "Look", "Emu",
                                         "Ask", "Share", "Settings"})
         store.Store(d)          # what it left on the card reads back

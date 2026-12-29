@@ -23,12 +23,14 @@ class Theme:
 
 ZELDA = Theme("z", "z", "bg.z", ("#17482A", "#0E2E1B"), ("#2F7A45", "#1C5230"), "#74C765", "#2F6B40", "#B6F26A",
               "#A9D1B2", "#6B9A78")
-DARK = Theme("z", "v", "bg.d", ("#33191A", "#1A0B0E"), ("#5C2B2A", "#37171A"), "#B45C42", "#54282A", "#F09050",
-             "#CBA99E", "#91706A")       # Zelda's in the Dark World
+DARK = Theme("z", "v", "bg.d", ("#0A2E34", "#05181C"), ("#14626A", "#0B3A40"), "#2CC0BC", "#1A4C52", "#5CF4E0",
+             "#9CCCCA", "#5C8A8C")       # Zelda's in the Dark World
 METROID = Theme("s", "s", "bg.s", ("#38215F", "#22123F"), ("#6640A6", "#43277A"), "#A878F0", "#56378A", "#E0A2FF",
                 "#C6B2E6", "#8D76B4")
 BOTH = Theme("", "g", "bg.both", ("#22263A", "#141724"), ("#3A4060", "#262B42"), "#C9A045", "#4A5070", "#F0C545",
              "#B4BCD0", "#7A829C")
+CHAT = Theme("", "g", "bg.both", ("#2560AC", "#153C74"), ("#3A7ACB", "#1F5296"), "#8CD0FF", "#3E74B8", "#BFE6FF",
+             "#CFE3F8", "#9DBBDD")      # what players say, among what they found
 FONTS = {0: os.path.join(HERE, "fonts", "Inter-Medium.ttf"), 1: os.path.join(HERE, "fonts", "Inter-Bold.ttf")}
 LINE_H = 1.21
 
@@ -145,7 +147,6 @@ class Canvas:
     hits: what a touch or the d-pad can reach"""
     def __init__(self, focus=None, pressed=None):
         self.ops, self.hits, self.areas, self.pans = [], [], [], []
-        self.longs = []             # what a finger held still does: (box, fn(x, y))
         self.focus, self.pressed = focus, pressed
         self.tops = []              # what moves on top of it all: (clip, theme, fn(canvas), whether it goes by shift)
         self.shift = 0, 0           # how far the sheet has slid
@@ -265,10 +266,6 @@ class Canvas:
     def pan(self, x, y, w, h, start):
         """start() as a finger goes down here -> move(dx, dy), as it is dragged"""
         self.pans.append(((x, y, w, h), start))
-
-    def long(self, x, y, w, h, fn):
-        """fn(x, y) once a finger is held still here"""
-        self.longs.append(((x, y, w, h), fn))
 
     def clip(self, x, y, w, h):
         self.clip_box = (x, y, w, h)
@@ -432,7 +429,8 @@ with open(os.path.join(HERE, "data", "glyphs.json"), encoding="utf-8") as _f:
     _G = json.load(_f)
 PHASES, RINGS = _G["phases"], _G["rings"]
 BLUE = "#4DB0F5"
-_TINTS = [INK, BLACK, FAINT, BLUE]
+GHOST, SHADE = "#FFFFFFD8", "#000000A8"         # to see through
+_TINTS = [INK, BLACK, FAINT, BLUE, GHOST, SHADE]
 
 
 def glyph(name, color=INK):
@@ -450,6 +448,8 @@ def glyph_sheet():
         row = bytearray(px[:n * 4])
         for k in range(3):
             row[k::4] = bytes([int(c[1 + 2 * k:3 + 2 * k], 16)]) * n
+        if len(c) > 7:
+            row[3::4] = row[3::4].translate(bytes(v * int(c[7:], 16) // 255 for v in range(256)))
         out += row
     out += px[n * 4:]
     return w, len(out) // w // 4, bytes(out)

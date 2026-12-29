@@ -16,19 +16,10 @@ from .ui import BG, BLACK, DIM, GOLD, INK, PANEL, RAISED
 DARK = "#05080D"                                # behind the Metroid maps; the Zelda ones lie on the screen's own
 AREAS = ("Crateria", "Brinstar", "Norfair", "Wrecked Ship", "Maridia", "Tourian")
 BOUNDS = ((5, 0, 58, 22), (4, 0, 58, 22), (1, 1, 38, 19), (9, 9, 23, 21), (8, 0, 44, 22), (11, 9, 22, 22))
-SHOWS = (("Unopened", "All chests", "Chests off", "Reachable"),
-         ("Not taken", "All items", "Items off", "Reachable"))
-CAN = 3                                         # the last of these: what the player can get now
+SHOWS = (("Unopened", "All chests", "Chests off", "Reachable", "Opened"),
+         ("Not taken", "All items", "Items off", "Reachable", "Obtained"))
+CAN, OPEN = 3, 4                                # of these: what the player can get now; what they have
 NOW, SOON = "#3DF0FF", "#FF9A3D"                # its colours: now, and once a boss is beaten
-# what a pinned spot can wait for, by the icons' names, for each game
-PINS = (("flag", "hammer", "hookshot", "glove1", "glove2", "boots", "flippers", "mirror", "pearl", "lamp", "firerod",
-         "icerod", "bow", "sword2", "cape", "somaria", "book", "flute", "shovel", "powder", "bottle", "bombos",
-         "ether", "quake", "mushroom", "crystals", "pendants", "byrna"),
-        ("flag", "morph", "bombs", "pb", "missile", "super", "hijump", "speed", "space", "grapple", "screw", "varia",
-         "gravity", "spring", "ice", "wave", "plasma", "charge", "xray", "etank", "flute", "glove1", "glove2", "lamp",
-         "kraid", "phantoon", "draygon", "ridley"))
-_TILES = {n: (t[0], i + 1, t) for t in game.TRACKER
-          for i, n in enumerate([t[2]] if isinstance(t[2], str) else t[2])}
 DUNGEONS = ("Hyrule Castle", "Castle Tower", "Eastern Palace", "Desert Palace", "Tower of Hera", "Palace of Darkness",
             "Swamp Palace", "Skull Woods", "Thieves' Town", "Ice Palace", "Misery Mire", "Turtle Rock",
             "Ganon's Tower")
@@ -55,25 +46,6 @@ def ids_of(area):
 
 def ids_in(place):
     return [i for f in where.floors(place) for q in f["i"] for i in q[3]]
-
-
-def pin_name(what, short=False):
-    """short: as it stands under an icon"""
-    if what == "flag":
-        return "Come back" if short else "come back later"
-    if what not in _TILES:
-        return dict(game.BOSSES)[what]
-    key, n, t = _TILES[what]
-    if short:
-        return {"glove1": "Glove", "glove2": "Mitt", "sword2": "Sword 2"}.get(what, t[1])
-    return game.tile_name(t, n) if t[3] else game.LONG.get(key, t[1])
-
-
-def flag(c, x, y, k=1):
-    """a little one about there, k times as large"""
-    for a, b, w, h, color in ((-6, -8, 4, 17, BLACK), (-3, -8, 11, 10, BLACK), (-5, -7, 2, 15, INK),
-                              (-3, -7, 9, 8, "#FF5A5A"), (4, -5, 2, 4, BLACK)):
-        c.rect(x + a * k, y + b * k, w * k, h * k, color)
 
 
 class Atlas:
@@ -330,6 +302,7 @@ class MapView:
         self.middle, self.per = (0, 0), (1, 1)
         self.done = set()
         self.box_x, self.box_w = 12, 616              # the box the maps are in
+        self.choosing = False                       # what the map shows is being chosen
         self.picking, self.group = False, 0         # the list of places is open, and which of them
         self.treasure = lambda ids, name: ""        # what is there, if the player wants to know
         self.chosen = None                          # the mark last tapped: its ids, or a warp's name
@@ -473,7 +446,7 @@ class MapView:
     def game(self, view):
         if view == self.view == "z":
             self.inside = None
-        self.view, self.picking, self.chosen = view, False, None
+        self.view, self.picking, self.chosen, self.choosing = view, False, None, False
         self.look()
 
     def pick_area(self, i):
@@ -493,7 +466,7 @@ class MapView:
     # -- the list of places ------------------------------------------------
 
     def turn_places(self):
-        self.picking = not self.picking
+        self.picking, self.choosing = not self.picking, False
         self.app.dirty = True
 
     def show(self, z):
@@ -902,7 +875,7 @@ class MapView:
             closed = closed and not (led and self.shown_of[1] != (self.room.world or 0))
             if led:
                 pass
-            elif show == 2 or closed and show in (0, CAN):
+            elif show == 2 or closed and show in (0, CAN) or show == OPEN and not any(i in self.done for i in ids):
                 continue
             x, y = round(x), round(y)
             if not self._seen(c, x, y, 18):
@@ -952,57 +925,16 @@ class MapView:
         one = self.zoom and not self.picking        # (of the two worlds)
         return [i for z in PLACES["z"] if not one or z[0] == self.world for i in z[4]]
 
-    def next_show(self):
-        n = {0: CAN, CAN: 1, 1: 2, 2: 0}[self.app.settings["map_show"]]
+    def turn_shows(self):
+        self.choosing, self.picking = not self.choosing, False
+        self.app.dirty = True
+
+    def set_show(self, n):
+        self.choosing = False
         self.app.set("map_show", n)
         if n == CAN:
             self.app.note("Blue: reachable now\nOrange: once you beat a boss" if self.room.reach else
                           "Start the game: then this shows what is reachable", 5)
-
-    # -- pins --------------------------------------------------------------
-
-    def _pins(self, c, key, at):
-        """the player's own on this map. at: a place on it -> on the panel"""
-        have = (self.room.items or {}).get("have", {})
-        big = self.zoom or key[0] == "in"
-        for n, row in enumerate(self.pins):
-            if tuple(row[0]) != key:
-                continue
-            x, y = map(round, at(*row[1:3]))
-            if not self._seen(c, x, y - 14, 20):
-                continue
-            k, what = "pinned:%d" % n, row[3]
-            tile = _TILES.get(what)
-            ready = have.get(tile[0], 0) >= tile[1] if tile else bool(have.get(what))
-            r, color = 13 if big else 10, NOW if ready else "#FF5A5A"
-            top = y - 6 - r * 2
-            c.rect(x - 4, y - 8, 8, 9, BLACK, 2)
-            c.rect(x - r - 1, top - 1, r * 2 + 2, r * 2 + 2, BLACK, 6)
-            c.rect(x - r, top, r * 2, r * 2, color, 5)
-            c.rect(x - 2, y - 7, 4, 6, color, 1)
-            c.rect(x - r + 2, top + 2, r * 2 - 4, r * 2 - 4, BG, 4)
-            if what == "flag":
-                flag(c, x, top + r)
-            else:
-                s = 20 if big else 16
-                c.image("icons", icons.source(what, True), x - s // 2, top + r - s // 2, s, s, True)
-            c.hit(k, x - r - 3, top - 3, r * 2 + 6, r * 2 + 10, lambda row=row: self.app.screen.edit_pin(row),
-                  near=True)
-
-    def _hold(self, c, key, box, at, slides=False):
-        """a finger held still on this map pins the spot"""
-        x0, y0 = at(0, 0)
-        x1, y1 = at(1, 1)
-
-        def held(x, y):
-            dx, dy = self.off if slides else (0, 0)
-            self.app.screen.edit_pin([list(key), round((x - dx - x0) / (x1 - x0), 2),
-                                      round((y - dy - y0) / (y1 - y0), 2), "flag"])
-        c.long(*box, held)
-
-    @property
-    def pins(self):
-        return self.room.g.setdefault("pins", [])
 
     @staticmethod
     def _seen(c, x, y, r):
@@ -1067,7 +999,6 @@ class MapView:
                 at = lambda x, y: (ox + (x + 4) * s, oy + (y + 4) * s)
                 self._marks(c, [at(z[1], z[2]) + tuple(z[3:]) for z in PLACES["z"] if z[0] == k], big=self.zoom)
                 self._warps(c, 0, k, at)
-                self._pins(c, ("z", k), at)
                 if self.target and self.target[0] == k:
                     self._aim(c, *at(*self.target[1:3]), x, x + w, top)
                 return at
@@ -1081,7 +1012,6 @@ class MapView:
                 c.hits.insert(n, {"key": "into:%d" % k, "box": (x, top, w, h), "hold": None, "clip": None, "near": False,
                                   "fn": lambda k=k, at=at: self.into(k, at)})       # (under all that lies on it)
                 c.ring("into:%d" % k, x, top, w, h)
-            self._hold(c, ("z", k), (x, top, w, h), at, self.zoom)
             if here:
                 self._me(c, at, me if walks else own, ("z", k) if walks else None)
             c.unclip()
@@ -1126,7 +1056,11 @@ class MapView:
             x, y = map(round, at(x, y))
             if not self._seen(c, x, y, k * 10):
                 continue
-            for sign, by in (("energy", -3), ("missile", 3)) if kind == "both" else ((kind, 0),):
+            if kind == "map":           # the machine that stands there
+                big, high, small, half = mapmaker.STATION
+                w, tall = (big, high) if self.zoom else (small, half)
+                c.image("map.station", (0 if self.zoom else big, 0, w, tall), x - w // 2, y - tall // 2, w, tall)
+            for sign, by in () if kind == "map" else (("energy", -3), ("missile", 3)) if kind == "both" else ((kind, 0),):
                 left, w = mapmaker.SIGNS[sign]
                 c.image("map.signs", (left, 0, w, 8), x + (by - w // 2) * k, y - 4 * k, w * k, 8 * k)
             c.hit("station:%d" % n, x - 14, y - 14, 28, 28, lambda name=name: self.app.note(name, 4), near=True)
@@ -1142,22 +1076,23 @@ class MapView:
 
     def ride(self, n, end):
         """to the map at that end of an elevator, and there to its arrow"""
-        area, x, y = zebes.LIFTS[n][end][:3]
+        area, x, y = (zebes.LIFTS + zebes.HALLS)[n][end][:3]
         self.pick_area(area)
         self.cam, self.chosen = [x, y], "lift:%d" % n
 
     def _lifts(self, c, at):
-        """where the elevators to other maps go; a tap on the arrow or the name goes there"""
+        """where the elevators and tunnels to other maps go; a tap on the arrow or the name goes there"""
         k, r = (2, 13) if self.zoom else (1, 8)
-        for n, ends in enumerate(zebes.LIFTS):
+        for n, ends in enumerate(zebes.LIFTS + zebes.HALLS):
+            hall = n >= len(zebes.LIFTS)
             for end, (area, x, y, _, side) in enumerate(ends):
                 if area != self.area:
                     continue
                 x, y = map(round, at(x, y))
                 name = ends[1 - end][3].upper()
                 w, high = len(name) * 8 * k + 7 * k, 12 * k
-                left = x + r if side > 0 else x + r - w if side == 0 else x - r
-                top = y - high // 2 + (0, r + high // 2 + 1, -r - high // 2 - 1)[1 - side]
+                left = x - r - w if side == 2 else x + r if side > 0 else x + r - w if side == 0 else x - r
+                top = y - high // 2 + (0, 0, r + high // 2 + 1, -r - high // 2 - 1)[2 - side]
                 if not self._seen(c, x, y, w + r):
                     continue
                 go = lambda n=n, end=end: self.ride(n, 1 - end)
@@ -1165,6 +1100,13 @@ class MapView:
                 if (area, end, n) == (1, 1, 0):     # the one the game's own map has no arrow for: another's
                     big = 24 if self.zoom else 11
                     c.image("map.s1", (26 * 8, 8 * 8, 8, 8), x - big // 2, y - big // 2, big, big)
+                if hall:                            # which way it leads
+                    right = (end == 0) != (n == len(zebes.LIFTS) + 1)       # (the middle one is on the far side)
+                    for grow, color in ((1, BLACK), (0, "#F01818")):
+                        for i in range(4 * k):
+                            tall = (4 * k - i) * 2 + 2 * grow
+                            c.rect(x + (i * k if right else -i * k) - grow,
+                                   y - tall // 2, k + 2 * grow, tall, color)
                 c.rect(left - 1, top - 1, w + 2, high + 2, BLACK)       # (as the game's own maps name them)
                 c.rect(left, top, w, high, GOLD if lit else "#A5FFFF")
                 c.rect(left + k, top + k, w - 2 * k, high - 2 * k, "#3A2654")
@@ -1206,14 +1148,12 @@ class MapView:
                 self._way_ends(c, at)
             for trap in traps:
                 self._warning(c, at, trap)
-            self._pins(c, ("s", self.area), at)
             return at
         if self.zoom:
             at = self._map(c, ("s", self.area), own, middle, 8 * s, (64, 32), box, paint)
         else:
             c.clip(*box)
             at = paint(c, *middle)
-        self._hold(c, ("s", self.area), box, at, self.zoom)
         if own:
             self._me(c, at, own, own[0])
         c.unclip()
@@ -1251,7 +1191,6 @@ class MapView:
                     missing.append(r in self.app.atlas.bad or bool(self.app.atlas.error))
             at = lambda a, b: (ox + a * t, oy + b * t)
             self._marks(c, [at(i[0], i[1]) + (i[2], i[3], None) for i in f["i"]], big=True)
-            self._pins(c, ("in", self.inside, self.floor), at)
             return at
         if self.zoom:
             at = self._map(c, ("in", self.inside, self.floor), own, middle, t, (bx + bw, by + bh),
@@ -1259,7 +1198,6 @@ class MapView:
         else:
             c.clip(x, top, w, h)
             at = paint(c, *middle)
-        self._hold(c, ("in", self.inside, self.floor), (x, top, w, h), at, self.zoom)
         if own:
             self._me(c, at, own, own[0])
         if missing:

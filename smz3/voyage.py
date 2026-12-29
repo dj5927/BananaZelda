@@ -24,11 +24,16 @@ KINDS = {
 AREAS = {"Crateria": ("#4A5A78", "#BFE4FF"), "Green Brinstar": ("#2C6E3A", "#B8FF7A"),
          "Blue Brinstar": ("#2A4C9C", "#8FD0FF"), "Red Brinstar": ("#8C2C48", "#FF9AB0"),
          "Brinstar": ("#8C2C48", "#FF9AB0"), "Norfair": ("#9A4A1C", "#FFD060"), "Lower Norfair": ("#8A2414", "#FF9A3C"),
-         "Maridia": ("#1C6A7C", "#8CF4E8"), "Tourian": ("#5C5E48", "#FFF08C")}
+         "Maridia": ("#1C6A7C", "#8CF4E8"), "Tourian": ("#5C5E48", "#FFF08C"),
+         "Wrecked Ship": ("#5A6472", "#D8F0A0")}
+# into an area by a state or a new start: "area:" and its number
+STARTS = {"area:%d" % n: (None, "down", name) for n, name in enumerate((
+    "Crateria", "Brinstar", "Norfair", "Wrecked Ship", "Maridia", "Tourian"))}
+PASSES = {**RIDES, **STARTS}
 _mix = lambda c, k: "#" + "".join("%02X" % min(255, int(int(c[i:i + 2], 16) * k)) for i in (1, 3, 5))
-for _room, (_to, _down, _name) in RIDES.items():        # a wall's plate, from its lit edge to its seam, and the lamp
+for _kind, (_to, _way, _name) in PASSES.items():        # a wall's plate, from its lit edge to its seam, and the lamp
     _wall, _lamp = AREAS[_name]
-    KINDS[_room] = "down" if _down else "up", 52 if _down else -52, (
+    KINDS[_kind] = _way, 52 if _way in ("down", "right") else -52, (
         (0, _mix(_wall, 1.5)), (3, _wall), (18, _mix(_wall, 0.82)), (27, _mix(_wall, 0.3)), (30, _mix(_wall, 1.3)),
         (33, _wall), (44, _mix(_wall, 0.75)), (50, _lamp), (56, _mix(_wall, 0.75)), (61, _mix(_wall, 0.3))), _name
 RIDE = 15.0                             # at most, by elevator: the one up from Blue Brinstar takes ten
@@ -44,12 +49,13 @@ def shape(name):
         for j in range(DOWN):
             for i in range(ACROSS):
                 x, y = i - ACROSS / 2 + 0.5, j - DOWN / 2 + 0.5
-                if name in ("up", "down"):              # near walls at the sides, the far one runs at half the speed
-                    a = abs(x)
+                if name in ("up", "down", "left", "right"):     # near walls at the sides, the far one at half the speed
+                    flat = name in ("left", "right")            # (a tunnel: the shaft on its side)
+                    a, along, far = (abs(y) * 4 / 3, i, ACROSS) if flat else (abs(x), j, DOWN)
                     near = a > 46
                     shade = (0 if a < 26 else 1) if not near else 0 if a < 49 else 3 if a < 53 else 2 if a < 72 else 1
-                    colour.append(shade << 6 | int((j if near else 2 * j + (20 if a < 26 else 0)) * 64 / 60) & 63)
-                    out.append(round((j if name == "up" else DOWN - 1 - j) * 250 / (DOWN - 1)))
+                    colour.append(shade << 6 | int((along if near else 2 * along + (20 if a < 26 else 0)) * 64 / 60) & 63)
+                    out.append(round((along if name in ("up", "left") else far - 1 - along) * 250 / (far - 1)))
                     continue
                 r, turn = math.hypot(x, y), math.atan2(y, x) / math.tau
                 if name == "shaft":                     # eight walls, their plates set off from one another
@@ -90,7 +96,7 @@ def picture(kind, t, inner, outer):
     whole = inner <= 0 and outer >= 250
     data = bytearray(b"\xff") * (len(colour) * 4)
     if not whole:
-        edge = 4 if kind in RIDES else 9
+        edge = 4 if kind in PASSES else 9
         rim = int.from_bytes(out.translate(bytes(255 if inner <= n < inner + edge and inner > 0 or
                                                  outer - edge < n <= outer < 250 else 0 for n in range(256))), "little")
         planes = [(int.from_bytes(p, "little") | rim).to_bytes(len(colour), "little") for p in planes]
@@ -108,20 +114,28 @@ class Voyage:
         if self.ends is None:
             self.ends = max(now, self.began + LEAST)
 
+    def opens(self, now):
+        """whether it still spreads over the page, which must not change until it is out of sight"""
+        return now - self.began < OPENS and (self.ends is None or now < self.ends)
+
     def covers(self, now):
         """whether nothing else is to be seen"""
         return now - self.began >= OPENS and (self.ends is None or now < self.ends)
 
     def there(self, where):
         """whether that, where.read()'s answer, is where they go"""
+        if self.kind in STARTS:
+            return where["g"] == "s" and "area:%d" % where["a"] == self.kind
         if self.kind in RIDES:
             return where.get("id") == RIDES[self.kind][0]
+        if self.kind in ("light", "dark") and "room" in where:      # (indoors either will do)
+            return True
         return self.kind in (where["g"], {0: "light", 1: "dark"}.get(where.get("w")))
 
     def draw(self, c, now):
         """-> whether there is more to come"""
         t = now - self.began
-        if self.ends is None and t > (RIDE if self.kind in RIDES else MOST):
+        if self.ends is None and t > (RIDE if self.kind in PASSES else MOST):
             self.ends = now
         left = 0 if self.ends is None else max(0, now - self.ends)
         if left >= ENDS:
@@ -130,9 +144,10 @@ class Voyage:
         outer = min(1, t / OPENS) ** 1.5 * 262
         c.pixels(0, 0, W, ui.H, ACROSS, DOWN, *picture(self.kind, t, inner, outer))
         lo, hi = inner / 250 * 400, outer / 250 * 400
-        ride = RIDES.get(self.kind)
+        ride = PASSES.get(self.kind)
         if ride:
-            self._pass(c, t, ride[1], inner / 250 * ui.H, outer / 250 * ui.H)
+            far = W if ride[1] in ("left", "right") else ui.H
+            self._pass(c, t, ride[1], inner / 250 * far, outer / 250 * far)
         for angle, start, speed in () if ride else _STREAKS:        # sparks that fly past
             far = 30 + ((start + t * speed) % 1) ** 2 * 380
             size = 2 + far / 55
@@ -145,23 +160,35 @@ class Voyage:
         return True
 
     @staticmethod
-    def _pass(c, t, down, lo, hi):
-        """streaks of light that run past in the elevator's shaft, and arrows the way it goes"""
+    def _pass(c, t, way, lo, hi):
+        """streaks of light that run past in the shaft or the tunnel, and arrows the way it goes"""
+        flat, back = way in ("left", "right"), way in ("down", "right")
+        far, wide = (W, ui.H) if flat else (ui.H, W)
         for n, start, speed in _STREAKS[:16]:
-            x, high = round(150 + n * 0.7549 % 1 * 340), round(22 + 34 * speed)
-            y = (start + t * speed * 1.3) % 1 * (ui.H - high)          # (how far it has come)
+            x, high = round(wide * 0.24 + n * 0.7549 % 1 * wide * 0.52), round(22 + 34 * speed)
+            y = (start + t * speed * 1.3) % 1 * (far - high)            # (how far it has come)
             if lo < y and y + high < hi:
-                c.rect(x, round(ui.H - high - y if down else y), 3, high, INK)
+                y = round(far - high - y if back else y)
+                c.rect(*((y, x, high, 3) if flat else (x, y, 3, high)), INK)
         for k in range(3):
-            far = 86 + 24 * k                                           # (from the middle)
-            if lo < ui.H / 2 - far - 24 and ui.H / 2 + far + 24 < hi and int(t * 6) % 4 > k:
+            if int(t * 6) % 4 <= k:
+                continue
+            if flat:                                                    # (under the name)
+                if lo < W / 2 - 60 and W / 2 + 60 < hi:
+                    x = W // 2 + (k * 24 - 34 if back else 34 - k * 24)
+                    for i in range(9):
+                        for side in (-1, 1):
+                            c.rect(x + 2 * i * (1 if back else -1), ui.H // 2 + 100 + side * (18 - 2 * i) - 2, 6, 4, GOLD)
+                continue
+            off = 86 + 24 * k                                           # (from the middle)
+            if lo < ui.H / 2 - off - 24 and ui.H / 2 + off + 24 < hi:
                 for i in range(9):
-                    y = ui.H / 2 + far + 2 * i if down else ui.H / 2 - far - 2 * i - 4
+                    y = ui.H / 2 + off + 2 * i if back else ui.H / 2 - off - 2 * i - 4
                     for side in (-1, 1):
                         c.rect(W // 2 + side * (18 - 2 * i) - 2, round(y), 4, 6, GOLD)
 
     def _name(self, c, t, show):
-        c.th = METROID if self.kind == "s" or self.kind in RIDES else DARK if self.kind == "dark" else ZELDA
+        c.th = METROID if self.kind == "s" or self.kind in PASSES else DARK if self.kind == "dark" else ZELDA
         half = round(58 * (1 - (1 - show) ** 3))
         y = ui.H // 2
         c.rect(0, y - half - 5, W, 2 * half + 10, BLACK)

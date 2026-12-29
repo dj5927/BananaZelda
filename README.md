@@ -43,18 +43,22 @@ Store's installed, take the port's two out of `roms/ports`.
   all is well, yellow items are on their way, orange no internet. Tap it to have that in words.
 - Super Metroid's map has the squares you have been in in pink, as the game's own map does.
 - It also shows your ship, the save, map, energy and missile stations and the four bosses; tap one for its name.
-- Each elevator to another area says where it goes; tap its arrow or the name to see the map there.
+- Each elevator to another area says where it goes, and so do the tunnels into Maridia; tap its arrow or the name to see the map there.
 - **Red stripes** and a **!** mark a Metroid room you could get stuck in with the items you have; tap the sign for what
   it takes to get out. It knows the rooms that lock or drop you, not every jump (Settings, Trap warnings).
 - On either game's game over screen and where you choose a start, the map is gray; tap it to look at it all the same.
 - When you find an item, get one or send one, a **banner** with it runs across the touch screen (Settings, Item fanfare).
 - On the way to another world a **tunnel** fills the touch screen: between the two games, and between the Light and the
-  Dark World. Metroid's elevators have a shaft that runs past, with the name of the area you come to (Settings, World
-  effect).
-- In the **Dark World** the app's colors get darker, too.
+  Dark World. Metroid's elevators have a shaft that runs past, with the name of the area you come to, and the tunnels
+  into Maridia one on its side. A loaded state or a new start that puts you somewhere else shows it as well (Settings,
+  World effect).
+- In the **Dark World** the app's colors turn to a dark teal, too.
 - The arrow at the right end of the **row of buttons** slides it out of the way, and the maps get larger; it brings the
   row back too. The hotkeys go on working.
-- The battery is at the top left, with a bolt while it charges; it turns orange at 20% and red at 10%.
+- The status line turns **gold** for what a hotkey does: about 3 seconds for a state, a slot or a screenshot, and for as
+  long as it lasts when you rewind, fast forward or pause. RetroArch's own words over the game are off, and with them
+  the FPS counter and the chat there (Settings, Top screen messages brings them back from the next start).
+- The battery and the settings are at the top of every tab. The battery is at the left, with a bolt while it charges; it turns orange at 20% and red at 10%.
 - The colours are those of the game you are in: green in A Link to the Past, purple in Super Metroid.
 - Its **map** follows you, in both games, into dungeons and caves too: Link or Samus stands where you are, as they look
   in your game, chosen sprites, mail and suits too. Zoomed in, you are always in the middle. On Zelda's
@@ -62,10 +66,11 @@ Store's installed, take the port's two out of `roms/ports`.
   lies out in the open. Tap a place to look inside, or choose one from the
   list above the map. Going indoors shows all of the place; outside again, the zoom is as it was before.
   Tap either world to zoom in there; the sun or moon
-  beside its name goes to the same spot in the other one. Drag the zoomed map to look around, and press the arrow beside the zoom button to come back. The
-  button before it picks which chests or items show. The pictures are drawn from your own games, once, in the
+  in its upper right corner goes to the same spot in the other one. Drag the zoomed map to look around, and press the arrow beside the zoom button to come back. The
+  first button turns from one game's map to the other's, and the list beside the arrow picks which chests or items
+  show: all, none, those left, those you can reach or those you have. The pictures are drawn from your own games, once, in the
   background: the first start takes some minutes for all of them, and the room you are in comes first.
-- **Reachable**, one of the things that button shows, marks what you can get with the items you have, by samus.link's
+- **Reachable**, in that list, marks what you can get with the items you have, by samus.link's
   own rules for your seed: blue now, orange once you beat a boss you are ready for, a gray dot not yet. It goes by the
   seed's real medallions and small keys, so it can give away a little of either. Those rules are careful with small keys;
   a chest whose part of a room you have been in counts even where they would still ask for one.
@@ -73,25 +78,25 @@ Store's installed, take the port's two out of `roms/ports`.
   from where you are, over elevators and warps too, and the line above it the next step. The line is solid as far as you
   get with what you have and dotted from there on, with a red sign about where you are stopped and what it takes in
   words. Where it can't be sure it is dotted. It stays until you press Route again or have the item.
-- Hold a finger on a map to **pin** a spot, with the item you need to come back with. The pin turns blue once you have
-  it; tap it to change or remove it.
 - The numbered rings on the maps are the four **warps** between the games: purple leads to Super Metroid, green to A
   Link to the Past, and the two ends of a warp have the same number. Tap one to see its other end on the other
   game's map, and tap that to come back; the arrow button returns to you.
 - The **eye** beside the gear is shut until you press it. Open, a tap on a treasure on the map tells where and what
   it is, out of the seed's spoiler log. It is remembered for each game; a race seed keeps its secrets.
-- **Spoiler** keeps the seed's log shut until you ask for it. **Get a hint** says who should look where next, without
+- **Hints**: **Get a hint** says who should look where next, without
   what is there: a place they can get to, with something the seed can't be finished without. It keeps to the step of the
-  playthrough you are all at; press it again for the next one in that step. In the open log, a tap on an item shows its place on the zoomed map, in anyone's world.
+  playthrough you are all at; press it again for the next one in that step. The seed's spoiler log is on
+  the same tab, shut until you ask for it. In the open log, a tap on an item shows its place on the zoomed map, in anyone's world.
 - **Items** opens on the game you are in and changes with it. Each game has its own menu there, drawn from your ROMs
   (gray until you have a thing; tap for its name). **Summary** counts what is
   found in all, by game and by area (tap an area for its list). Checks lists the 316 places by area.
 - **Activity** is one stream, the latest first: what you found, for yourself or others, what the others found for you
-  and for each other, and the chat. **Spoiler** stays shut until you open it, and Hide shuts it again.
-  **Players** shows who is connected.
+  and for each other, and the chat, in blue. **Players** shows who is connected; who plays alone
+  doesn't have it.
 - The bin beside a game on the main menu deletes its ROM and takes it off the list; saves and save states stay.
   **History** has every game you played, and rebuilds the ROM of a deleted one.
-- Changes in **Look and sound** show from the next start; your save stays.
+- Changes in **Look and sound** show from the next start; your save stays. A new sprite's colors may be
+  wrong until you go into another area.
 
 Hotkeys, all changeable under Hotkeys (F is the function button):
 

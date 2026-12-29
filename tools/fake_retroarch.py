@@ -39,6 +39,7 @@ def boot():
         at = ids.start() - 0x10
         P(sram, 0x46A0, W(rom, at))
     P(sram, 0x33FE, 0)
+    P(sram, 0x03E1, 0x55AA)         # (the save is made)
     P(wram, 0xF36C - 0, 0)
     wram[0xF36C] = 24
     P(wram, 0x09C4, 99)
@@ -189,6 +190,7 @@ while go:
                 find(*(int(x, 0) for x in c[1:4]))
             elif c and c[0] == "game":
                 P(sram, 0x33FE, 0 if c[1] == "z3" else 0xFFFF)
+                P(wram, 0x0998, 0 if c[1] == "z3" else 8)
             elif c and c[0] == "poke":
                 m, at = cell(int(c[1], 16))
                 m[at:at + len(c) - 2] = bytes(int(x, 16) for x in c[2:])

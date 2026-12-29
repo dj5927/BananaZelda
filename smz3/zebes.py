@@ -24,12 +24,20 @@ LIFTS = (((0, 6, 12, "Crateria", 1), (1, 9, 0, "Green Brinstar", 1)),
          ((0, 17, 13, "Crateria", 0), (5, 20, 9, "Tourian", 1)),
          ((0, 52, 14, "Crateria", 1), (4, 34, 1, "Maridia", 1)),
          ((1, 41, 22, "Brinstar", 1), (2, 10, 1, "Norfair", 1)))
-# the elevators as rides: the room they leave, the one they come to, whether down, and what is there
+# the same of the doors between two maps, by the tunnel under Maridia and over it. Their names stand: 2 left of it
+HALLS = (((1, 37, 19, "Red Brinstar", 0), (4, 10, 19, "Maridia", 0)),
+         ((1, 41, 19, "Brinstar", -1), (4, 12, 19, "Maridia", 1)),
+         ((1, 39, 8, "Red Brinstar", 1), (4, 12, 8, "Maridia", 2)))
+# the elevators as rides: the room they leave, the one they come to, which way, and what is there
 RIDES = {k: v for a, b, up, down in (
     (0x9938, 0x9AD9, "Crateria", "Green Brinstar"), (0x97B5, 0x9E9F, "Crateria", "Blue Brinstar"),
     (0x962A, 0xA322, "Crateria", "Red Brinstar"), (0xA66A, 0xDAAE, "Crateria", "Tourian"),
     (0x94CC, 0xD30B, "Crateria", "Maridia"), (0xA6A1, 0xA7DE, "Brinstar", "Norfair"),
-    (0xAF3F, 0xB236, "Norfair", "Lower Norfair")) for k, v in ((a, (b, True, down)), (b, (a, False, up)))}
+    (0xAF3F, 0xB236, "Norfair", "Lower Norfair")) for k, v in ((a, (b, "down", down)), (b, (a, "up", up)))}
+# and those doors, by where the game keeps what it knows of each
+RIDES.update({0x911A: (0xCF54, "right", "Maridia"), 0xA36C: (0xA408, "left", "Red Brinstar"),
+              0xA384: (0xA6A1, "right", "Brinstar"), 0x922E: (0xCF80, "left", "Maridia"),
+              0x90C6: (0xD104, "right", "Maridia"), 0xA480: (0xA322, "left", "Red Brinstar")})
 BOSSES = (("kraid", 1, 56, 20), ("phantoon", 3, 19, 20), ("draygon", 4, 40, 11), ("ridley", 2, 23, 18))
 
 _blast = lambda h: h("morph") and (h("bombs") or h("pb"))

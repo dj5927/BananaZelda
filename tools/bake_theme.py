@@ -41,7 +41,7 @@ WIDE = {"M": "7F7F060C067F7F", "W": "7F7F3018307F7F"}       # (these two would f
 TINTS = {"z": ("#FFFFFF", "#7FE07A", "#06200E"), "s": ("#FFFFFF", "#C08BFF", "#1A0630"),
          "g": ("#FFF6C8", "#E8A92E", "#2A1804"), "k": ("#0B1116", "#0B1116", None),
          "d": ("#A7B4AE", "#7F8F96", "#0B1116"), "r": ("#FFD0C4", "#F0604E", "#2A0606"),
-         "v": ("#FFE8CC", "#D9703A", "#220806")}
+         "v": ("#E4FFFA", "#34CCBC", "#021618")}
 
 
 def letters():
@@ -191,7 +191,7 @@ def main():
     glow(both, .55)
     sheet, info = letters()
     d = {"bg.both": flat(both), "bg.z": flat(z), "bg.s": flat(s),
-         "bg.d": flat(zelda("#21100F", "#160A0C", "#090406", "#A8503A", "#D98040", True)), "letters": sheet,
+         "bg.d": flat(zelda("#07242A", "#041519", "#010608", "#1C8C90", "#3CD0C4", True)), "letters": sheet,
          "em.s": outlined(shift(metroid(.5), 1, 1), 22, 20, "#12042A"),
          "em.z": outlined(shift(triforce(20, 17), 1, 1), 22, 20, "#2A1804")}
     with open(os.path.join(ROOT, "smz3", "data", "theme.pack"), "wb") as f:

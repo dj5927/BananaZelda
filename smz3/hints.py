@@ -83,7 +83,9 @@ def steps_of(locations, spheres, worlds):
     for n, sphere in enumerate(spheres):
         for k in sphere:
             step.setdefault(k, n)
-    return {(l["worldId"], l["locationId"]): step.get("%s (%s)" % (l["locationName"], names.get(l["worldId"])))
+    # (a one-player seed's names nobody)
+    return {(l["worldId"], l["locationId"]): step.get("%s (%s)" % (l["locationName"], names.get(l["worldId"])),
+                                                      step.get(l["locationName"]) if len(names) < 2 else None)
             for l in locations}
 
 

@@ -56,6 +56,12 @@ class Side:
 
 
 a, b = Side(0), Side(1)
+until(lambda: a.room.events and b.room.events)
+time.sleep(3)
+if len(a.room.owed) < len(b.room.owed):     # (each run leaves more, and a game takes 384)
+    a, b = b, a
+    players.reverse()
+to = b.room.world
 check("seed and player recognised in the game's memory", until(lambda: a.room.linked and b.room.linked))
 check("events so far arrive", until(lambda: a.room.events and b.room.events))
 time.sleep(4)
@@ -64,17 +70,17 @@ used = {e["location"] for e in b.room.events.values()}
 base = next(i for i in range(256, 3000) if not used & {(i + k - 256) * 8 + 0x8000 for k in range(4)})
 n = len(b.room.owed)
 check("the backlog is delivered", until(lambda: b.mail()["rptr"] == n, 25 + n / 4))     # (each run leaves more)
-a.find(base, 0x12, 1)
+a.find(base, 0x12, to)
 check("an item found by A reaches B's game", until(lambda: b.mail()["rptr"] == n + 1))
 check("B's tracker shows it", until(lambda: b.room.items and b.room.items["have"]["lamp"]))
 check("it is confirmed on the service", until(lambda: b.room.events and all(
-    e["confirmed"] for e in b.room.events.values() if e["to"] == 1 and e["type"] == 0)))
+    e["confirmed"] for e in b.room.events.values() if e["to"] == to and e["type"] == 0)))
 check("A's sent list is worked off", until(lambda: a.mail()["sent_rptr"] == a.mail()["sent_wptr"]))
 
 # B goes back to before the item: it must come again, once
 b.emu.save_state()
 time.sleep(0.5)
-a.find(base + 1, 0x07, 1)
+a.find(base + 1, 0x07, to)
 check("a second item arrives", until(lambda: b.mail()["rptr"] == n + 2))
 b.emu.load_state()
 time.sleep(0.4)
@@ -83,21 +89,21 @@ check("and it is given again", until(lambda: b.mail()["rptr"] == n + 2))
 check("exactly once", (time.sleep(2), b.mail()["wptr"] == n + 2)[1])
 
 # A finds something, rewinds past it, finds it again: B gets one
-a.find(base + 2, 0x08, 1)
+a.find(base + 2, 0x08, to)
 check("a third item arrives", until(lambda: b.mail()["rptr"] == n + 3))
 a.emu.hold("REWIND", True)
 time.sleep(1.5)
 a.emu.hold("REWIND", False)
 time.sleep(1.5)
 check("rewinding A takes its find back", a.mail()["sent_wptr"] < 3)
-a.find(base + 2, 0x08, 1)
+a.find(base + 2, 0x08, to)
 check("the repeat is worked off", until(lambda: a.mail()["sent_rptr"] == a.mail()["sent_wptr"]))
 time.sleep(4)
 check("B isn't given it twice", b.mail()["wptr"] == n + 3)
 
 # another login elsewhere replaces the token
 net.login(guid, players[0]["client_guid"])
-a.find(base + 3, 0x09, 1)
+a.find(base + 3, 0x09, to)
 check("sending goes on after the token was replaced", until(lambda: b.mail()["rptr"] == n + 4))
 
 a.room.chat("hello from the test")

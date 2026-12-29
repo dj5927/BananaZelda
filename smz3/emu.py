@@ -178,6 +178,10 @@ class Emulator:
         # (fast forward switched on and off again by one press)
         cfg.update({"input_%s_%s" % (k, how): "nul" for k in RA_HOTKEYS for how in ("btn", "axis")})
         cfg.update({k: "nul" for k in bound_hotkeys(CFG)})
+        # nothing is written over the game: the companion says it all. RetroArch can leave out only some of it (not
+        # that it rewinds, nor the slot), so its letters go altogether, with the frame counter
+        if not options.get("top_messages"):
+            cfg.update(video_font_enable="false", menu_enable_widgets="false", fps_show="false")
         profile = None
         if self.command is None:
             profile = pad_profile(os.path.join(folder, "autoconfig"))
