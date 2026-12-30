@@ -2449,6 +2449,54 @@ class Play(unittest.TestCase):
         r.treasures.update(zip(two[4], (("Lamp", own), ("Turtle Rock Big Key", own))))
         got = look(two[4], two[0])[0]
         self.assertTrue({at("lamp", True), at("bigkey", True)} <= set(got))
+        i, j = two[4]                                                   # only what the map is set to show
+        lamp, key = at("lamp", True), at("bigkey", True)
+
+        def tells(show, done=(), now=()):
+            a.settings["map_show"], m.done, room.reach = show, set(done), (set(now), set())
+            room.items = dict(room.items, done=set(done))
+            seen = set(look(two[4], two[0])[0])
+            a.note_text = ""
+            m.spot(two[3], two[4], None, True)
+            return lamp in seen, key in seen, "Lamp" in a.note_text, "Big Key" in a.note_text
+        self.assertEqual(tells(mapview.CAN), (False,) * 4)              # out of reach: as with the eye shut
+        self.assertIn("not reachable yet", a.note_text)
+        self.assertEqual(tells(mapview.CAN, now=[i]), (True, False, True, False))
+        self.assertEqual(tells(mapview.CAN, now=[i, j]), (True,) * 4)
+        self.assertEqual(tells(mapview.CAN, [i], [i, j]), (False, True, False, True))
+        self.assertEqual(tells(0, [j]), (True, False, True, False))
+        self.assertEqual(tells(mapview.OPEN, [j]), (False, False, False, True))     # (gray)
+        self.assertEqual(tells(1), (True,) * 4)
+        m.set_show(mapview.CAN)                                         # what was told goes with it
+        self.assertNotIn("Lamp", a.note_text)
+        def canvas():
+            c = ui.Canvas()
+            c.clip(0, 0, ui.W, ui.H)
+            return c
+        # any cave, house or dungeon: one or two items show themselves, more stay a place with their number
+        room.g["peek"], a.settings["map_show"], m.done, room.reach = True, 1, set(), None
+        room.items = dict(room.items, done=set())
+        r.treasures = {k: ("Lamp", own) for k in game.LOCATIONS if k % 7}   # (some unknown: a question mark)
+        for zoom in (False, True):
+            for z in (z for z in mapview.PLACES["z"] if z[5]):
+                c = canvas()
+                m._marks(c, [(300, 200, z[3], z[4], z[5])], big=zoom)
+                kinds = [o[1] for o in c.ops if o[0] == "i"]
+                if len(z[4]) <= 2:
+                    self.assertEqual(kinds, ["icons"] * len(z[4]), z[3])
+                else:
+                    self.assertEqual((kinds, [o[3] for o in c.ops if o[0] == "t"]), (["glyphs"], [str(len(z[4]))]), z[3])
+        z = next(z for z in mapview.PLACES["z"] if z[5] and len(z[4]) == 2)
+        a.settings["map_show"], room.reach = mapview.CAN, ({z[4][0]}, set())    # one of two in reach: a dot for the other
+        c = canvas()
+        m._marks(c, [(300, 200, z[3], z[4], z[5])])
+        self.assertEqual(sum(o[0] == "i" for o in c.ops), 1)
+        self.assertTrue(any(o[0] == "r" and "#9AA4AE" in o for o in c.ops))
+        room.g["peek"], room.reach = False, None                        # shut: no numbers on the small map, as before
+        a.settings["map_show"], c = 1, canvas()
+        m._marks(c, [(300, 200, "Hype Cave", [1, 2, 3], "Hype Cave")])
+        self.assertFalse([o for o in c.ops if o[0] == "t"])
+        room.g["peek"] = True
         r.treasures = None                                              # (not here yet: the marks stay)
         r.peeking = True
         self.assertNotIn(at("lamp", True), look(two[4], two[0])[0])

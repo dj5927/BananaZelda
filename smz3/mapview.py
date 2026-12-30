@@ -740,7 +740,8 @@ class MapView:
     def say(self):
         """tells what the treasure tapped last is, where the player wants to know -> whether it did"""
         name, ids, _ = self.told or ("", (), 0)
-        what = self.treasure(ids, name) if ids and self.chosen == tuple(ids) else ""
+        tell = self.told_of(ids) if ids and self.chosen == tuple(ids) else ()
+        what = self.treasure(tell, name if len(tell) == len(ids) else game.LOCATIONS[tell[0]][0]) if tell else ""
         if what:
             self.app.note(what, 5)
         return bool(what)
@@ -877,8 +878,9 @@ class MapView:
         at = None
         show = self.app.settings["map_show"]
         now, soon = self.room.reach or ((), ())
+        eye = bool(self.items())        # (then the places with many come last: their numbers lie over the items)
         rows = [(all(i in self.done for i in s[3]), s) for s in spots]
-        for closed, (x, y, name, ids, place) in sorted(rows, key=lambda r: (not r[0], r[1][1])):
+        for closed, (x, y, name, ids, place) in sorted(rows, key=lambda r: (not r[0], eye and len(r[1][3]) > 2, r[1][1])):
             led = self.shown_of and self.shown_of[0] == tuple(ids) == self.chosen       # (it shows in any case)
             closed = closed and not (led and self.shown_of[1] != (self.room.world or 0))
             if led:
@@ -888,7 +890,10 @@ class MapView:
             x, y = round(x), round(y)
             if not self._seen(c, x, y, 18):
                 continue
-            secret = self._items(ids)
+            told = self.told_of(ids)
+            if led:                     # (it is there in any case; in another's world lies something else)
+                told = ids if self.shown_of[1] == (self.room.world or 0) else ()
+            secret = self._items(told, ids)
             left, color, dim = sum(1 for i in ids if i not in self.done), GOLD, closed
             if show == CAN and not led: # what they can get stands out, in a colour of its own
                 can = self.can(ids)
@@ -910,31 +915,44 @@ class MapView:
             else:
                 n = (2 if sm else 0 if big else 4) + (1 if closed else 0)
                 c.image("map.marks", (n * MARKS, 0, MARKS, MARKS), x - 9, y - 9, MARKS, MARKS)
+            if eye and not big and left and len(ids) > 2 and not (dim and not closed):
+                t = str(left)           # (on the small map only with the eye open, where the others show what they have)
+                w = len(t) * 6 + 5
+                c.rect(x + 10 - w, y, w, 11, BLACK, 3)
+                c.mid(x + 10 - w / 2, y, 11, t, 10, color, 1, "c")
             if big and left and (place or len(ids) > 1) and not secret:
                 t, far = str(left), 3 if place else 0
                 w = len(t) * 8 + 7
                 c.rect(x + 13 + far - w, y - 2 + far, w, 15, BG, 3)
                 c.mid(x + 13 + far - w / 2, y - 3 + far, 15, t, 12, color, 1, "c")
-            c.hit("m:" + name, x - 15, y - 15, 30, 30,
+            r = 28 if big and len(secret) > 1 else 20 if len(secret) > 1 else 15
+            c.hit("m:" + name, x - r, y - 15, r * 2, 30,
                   lambda n=name, i=ids, p=place: self.spot(n, i, p, sm), near=True)
             if self.chosen == tuple(ids):
                 at = x, y
         if at:
             self._corners(c, *at, 11)
 
-    def _items(self, ids):
-        """with the eye open, what lies at a mark: [(icon, whose if not theirs, whether it is taken)]; nothing for a whole
-        dungeon, or where it isn't known"""
-        there = self.items() if len(ids) <= 2 else None
-        if not there or not self.app.sheet("icons") or any(i not in there for i in ids):
+    def told_of(self, ids):
+        """those of a mark's treasures the open eye tells of: the ones the map is set to show"""
+        show, now = self.app.settings["map_show"], self.room.reach[0] if self.room.reach else ()
+        return [i for i in ids if show == 1 or (i in self.done if show == OPEN else i not in self.done and
+                                                (show != CAN or i in now))]
+
+    def _items(self, ids, every):
+        """with the eye open, what lies at a mark: [(icon, whose if not theirs, whether it is taken)]; nothing where there
+        are more than two, or it isn't known yet. every: all that is at the mark; no icon: one still out of reach"""
+        there = self.items() if len(every) <= 2 else None
+        if not there or not ids or not self.app.sheet("icons"):
             return []
         own, out = self.room.world or 0, []
-        for i in ids:
-            name, whose = there[i]
-            icon = game.map_icon(name)
-            if not icon:
-                return []
-            out.append((icon, whose if self.room.multiworld and whose != own else None, i in self.done))
+        for i in every:
+            if i not in ids:
+                if self.app.settings["map_show"] == CAN and i not in self.done:
+                    out.append((None, None, False))
+                continue
+            name, whose = there.get(i, ("", own))
+            out.append((game.map_icon(name), whose if self.room.multiworld and whose != own else None, i in self.done))
         return out
 
     def _item(self, c, x, y, secret, big, lit):
@@ -943,6 +961,10 @@ class MapView:
         for n, (icon, whose, taken) in enumerate(secret):
             a = x - size // 2 + (n * 2 - 1) * (size // 2 + 1) * (len(secret) > 1)
             b = y - size // 2
+            if not icon:
+                c.rect(a + size // 2 - 5, y - 5, 10, 10, BLACK, 3)
+                c.rect(a + size // 2 - 3, y - 3, 6, 6, "#9AA4AE", 2)
+                continue
             if lit and not taken:
                 c.rect(a - 4, b - 4, size + 8, size + 8, BLACK, 4)
                 c.rect(a - 3, b - 3, size + 6, size + 6, lit, 4)
@@ -976,6 +998,7 @@ class MapView:
     def set_show(self, n):
         self.choosing = False
         self.app.set("map_show", n)
+        self.turned()                               # (the eye tells of what shows only)
 
     @staticmethod
     def _seen(c, x, y, r):

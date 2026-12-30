@@ -266,10 +266,8 @@ def item_icon(i):
 
 
 def map_icon(name):
-    """the picture for the map of an item by its whole name, also of keys and the like; None: there is none"""
+    """the picture for the map of an item by its whole name, also of keys and the like, and a question mark for one that has none"""
     i = _NAMED.get(name)
-    if i is None:
-        return None
     if item_icon(i):
         return item_icon(i)
     for end, icon in (("Big Key", "bigkey"), ("Keycard", "card"), ("Key", "key"), ("Map", "map"), ("Compass", "compass"),
@@ -278,7 +276,7 @@ def map_icon(name):
                       ("Rupees", "rupee20")):
         if name.endswith(end):
             return icon
-    return None
+    return "what"
 
 
 def tile_icon(tile, v):
