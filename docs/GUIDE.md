@@ -52,8 +52,9 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   worlds a castle is a dungeon, an arch a cave and a red roof a house, with the number of chests left inside; a chest
   lies out in the open. Tap a place to look inside, or choose one from the
   list above the map. Going indoors shows all of the place; outside again, the zoom is as it was before.
-  Inside, tap a tag on the stairs, a hole or a warp to see the floor it leads to, and **Out** to see where that door is on
-  the world map.
+  Inside, tap a tag on the stairs, a hole, a warp or a door to the next cave to see where it leads, and **Out** to see
+  where that door is on the world map. Zoomed in on a world, every door and hole without a mark of its own has a button
+  that shows what is inside.
   Tap either world to zoom in there; the sun or moon
   in its upper right corner goes to the same spot in the other one. Drag the zoomed map to look around, and press the arrow beside the zoom button to come back. The
   first button turns from one game's map to the other's, and the list beside the arrow picks which chests or items
@@ -75,10 +76,13 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   colour for each. A cave, house or dungeon where one or two are left shows them; with more it stays a place, with how many
   are left. A tap tells where and what it is. The eye keeps to what the map is set to show: with **Reachable**, only what
   you can get now is told. It is remembered for each game.
+- **Tutorial**, on the page with the Metroid and the Triforce before the game starts, goes through the lower screen one
+  button at a time. It shows only what your seed has: no hints in a race, no players when you play alone.
 - A **race seed** follows [racetime.gg's rules for SMZ3](https://racetime.gg/smz3). Turned off are save states, rewind,
   resuming, fast forward, slow motion, pause and RetroArch's menu, their hotkeys too; the eye, hints and the spoiler log;
-  Reachable and Route; and the stuck and boss warnings. A box says so before the first start, and the gear has it again
-  under Race seed. Save in the game before you close it. What you chose for your other games stays as it was. An event may
+  Reachable and Route; and the stuck and boss warnings. A box says so when you create one, before it is made, and the
+  gear has it again under Race seed. In a dark room of Zelda's the map stays dark too, until you have the Lamp or light a
+  torch. Save in the game before you close it. What you chose for your other games stays as it was. An event may
   have its own rules, about tracking too: ask who runs it.
 - **Hints**: **Get a hint** says who should look where next, without
   what is there: a place they can get to, with something the seed can't be finished without. It keeps to the step of the

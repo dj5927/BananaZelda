@@ -138,8 +138,28 @@ def cave(pos):
     room, door = pos["room"], pos.get("door")
     if DOORS.get(door, (None,))[0] == room:
         return DOORS[door][1]
+    if room == 0x18:                    # (one falls in by the witch's hut)
+        return "Fairy Cave"
     known = {n for r, n in DOORS.values() if r == room}
-    return known.pop() if len(known) == 1 else "Cave or house"
+    return known.pop() if len(known) == 1 else CAVE
+
+
+CAVE = "Cave or house"
+_titles = {}
+
+
+def title(place):
+    """what one of where.find()'s places is called"""
+    if isinstance(place, str):
+        return PLACES.get(place, place)
+    if place not in _titles:            # by the doors that lead there from outside
+        known = {DOORS[e][1] for _, _, _, r, x, y, e in where.ENTRANCES
+                 if r == place[0] and e in DOORS and where.find({"room": r, "x": x, "y": y})[0] == place}
+        _titles[place] = known.pop() if len(known) == 1 else cave({"room": place[0]})
+        if _titles[place] == CAVE:      # (a room behind another is part of that)
+            near = [title(to[0]) for f in where.floors(place) for _, _, kind, to in where.ways(f) if kind == "door"]
+            _titles[place] = next((n for n in near if n != CAVE), CAVE)
+    return _titles[place]
 
 
 def here(pos):

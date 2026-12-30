@@ -14,7 +14,7 @@ import zlib
 from . import emu as emu_mod
 from . import (
     battery, bird, border, credits, fanfare, game, hints, hotkeys, icons, keyring, launch, levels, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
-    rom, summary, sync, title, ui, voyage, where)
+    rom, summary, sync, title, tour, ui, voyage, where)
 from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED,
                  W, ZELDA)
 
@@ -102,7 +102,7 @@ class App:
                       bottom=True)
         backend.image("alarm.edge", W, 10 * SHADES, b"".join(bytes((255, 16, 24, 60 + 21 * i)) * (W * 10) for i in range(SHADES)),
                       bottom=True)
-        backend.image("dusk", 160, 120 * mapview.DUSKS, b"".join(bytes((8, 12, 14, 26 * (i + 1))) * (160 * 120)
+        backend.image("dusk", 160, 120 * mapview.DUSKS, b"".join(bytes((8, 12, 14, 36 * (i + 1))) * (160 * 120)
                                                                 for i in range(mapview.DUSKS)), bottom=True)
         for pack in ("theme.pack", "title.pack"):
             with open(os.path.join(ui.HERE, "data", pack), "rb") as f:
@@ -171,9 +171,9 @@ class App:
         if isinstance(s, Home):
             return BOTH
         if isinstance(s, RoomScreen):
-            if not r or not r.seed or s.page == 0 and not self.game_up:
+            if not r or not r.seed or s.page == 0 and not s.up:
                 return BOTH
-            if s.page == 0 and self.wait and self.wait.shown:
+            if s.page == 0 and self.wait and self.wait.shown and s.tour is None:
                 return BOTH
             if s.page == 0:
                 return METROID if s.map.view == "s" else self.hyrule
@@ -1620,7 +1620,7 @@ class Ask(Screen):
 
 
 class Race(Screen):
-    """What a race seed goes without; fn: once they have said that they know, before its first start"""
+    """What a race seed goes without; fn: makes the seed, once they have said that they know"""
     title = "Race seed"
     OFF = ("Save states, rewind and resume", "Fast forward, slow motion, pause", "RetroArch menu",
            "The eye, hints and spoiler log", "Reachable and Route on the map", "Stuck and boss warnings")
@@ -1643,7 +1643,7 @@ class Race(Screen):
         c.para(20, y + 6, W - 40, "An event's own rules come first. Streaming, glitches and outside help are up to you.", 15, DIM)
         if self.fn:
             c.button("no", 12, 408, 300, 60, "Cancel", self.app.pop)
-            c.button("yes", 328, 408, 300, 60, "I understand", self.go, kind="main")
+            c.button("yes", 328, 408, 300, 60, "Create the seed", self.go, kind="main")
         else:
             c.button("yes", 12, 408, W - 24, 60, "OK", self.app.pop, kind="main")
 
@@ -1958,6 +1958,12 @@ class NewGame(Screen):
         self.app.pop()
 
     def make(self):
+        """a race seed only once they know what it goes without"""
+        if self.values.get("race") == "true":
+            return self.app.push(Race(self.app, self.create))
+        self.create()
+
+    def create(self):
         a = self.app
         multi = self.values["gamemode"] == "multiworld"
         opts = dict(self.values, players=len(self.players) if multi else 1)
@@ -2010,6 +2016,8 @@ class RoomScreen(Screen):
         self.treasures = None       # what lies where in this player's world: location id -> (item, whose)
         self.peeking = False        # being fetched
         self.gear = False
+        self.tour = None            # the tutorial: which step it is at, from 0
+        self.toured = None          # and what was open before it
         self.slid = 0               # since when the row of buttons slides
         self.ended = None           # the credits whose summary was shown
 
@@ -2018,7 +2026,9 @@ class RoomScreen(Screen):
 
     def back(self):
         a = self.app
-        if self.page == 1 and self.view == 3 and self.area:
+        if self.tour is not None:
+            self.end_tour()
+        elif self.page == 1 and self.view == 3 and self.area:
             self.area = None
             a.dirty = True
         elif self.gear and a.game_up:
@@ -2046,7 +2056,49 @@ class RoomScreen(Screen):
     @property
     def tools(self):
         """whether the row of the emulator's buttons shows; a race has none"""
-        return bool(self.app.settings["tools"]) and not self.room.race
+        return bool(self.app.settings["tools"] or self.tour is not None) and not self.room.race
+
+    @property
+    def up(self):
+        """whether the pages are those of a running game; the tutorial shows them before it does"""
+        return self.app.game_up or self.tour is not None
+
+    @property
+    def keysanity(self):
+        return any('"keyshuffle":"keysanity"' in (w["settings"] or "").replace(" ", "") for w in self.room.worlds
+                   if w["world"] == self.room.world)
+
+    # -- the tutorial
+
+    def start_tour(self):
+        m = self.map
+        self.toured = self.page, self.view, self.gear, self.spoiler_open, self.area
+        self.tour, self.spoiler_open, self.area = 0, False, None
+        m.picking = m.choosing = False
+        self.app.dirty = True
+
+    def step_tour(self, by):
+        if self.tour is None:                   # (it ended under the finger, with the game)
+            return
+        self.tour = min(max(0, self.tour + by), len(tour.steps(self)) - 1)
+        self.app.dirty = True
+
+    def end_tour(self):
+        if self.tour is None:
+            return
+        self.tour = None
+        self.page, self.view, self.gear, self.spoiler_open, self.area = self.toured
+        self.app.focus, self.app.dirty = None, True
+
+    def draw_tour(self, c):
+        steps = tour.steps(self)
+        self.tour = min(self.tour, len(steps) - 1)
+        step = steps[self.tour]
+        self.page, self.gear = step.page, step.gear
+        if step.view is not None:
+            self.view = step.view
+        self.draw_page(c)
+        tour.draw(c, step, self.tour, len(steps), self.step_tour, self.end_tour)
 
     @property
     def peek(self):
@@ -2054,6 +2106,8 @@ class RoomScreen(Screen):
         return bool(self.room.g.get("peek")) and not self.room.race
 
     def tab(self, step):
+        if self.tour is not None:
+            return self.step_tour(step)
         if self.room.joined and self.app.game_up:
             tabs = self.tabs
             self.go(tabs[(tabs.index(self.page) + step) % len(tabs)] if self.page in tabs else 0)
@@ -2067,6 +2121,8 @@ class RoomScreen(Screen):
 
     def idle(self):
         r = self.room
+        if self.tour is not None and not self.app.game_up and not self.app.wait:
+            self.end_tour()                     # (the game didn't start, or was closed)
         if r.credits is not self.ended and not self.app.touch:      # (not under a finger)
             self.ended = r.credits
             if r.credits:
@@ -2107,7 +2163,12 @@ class RoomScreen(Screen):
             return
         if not r.joined:
             return self.draw_join(c)
-        up = self.app.game_up
+        if self.tour is not None:
+            return self.draw_tour(c)
+        self.draw_page(c)
+
+    def draw_page(self, c):
+        r, up = self.room, self.up
         if not up and self.PAGES[self.page] in ("Items", "Hints") or self.page not in self.tabs:
             self.page = 0           # (they come with the game)
         if self.gear and self.page and up:
@@ -2218,10 +2279,10 @@ class RoomScreen(Screen):
         a, r = self.app, self.room
         text, color = self.status()
         self.room.watched = a.game_up
-        waits = a.wait if a.wait and a.wait.shown else None
+        waits = a.wait if a.wait and a.wait.shown and self.tour is None else None
         if waits and not a.game_up:
             return self.draw_wait(c, waits)
-        if not a.game_up:
+        if not self.up:
             self.header(c, r.name(r.world) if r.multiworld else "One-player seed", "Seed " + str(r.seed["number"]))
             c.frame(12, 60, W - 24, 78)
             c.rect(20, 72, 5, 54, color)
@@ -2341,6 +2402,8 @@ class RoomScreen(Screen):
             c.mid(W - 26, TOP, TALL, "Seed " + str(r.seed["number"]), 14, DIM, 1, "r")
         c.frame(12, 50, W - 24, 306)
         c.on_top(lambda c: (w.draw(c, a.now, 50, 306, w.words(self.busy, r)), a.animate(.05)))
+        c.th = BOTH
+        c.button("tour", 236, 60, 168, 44, "Tutorial", self.start_tour, menu=True)
         if a.game_up and not r.race:
             c.th = a.theme()
             self.draw_tools(c, 0)
@@ -2422,7 +2485,7 @@ class RoomScreen(Screen):
             name, left = "World map", m.left()
             if m.inside is not None:
                 x, left = 216, m.left_in(m.inside)
-                name = m.inside if isinstance(m.inside, str) else "Cave or house"
+                name = names.title(m.inside)
                 c.tool("leave", 174, 50, 36, 36, "left_s", m.leave)
             elif m.zoom and not m.picking:
                 name, left = ("Light World", "Dark World")[m.world], m.left(m.world)
@@ -2451,7 +2514,7 @@ class RoomScreen(Screen):
         c.hit("follow", 518, 50, 52, 36, self.follow)
         zoom = m.zoom
         c.tool("zoom", 576, 50, 52, 36, "zoom_out" if zoom else "zoom_in", lambda: m.set_zoom(not zoom), on=zoom)
-        rests = a.game_up and self.room.resting
+        rests = a.game_up and self.tour is None and self.room.resting
         self.lifted = self.lifted if rests == self.lifted else None
         had = [len(z) for z in (c.hits, c.pans)]
         wide = not self.tools and not self.slid      # (the map has the row's place too)
@@ -2625,12 +2688,6 @@ class RoomScreen(Screen):
     def play(self):
         if self.app.room is not self.room:      # (closed a moment ago)
             return
-        if self.room.race and not self.room.g.get("race_ok"):
-            def understood():
-                self.room.g["race_ok"] = True
-                self.app.store.save()
-                self.play()
-            return self.app.push(Race(self.app, understood))
 
         def say(t):
             self.busy = t
@@ -2706,10 +2763,8 @@ class RoomScreen(Screen):
         r, a = self.room, self.app
         it = r.items
         have = it["have"] if it else {}
-        keys = any('"keyshuffle":"keysanity"' in (w["settings"] or "").replace(" ", "") for w in r.worlds
-                   if w["world"] == r.world)
         x = self.bar(c)
-        for i, n in enumerate(("Zelda", "Metroid", "Summary", "Checks", "Keys")[:5 if keys else 4]):
+        for i, n in enumerate(("Zelda", "Metroid", "Summary", "Checks", "Keys")[:5 if self.keysanity else 4]):
             c.th = (a.hyrule, METROID)[i] if i < 2 else BOTH       # (the others are about both games)
             w = (58, 72, 80, 66, 48)[i]
             c.chip("view:%d" % i, x, TOP, w, TALL, n, self.view == i, 14)
@@ -2841,12 +2896,12 @@ class RoomScreen(Screen):
 
     def draw_activity(self, c):
         a, r = self.app, self.room
-        if a.game_up:
+        if self.up:
             self.bar(c)
         else:
             self.header(c, "Activity")
         if r.multiworld:
-            c.button("say", 402 if a.game_up else self.edge - 180, TOP, 168, TALL, "Send a message", self.say, size=16)
+            c.button("say", 402 if self.up else self.edge - 180, TOP, 168, TALL, "Send a message", self.say, size=16)
         ev = [e for e in r.activity() if e["type"] != net.STATUS]
         if not ev:
             c.para(16, 76, W - 32, "Nothing yet. What you find shows up here." if not r.multiworld else
@@ -2865,7 +2920,7 @@ class RoomScreen(Screen):
                   wait="" if e["type"] != net.ITEM_FOUND or e["confirmed"] else "On its way",
                   fn=(lambda: self.resend(e)) if mine else (lambda: a.push(Ask(
                       a, "Message", text, "Reply", self.say))) if e["type"] == net.CHAT else None)
-        self.list(c, "activity", *((50, 372) if a.game_up else (58, 364)), len(ev), 60, draw)
+        self.list(c, "activity", *((50, 372) if self.up else (58, 364)), len(ev), 60, draw)
 
     def say(self):
         a, r = self.app, self.room
@@ -3094,7 +3149,7 @@ class RoomScreen(Screen):
     def draw_players(self, c):
         a, r = self.app, self.room
         says = "Connected" if r.online else "Offline" if r.multiworld else "", GREEN if r.online else ORANGE
-        if a.game_up:
+        if self.up:
             self.bar(c, None, *says)
         else:
             self.header(c, "Players", *says)
@@ -3115,7 +3170,7 @@ class RoomScreen(Screen):
                     sum(e["to"] == p["world"] and e["from"] == r.world for e in ev))
             c.row("p:%d" % i, x, y, w, 64, p["name"], word, (lambda: self.player(p)) if r.multiworld else None,
                   sub=sub, color=color, mark=color)
-        self.list(c, "players", *((50, 308) if a.game_up else (58, 300)), len(r.worlds), 64, draw)
+        self.list(c, "players", *((50, 308) if self.up else (58, 300)), len(r.worlds), 64, draw)
         c.button("share", 12, 364, W - 24, 54, "Show the code for the others", self.share, off=not r.multiworld)
 
     def player(self, p):

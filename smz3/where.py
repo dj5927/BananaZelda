@@ -14,14 +14,16 @@ OVER, PICK = "Game over", "Choose where to start"
 BEGINS = ()                         # read()'s answer while the game brings them into the world, out of its menu or on their way
 with open(os.path.join(os.path.dirname(__file__), "data", "doors.json")) as _f:
     DOORS = json.load(_f)               # room -> [x, y, which way, and to: a room or a world, x, y] (tools/bake_doors.py)
+ENTRANCES = DOORS.pop("in", [])          # the doors and holes on the worlds: world, x, y, and the room, x, y, their number
 _floors = {}                        # dungeon room -> [(place, floor, column, row)]
 _caves = {}                         # cave room -> [(place, its cells)]
 _parts, _cells = {}, {}
 
 ASKS = (0x7E0010, 0x92), (0x7E010C, 3), (0x7E0998, 2), (0x7E079B, 9), (0x7E0AF6, 6)        # all that read() reads
 MORE = (0x7EF3CA, 1), (0x7E0E18, 1), (0x7E078D, 2), bosses.ENEMY, bosses.BEATEN, bosses.SPRITES, \
-    (0x7E0200, 1)                   # and tell(): the Dark World's flag, what an elevator does, the door they go through, the
-# bosses, how far the map is on which the flute's bird is told where to
+    (0x7E0200, 1), (0x7EC005, 1), (0x7E045A, 1), (0x7EF34A, 1)                   # and tell(): the Dark World's flag, what an elevator does, the door they go through, the
+# bosses, how far the map is on which the flute's bird is told where to; whether the room is a dark one, how many torches burn
+# there, the lamp
 
 # what the save RAM says of the game that runs: Zelda; Super Metroid, reached from Zelda; and started right there
 PLAYED = b"\0\0", b"\xff\xff", b"\xff\0"
@@ -53,11 +55,17 @@ def ask(emu, flag, tell=None):
         else:
             out = b[0] in (0x09, 0x15) and not b[0x0B] and b[0x7A] < 0x80
             tell("z", b[0x7A] >> 6 & 1 if out else None, bool(dark & 0x40) if out or b[0] in (0x07, 0x0B) else None)
-    return None if game[0] == ending.CREDITS else read(lambda at, n: got[at, n], game == b"\0\0")
+    if game[0] == ending.CREDITS:
+        return None
+    at = read(lambda at, n: got[at, n], game == b"\0\0")
+    if at and "room" in at and got[MORE[7]][0] and not got[MORE[8]][0] and not got[MORE[9]][0]:
+        at["dark"] = True                       # (as the game's own lamp sees it)
+    return at
 
 
 def read(ram, in_z3):
-    """-> {"g": "z", "w": 0 or 1, "x", "y"} on a world's map (0..256), {"g": "z", "room", "door", "x", "y"}
+    """(ask() adds "dark" where they see nothing: a dark room, no lamp and no torch lit)
+    -> {"g": "z", "w": 0 or 1, "x", "y"} on a world's map (0..256), {"g": "z", "room", "door", "x", "y"}
     indoors (tiles of its 64x64; the door they came in by), {"g": "s", "a": area, "id": room, "x", "y"} on an area's map
     (cells); OVER or PICK on those two screens; None: no game is being
     played; BEGINS; False: nothing to go by just now (a menu, a door, a text box)"""
@@ -195,8 +203,8 @@ def find(pos):
 
 
 def ways(floor):
-    """the stairs, holes, warps and ways out on one of a place's floors: [(x, y there, "up", "down", "hole", "warp" or
-    "out", where to)]: find()'s answer, or (world, x, y) outside"""
+    """the stairs, holes, warps and ways out on one of a place's floors: [(x, y there, "up", "down", "hole", "warp",
+    "door" or "out", where to)]: find()'s answer, or (world, x, y) outside"""
     out = []
     for gx, gy, r in floor["r"]:
         for x, y, kind, *to in DOORS.get(str(r), ()):

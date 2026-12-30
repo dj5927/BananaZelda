@@ -157,7 +157,93 @@ kSSSSSSSSSSSSSSk
 .......kk.......
 ................""",
     "rupee1": _GEM.replace("L", "g").replace("D", "G"), "rupee5": _GEM.replace("L", "b").replace("D", "B"),
-    "rupee20": _GEM.replace("L", "r").replace("D", "R")}
+    "rupee20": _GEM.replace("L", "r").replace("D", "R"),
+    "stairs_up": """
+kkkkkkkkkkkkkkkk
+kTTTTBBBBBBTTTTk
+kTTTTBBBBBBTTTTk
+kTTTTkkkkkkTTTTk
+kTTTSSSSSSSSTTTk
+kTTTSSSSSSSSTTTk
+kTTTkkkkkkkkTTTk
+kTTSSSSSSSSSSTTk
+kTTSSSSSSSSSSTTk
+kTTkkkkkkkkkkTTk
+kTssssssssssssTk
+kTssssssssssssTk
+kTkkkkkkkkkkkkTk
+kwwwwwwwwwwwwwwk
+kwwwwwwwwwwwwwwk
+kkkkkkkkkkkkkkkk""",
+    "stairs_down": """
+kkkkkkkkkkkkkkkk
+kwwwwwwwwwwwwwwk
+kwwwwwwwwwwwwwwk
+kkkkkkkkkkkkkkkk
+kTssssssssssssTk
+kTssssssssssssTk
+kTkkkkkkkkkkkkTk
+kTTSSSSSSSSSSTTk
+kTTSSSSSSSSSSTTk
+kTTkkkkkkkkkkTTk
+kTTTSSSSSSSSTTTk
+kTTTSSSSSSSSTTTk
+kTTTkkkkkkkkTTTk
+kTTTTBBBBBBTTTTk
+kTTTTBBBBBBTTTTk
+kkkkkkkkkkkkkkkk""",
+    "door": """
+....kkkkkkkk....
+..kkTttttTTTkk..
+.kTttttTTTttttk.
+kttttTTTttttTTTk
+kttTTTTTTTTTTttk
+kTTTTTkkkkTTtttk
+kTtTkkkkkkkkTTTk
+kttTkkkkkkkkTTtk
+kTTTkkkkkkkkTTTk
+kTTTkkkkkkkkTTTk
+kTTTkkkkkkkkTTTk
+kTTTkkkkkkkkTTTk
+kTTTkkkkkkkkTTTk
+kTTTSSSSSSSSTTTk
+kTTTssssssssTTTk
+kkkksssssssskkkk""",
+    "pit": """
+................
+................
+....kkSSSSkk....
+...kSSSkkSSSk...
+..kSSkkkkkkSSk..
+.kSSkkkkkkkkSSk.
+.kSkkkkkkkkkkSk.
+kSSkkkkkkkkkkSSk
+kssBkkkkkkkkBssk
+.ksBkkkkkkkkBsk.
+.kssBkkkkkkBssk.
+..kssBBkkBBssk..
+...ksssBBsssk...
+....kksssskk....
+................
+................""",
+    "warptile": """
+kkkkkkkkkkkkkkkk
+kSSSSSSSSSSSSSSk
+kSkkkkkBBkkkkkSk
+kSkkkkkbbkkkkkSk
+kSkkbkBbbBkbkkSk
+kSkkkbBbbBbkkkSk
+kSkkBBbbbbBBkkSk
+kSBbbbbwwbbbbBSk
+kSBbbbbwwbbbbBSk
+kSkkBBbbbbBBkkSk
+kSkkkbBbbBbkkkSk
+kSkkbkBbbBkbkkSk
+kSkkkkkbbkkkkkSk
+kSkkkkkBBkkkkkSk
+kSSSSSSSSSSSSSSk
+kkkkkkkkkkkkkkkk"""}
+
 
 
 def pixels(name):
