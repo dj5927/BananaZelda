@@ -30,6 +30,7 @@ def main():
         return 1
     a = app.App(keep, backend, emu.Emulator(), folders())
     a.sound = sound.Player()
+    a.opening = [0, None]
 
     def stop(*_):
         a.quit = True

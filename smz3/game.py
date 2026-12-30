@@ -289,4 +289,4 @@ def tile_name(tile, v):
     if levels and v:
         return levels[min(v, len(levels)) - 1]
     name = LONG.get(key, name)
-    return "%s: %d" % (name, v) if levels is None and v else name if v else name + ": not yet"
+    return "%s: %d" % (name, v) if levels is None and v else name if v else name + ": Not found"

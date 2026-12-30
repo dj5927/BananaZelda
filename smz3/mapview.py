@@ -17,7 +17,7 @@ DARK = "#05080D"                                # behind the Metroid maps; the Z
 AREAS = ("Crateria", "Brinstar", "Norfair", "Wrecked Ship", "Maridia", "Tourian")
 BOUNDS = ((5, 0, 58, 22), (4, 0, 58, 22), (1, 1, 38, 19), (9, 9, 23, 21), (8, 0, 44, 22), (11, 9, 22, 22))
 SHOWS = (("Unopened", "All chests", "No chests", "Reachable", "Opened"),
-         ("Not taken", "All items", "No items", "Reachable", "Obtained"))
+         ("Not found", "All items", "No items", "Reachable", "Obtained"))
 CAN, OPEN = 3, 4                                # of these: what the player can get now; what they have
 NOW, SOON = "#3DF0FF", "#FF9A3D"                # its colours: now, and once a boss is beaten
 # whose an item is, by the player's number
@@ -320,6 +320,18 @@ def entries():
                     w = where.ENTRANCES[n]
                     _entries[z[3]] = n, where.find({"room": w[3], "x": w[4], "y": w[5]}), tuple(w[:3])
     return _entries
+
+
+def night(c, x, top, w, h, mx, my, r):
+    """the dark in that box, but for a circle"""
+    first, last = max(top, math.floor(my - r)), min(top + h, math.ceil(my + r))         # the rows it touches
+    c.rect(x, top, w, first - top, NIGHT)
+    c.rect(x, last, w, top + h - last, NIGHT)
+    for y in range(first, last, STEPS):
+        high, half = min(STEPS, last - y), math.sqrt(max(0, r * r - (y + STEPS / 2 - my) ** 2))
+        a, b = max(x, round(mx - half)), min(x + w, round(mx + half))
+        c.rect(x, y, a - x, high, NIGHT)
+        c.rect(b, y, x + w - b, high, NIGHT)
 
 
 class MapView:
@@ -627,10 +639,10 @@ class MapView:
             ink = BLACK if down else INK if left else DIM
             c.mid(x + 16, y + 9, 28, name, 18, ink, 1)
             c.mid(x + 16, y + 38, 24, "%d now, %d left" % (can, left) if can else "%d left" % left if left else
-                  "All taken" if n else "No items here", 15,
+                  "All found" if n else "No items here", 15,
                   ink if down else NOW if can else DIM if show or not left else GOLD)
             if n:
-                c.mid(x + 277, y + 38, 24, "%d of %d taken" % (n - left, n), 14, ink if down else DIM, 0, "r")
+                c.mid(x + 277, y + 38, 24, "%d of %d found" % (n - left, n), 14, ink if down else DIM, 0, "r")
             if here:
                 c.mid(x + 277, y + 9, 28, "You are here", 14, ink if down else GOLD, 1, "r")
             c.hit(k, x, y, 293, 75, lambda i=i: self.pick_area(i))
@@ -850,8 +862,8 @@ class MapView:
                 return name + (": %d of the %d left reachable now" % (can, left) if left > 1 else ": reachable now")
             soon = any(i in self.room.reach[1] for i in ids)
             return name + (": reachable once you beat a boss" if soon else ": not reachable yet")
-        return name + (": %d of %d %s" % (n - left, n, "taken" if sm else "opened") if n > 1 else
-                       ": " + ("not " if left else "") + ("taken" if sm else "opened"))
+        return name + (": %d of %d %s" % (n - left, n, "found" if sm else "opened") if n > 1 else
+                       ": " + ("not " if left else "") + ("found" if sm else "opened"))
 
     def warp(self, n, side):
         """from this end of a warp to the other"""
@@ -1054,14 +1066,7 @@ class MapView:
         mx, my = self.around or (x + w / 2, top + h / 2)
         mx, my = min(x + w, max(x, mx)), min(top + h, max(top, my))
         r = k * math.hypot(max(mx - x, x + w - mx), max(my - top, top + h - my))
-        first, last = max(top, math.floor(my - r)), min(top + h, math.ceil(my + r))     # the rows it touches
-        c.rect(x, top, w, first - top, NIGHT)
-        c.rect(x, last, w, top + h - last, NIGHT)
-        for y in range(first, last, STEPS):
-            high, half = min(STEPS, last - y), math.sqrt(max(0, r * r - (y + STEPS / 2 - my) ** 2))
-            a, b = max(x, round(mx - half)), min(x + w, round(mx + half))
-            c.rect(x, y, a - x, high, NIGHT)
-            c.rect(b, y, x + w - b, high, NIGHT)
+        night(c, x, top, w, h, mx, my, r)
 
     def _map(self, c, key, own, middle, per, limits, box, paint, all_):
         """a zoomed map in its box, with the player always in the middle; or what it was dragged to, or its own middle.

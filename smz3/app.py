@@ -47,6 +47,9 @@ def clock(stamp):
     return time.strftime("%H:%M" if l[:3] == n[:3] else "%b %d, %H:%M", l)
 
 
+OPENING = .7                            # seconds until the app is out of the dark, once its first picture is there
+
+
 class App:
     def __init__(self, store, backend, emulator, folders):
         self.store, self.backend, self.emu, self.folders = store, backend, emulator, folders
@@ -71,6 +74,8 @@ class App:
         self.starting = None                # set once the emulator has been started, or couldn't be
         self.launch = None                  # launch.Launch: into the world, until their place is known; launch.Quick
         self.border = None                  # what surrounds a pixel-perfect picture
+        self.opening = None                 # as the app starts: [how long both panels have been opening, when last looked]
+        self.closing, self.gone = None, set()       # since when it closes; which panels are dark by then
         self.wait = None                    # launch.Wait: the game is at its title screen or its menu
         self.glass = None                   # glass.Glass: that of the Glass Tunnel, while they are in it
         self.voyage = None                  # voyage.Voyage: the player is on the way to another world
@@ -361,6 +366,7 @@ class App:
         if w.over:
             if covered:
                 self.wait, self.dirty = None, True
+                s.end_tour()                    # (out of sight: it opens on the page as it was before the tutorial)
             return
         if covered and not w.shown:
             w.shown = self.dirty = True
@@ -370,6 +376,8 @@ class App:
             self.spread(now, self._launch)
         elif does:
             self.wait, self.dirty = None, True
+            if does == "enter" or r.where:      # (a slot was loaded: they play already)
+                s.end_tour()
 
     def spread(self, now, tunnel):
         """a tunnel sets out over the page, which stays as it was last seen, with all that moved on it: to draw it anew
@@ -446,6 +454,8 @@ class App:
             self.sound.want(self.settings["menu_music"])
         if self.toast_text and now > self.toast_until:
             self.toast_text, self.dirty = "", True
+        if self.closing and now - self.closing > 3:         # (whatever holds it up)
+            self.quit = True
         wait = min(wait, self._clock(now))
         for ev in self.backend.poll(0 if self.dirty and not self.held(now) else wait):
             self.input(*ev)
@@ -545,12 +555,42 @@ class App:
         if not self.game_up:
             t = ui.Canvas()
             self.screen.top(t)
+        if self.opening:
+            c.on_top(lambda c: self._open(c, "below"))
+            if t:
+                t.on_top(lambda c: self._open(c, "above"))
         self.over_due = None
         self.over = c.over()
         self.above = t
         waited = self.backend.present(t.ops if t else None, c.ops, self.over, t.over() if t else ()) or 0
         self._next_above()
         self.cost += (time.monotonic() - start - waited - self.cost) / 8
+
+    def leave(self):
+        """the app closes, into the dark"""
+        self.closing = self.closing or time.monotonic()
+        self.opening, self.dirty = [0, None], True
+
+    def _open(self, c, panel):
+        """the app opens out of the dark in a circle, as the maps do, on both panels at once, and closes the same way.
+        What holds a picture up doesn't count, or one would miss it"""
+        if not self.opening:
+            return
+        been, last = self.opening
+        if last is not None:
+            been += min(.05, max(0, self.now - last))
+        elif not self.closing:
+            self.title.born = self.title.last = self.now    # (what the title does as it begins is there to be seen)
+        if been >= OPENING and not self.closing:
+            self.opening = None
+            return
+        self.opening = [been, self.now if last is None else max(last, self.now)]
+        k = min(1, been / OPENING)
+        mapview.night(c, 0, 0, W, H, W / 2, H / 2, (1 - k if self.closing else k) * math.hypot(W / 2, H / 2))
+        if self.closing and k == 1:
+            self.gone.add(panel)                # (both are dark before it ends)
+            self.quit = self.quit or self.gone >= ({"below"} if self.game_up else {"below", "above"})
+        self.animate(rush=True)
 
     def _alarm(self, c):
         """red that comes and goes over the page, stronger along its edge, for as long as a boss keeps them waiting"""
@@ -604,6 +644,8 @@ class App:
     # -- input -----------------------------------------------------------
 
     def input(self, kind, *a):
+        if self.closing:
+            return
         if kind == "touch":
             self.on_touch(*a)
         elif kind == "key":
@@ -1647,7 +1689,7 @@ class Home(Screen):
 
     def leave(self):
         a = self.app
-        a.enter(ZELDA, Ask(a, "Close BananaSMZ3?", "", "Close", lambda: setattr(a, "quit", True)))
+        a.enter(ZELDA, Ask(a, "Close BananaSMZ3?", "", "Close", a.leave))
 
     def join(self):
         a = self.app

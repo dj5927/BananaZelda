@@ -73,7 +73,7 @@ def draw(c, room, hyrule, tell, told, now, animate):
             if on:
                 shiny.append(("card", x, y))
             c.hit(key, x, y, 97, 40, lambda k=key, t="%s\n%s, %s" % (
-                zone, "boss keycard" if k == 2 else "keycard level %d" % (k + 1), "found" if on else "not yet"): tell(k, t))
+                zone, "boss keycard" if k == 2 else "keycard level %d" % (k + 1), "found" if on else "not found"): tell(k, t))
             c.ring(key, x, y, 97, 40)
     if shiny:
         c.on_top(lambda c: _glint(c, shiny, now(), animate))

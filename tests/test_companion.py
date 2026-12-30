@@ -178,6 +178,18 @@ def screen(**settings):
     return a, r, room
 
 
+def settle(a):
+    """until what threads work out as the app starts has come in: each of those things brings a page of its own"""
+    calm, draw = time.monotonic(), a.draw
+    a.draw = lambda: (seen.append(1), draw())
+    seen, had = [], 0
+    while time.monotonic() - calm < .4 or a.finding:
+        a.tick(.01)
+        if len(seen) != had:
+            calm, had = time.monotonic(), len(seen)
+    a.draw = draw
+
+
 def fills(m, o, c):
     """whether a sheet reaches over all of its window, or holds all there is of the map"""
     size = {"z": 264 * m.close, "s": 0}.get(m.view if m.inside is None else "in", 0)
@@ -828,6 +840,59 @@ class TitleScreen(unittest.TestCase):
                     if s in (name, word):
                         self.assertAlmostEqual(at, about, delta=1)
 
+    def test_the_app_opens_out_of_the_dark(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.title.born -= 5
+        shown = {"below": [], "above": []}
+        old = a.backend.present
+
+        def dark(ops):
+            return sum(o[3] * o[4] for o in ops if o[0] == "r" and o[5] == mapview.NIGHT)
+
+        def present(top, bottom, over, above=()):
+            if bottom is not None or not top:
+                shown["below"].append(dark(over))
+            if top:
+                shown["above"].append(dark(above))
+            return old(top, bottom, over, above)
+        a.backend.present = present
+        a.opening = [0, None]
+        a.tick(0)
+        self.assertEqual((shown["below"][0], shown["above"][0]), (640 * 480,) * 2)      # nothing but the dark at first
+        self.assertLess(time.monotonic() - a.title.born, 1)             # what the title starts with is still to come
+        time.sleep(.3)                                                  # (held up: it doesn't jump on)
+        a.tick(0)
+        self.assertLess(a.opening[0], .11)
+        end = time.monotonic() + 4
+        while a.opening and time.monotonic() < end:
+            a.tick(.005)
+        self.assertIsNone(a.opening)
+        self.assertTrue(shown["below"][-1] == 0 or a.over_due is not None)      # what is left of it goes by itself
+        end = time.monotonic() + 1
+        while (shown["below"][-1] or shown["above"][-1]) and time.monotonic() < end:
+            a.tick(.005)
+        for name, seen in shown.items():
+            self.assertGreater(len(seen), 5, name)
+            self.assertEqual(seen, sorted(seen, reverse=True), name)    # it only ever opens
+            self.assertEqual(seen[-1], 0, name)
+
+        a.screen.back()                                                 # and it closes the same way
+        a.tick(0)
+        self.assertIsInstance(a.screen, app.Ask)
+        for seen in shown.values():
+            seen.clear()
+        tap(a, "yes")
+        end = time.monotonic() + 4
+        while not a.quit and time.monotonic() < end:
+            a.tick(.005)
+            a.input("key", 1, True)                                     # (no more to press)
+        self.assertLess(time.monotonic(), a.closing + 3)
+        for name, seen in shown.items():
+            self.assertGreater(len(seen), 5, name)
+            self.assertEqual(seen, sorted(seen), name)
+            self.assertEqual(seen[-1], 640 * 480, name)
+        self.assertEqual(len(a.stack), 1)
+
     def test_nothing_else_in_the_warp(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
         a.little, a.missing, a.finding = {"t.link", "t.samus"}, lambda: [], False
@@ -1443,6 +1508,47 @@ class TitleScreen(unittest.TestCase):
         a.emu.loads += 1
         a.tick(0)
         self.assertTrue(a.wait is None and a.launch is None)
+
+    def test_the_tutorial_ends_as_the_game_starts(self):
+        a, r, room = screen()
+        a.emu.reset = lambda: None
+        keys = lambda: [h["key"] for h in a.canvas.hits]
+
+        def wait(step):
+            a.launch, a.voyage = None, None
+            room.where, room.idles, room.entered, room.resting = None, True, 0, None
+            a.wait, a.dirty = launch.Wait(time.monotonic(), a.emu.loads, True), True
+            r.go(0)
+            a.tick(0)
+            tap(a, "tour")
+            r.step_tour(step)
+            a.dirty = True
+            a.tick(0)
+            self.assertIn("tour:next", keys())
+        for step in (0, 14, 99):                                        # the first, one of another page, the settings
+            wait(step)
+            room.idles, room.entered = False, time.monotonic()
+            a.tick(0)
+            self.assertIsInstance(a.launch, launch.Launch)
+            self.assertIsNotNone(r.tour)                                # there until the tunnel covers it
+            a.launch.began -= launch.OPENS + .1
+            a.tick(0)
+            self.assertEqual((r.tour, r.page, r.gear, a.wait), (None, 0, False, None))
+            self.assertTrue(a.launch.covers(time.monotonic()))
+            room.where = {"g": "z", "w": 0, "x": 120, "y": 130}
+            a.launch.began -= 9
+            a.tick(0)
+            a.launch.ends = time.monotonic() - 9
+            a.dirty = True
+            a.tick(0)
+            a.tick(0)
+            self.assertIn("places", keys())
+            self.assertFalse([k for k in keys() if k.startswith("tour")])
+        wait(3)                                                         # a slot was loaded: right there, no tunnel
+        room.idles, room.where = False, {"g": "z", "w": 0, "x": 120, "y": 130}
+        a.emu.loads += 1
+        a.tick(0)
+        self.assertEqual((r.tour, a.wait), (None, None))
 
     def test_a_restart_from_retroarch_waits_too(self):
         a, r, room = screen()
@@ -2574,10 +2680,7 @@ class Play(unittest.TestCase):
         m.cam, m.world, m.close = [120, 130], 0, 2.
         a.dirty = True
         a.tick(0)
-        calm = time.monotonic()
-        while time.monotonic() - calm < .4:                 # (what is worked out meanwhile brings a page of its own)
-            calm = time.monotonic() if a.dirty else calm
-            a.tick(.01)
+        settle(a)
         a.draw = lambda: (pages.append(1), real())
         a.on_touch("down", 300, 220)
         a.on_touch("two", 280, 220, 360, 220)
@@ -2614,6 +2717,7 @@ class Play(unittest.TestCase):
     def test_all_of_a_world_is_drawn_once(self):
         a, r, room = screen(map_zoom=True, map_show=1)
         m, real, pages = r.map, a.draw, []
+        settle(a)
         for m.close in (2., 3.5, 5.):
             m.game("z")
             m.follow, m.inside, m.world, m.cam = False, None, 0, [128, 128]
@@ -2832,6 +2936,23 @@ class Play(unittest.TestCase):
                     said = " ".join(q.text for q in tour.steps(r))
                     self.assertEqual("Reachable" in said, not race)
         a.game_up = True
+        room.worlds = full
+        r.start_tour()
+        r.step_tour([q.title for q in tour.steps(r)].index("Hints"))
+        boxes, light = [], tour.light                                   # two buttons have a box each
+        tour.light = lambda hits, at: boxes.extend(light(hits, at)) or boxes[-2:]
+        try:
+            look()
+        finally:
+            tour.light = light
+        (x, y, w, h), (_, y2, _, h2) = one, two = boxes[-2:]
+        self.assertTrue(y + h < y2 or y2 + h2 < y)
+        dark = tour.shade([one, two])
+        self.assertEqual(sum(b[2] * b[3] for b in dark + [one, two]), 640 * 480)
+        between = min(y + h, y2 + h2) + 2
+        self.assertTrue(any(b[0] <= x + 9 < b[0] + b[2] and b[1] <= between < b[1] + b[3] for b in dark))
+        r.end_tour()
+        r.page, r.view = 0, 1
         look()
         tap(a, "tour")
         r.tab(1)
@@ -3154,7 +3275,7 @@ class Play(unittest.TestCase):
             self.assertIn("2 of 16", words(a))
             for key, says in (("key:PD", "Palace of Darkness\nbig key, 4 of 6 small keys"), ("key:EP", "Eastern Palace\nbig key"),
                               ("key:HC", "Hyrule Castle\n1 of 1 small key"), ("key:DP", "Desert Palace\nno big key yet, 0 of 1 small key"),
-                              ("card:2", "Crateria\nboss keycard, found"), ("card:13", "Wrecked Ship\nboss keycard, not yet")):
+                              ("card:2", "Crateria\nboss keycard, found"), ("card:13", "Wrecked Ship\nboss keycard, not found")):
                 tap(a, key)
                 self.assertEqual(r.told, says)
                 self.assertIn(says.split("\n")[0], words(a))
@@ -4474,7 +4595,7 @@ class Play(unittest.TestCase):
         self.assertIn("10 left", words(a))
         tap(a, "places")
         self.assertEqual([w for w in words(a) if w in mapview.AREAS], ["Crateria"] + list(mapview.AREAS))
-        for t in ("31 left", "30 left", "8 left", "18 left", "No items here", "3 of 13 taken"):
+        for t in ("31 left", "30 left", "8 left", "18 left", "No items here", "3 of 13 found"):
             self.assertIn(t, words(a))
         tap(a, "area:4")
         self.assertEqual((m.area, m.picking, m.follow), (4, False, False))
@@ -4603,7 +4724,7 @@ class Play(unittest.TestCase):
     def test_the_menus_names(self):
         self.assertEqual(menus.wrap("Bow and Silver Arrows"), ["Bow and Silver", "Arrows"])
         self.assertEqual(menus.wrap("Bottles: 2"), ["Bottles 2"])
-        self.assertEqual(menus.wrap("Hammer: not yet"), ["Hammer", "not yet"])
+        self.assertEqual(menus.wrap("Hammer: Not found"), ["Hammer", "Not found"])
         have = menus.owned({"pendant_bits": 0b100, "crystal_bits": 0b10})
         self.assertEqual([k for k in menus.Z3 if have.get(k)], ["pendant2", "crystal1"])
         self.assertEqual(menus.name("pendant2", 1), "Pendant of Courage")
@@ -4947,7 +5068,7 @@ class Icons(unittest.TestCase):
         t = {t[0]: t for t in game.TRACKER}
         self.assertEqual([game.tile_icon(t["sword"], v) for v in (0, 1, 4, 9)], ["sword1", "sword1", "sword4", "sword4"])
         self.assertEqual([game.tile_name(t["boomerang"], v) for v in (0, 2, 3)],
-                         ["Boomerang: not yet", "Red Boomerang", "Both Boomerangs"])
+                         ["Boomerang: Not found", "Red Boomerang", "Both Boomerangs"])
         self.assertEqual(game.tile_name(t["missile"], 35), "Missiles: 35")
         self.assertEqual(game.tile_name(t["varia"], 1), "Varia Suit")
 
@@ -5454,7 +5575,9 @@ class Soak(unittest.TestCase):
                     c = rnd.choice(list(hotkeys.BUTTONS))
                     n.next += [("key", c, True), ("key", c, False)]
                 a.tick(0.01)
-                a.quit = False
+                if a.quit:                                      # (closed: as if started anew)
+                    a.quit, a.closing, a.opening = False, None, None
+                    a.gone.clear()
                 played += a.game_up
                 steps += 1
                 time.sleep(0.001)

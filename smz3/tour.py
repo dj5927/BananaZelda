@@ -67,25 +67,44 @@ def steps(s):
 
 
 def light(hits, at):
-    """-> the box around what a step is about, or None if it isn't there"""
+    """-> the boxes around what a step is about, one for each of its keys; none if it isn't there"""
     if isinstance(at[0], int):
-        return at
-    boxes = [h["box"] for h in hits if any(h["key"].startswith(k) if k.endswith(":") else h["key"] == k for k in at)]
-    if not boxes:
-        return None
+        return [at]
+    out = []
+    for k in at:
+        boxes = [h["box"] for h in hits if (h["key"].startswith(k) if k.endswith(":") else h["key"] == k)]
+        if boxes:
+            out.append(around(boxes))
+    return out
+
+
+def around(boxes):
     x, y = min(b[0] for b in boxes), min(b[1] for b in boxes)
     return x, y, max(b[0] + b[2] for b in boxes) - x, max(b[1] + b[3] for b in boxes) - y
 
 
+def shade(boxes):
+    """-> the boxes that make up the rest of the screen"""
+    out, edges = [], sorted({0, H} | {v for _, y, _, h in boxes for v in (y, y + h)})
+    for top, end in zip(edges, edges[1:]):
+        x = 0
+        for a, w in sorted((b[0], b[2]) for b in boxes if b[1] <= top and end <= b[1] + b[3]) + [(W, 0)]:
+            if a > x:
+                out.append((x, top, a - x, end - top))
+            x = max(x, a + w)
+    return out
+
+
 def draw(c, step, n, many, go, close):
     """over the page, which is on c already: only the tutorial's own buttons work"""
-    box = light(c.hits, step.at)
+    boxes = light(c.hits, step.at)
     for z in (c.hits, c.pans, c.areas):
         del z[:]
     lines = ui.wrap(step.text, 17, 0, W - 72)
     high = 112 + 23 * len(lines)
-    x, y, w, h = box or (0, 0, 0, 0)
+    x, y, w, h = around(boxes) if boxes else (0, 0, 0, 0)
     top = y + h + 12 if y + h + 12 + high <= H - 6 else y - 12 - high if y - 12 - high >= 6 else H - 6 - high
+    glass = step.page == 2                          # (the list of finds goes on behind the words)
     last, at = n + 1 == many, top + high - 58
     buttons = [("tour:next", 452, 160, "Done" if last else "Next", close if last else lambda: go(1), "main")]
     if n:
@@ -95,14 +114,18 @@ def draw(c, step, n, many, go, close):
     focus, pressed = c.focus, c.pressed
 
     def over(c):
-        for a, b, k, m in ((0, 0, W, y), (0, y, x, h), (x + w, y, W - x - w, h), (0, y + h, W, H - y - h)):
-            if k > 0 and m > 0:
-                c.image("dusk", (0, 120 * SHADE, 160, 120), a, b, k, m)
-        if box:
+        for box in shade(boxes):
+            c.image("dusk", (0, 120 * SHADE, 160, 120), *box)
+        for x, y, w, h in boxes:
             for a, b, k, m in ((x, y, w, 3), (x, y + h - 3, w, 3), (x, y, 3, h), (x + w - 3, y, 3, h)):
                 c.rect(a, b, k, m, GOLD)
         c.th = ui.BOTH
-        c.frame(12, top, W - 24, high)
+        if glass:
+            c.image("dusk", (0, 120 * SHADE, 160, 120), 12, top, W - 24, high)
+            for a, b, k, m in ((12, top, W - 24, 2), (12, top + high - 2, W - 24, 2), (12, top, 2, high), (W - 14, top, 2, high)):
+                c.rect(a, b, k, m, c.th.edge)
+        else:
+            c.frame(12, top, W - 24, high)
         c.menu(36, top + 18, step.title, "g")
         c.mid(W - 36, top + 14, 26, "%d of %d" % (n + 1, many), 14, ui.DIM, 0, "r")
         c.para(36, top + 46, W - 72, step.text, 17, INK)

@@ -322,9 +322,9 @@ def name(k, v):
     if k[:-1] in ("pendant", "crystal"):
         i = int(k[-1])
         s = PENDANTS[i][0] if k[0] == "p" else "Crystal %d" % CRYSTALS[i][0]
-        return s if v else s + ": not yet"
+        return s if v else s + ": Not found"
     boss = dict(game.BOSSES).get(k)
-    return boss + (" is beaten" if v else ": not yet") if boss else game.tile_name(_TILES[k], v)
+    return boss + (" is beaten" if v else ": Not beaten") if boss else game.tile_name(_TILES[k], v)
 
 
 def wrap(s, n=17):
@@ -377,4 +377,4 @@ def draw(c, top, metroid, have, tell, told):
     if not metroid:
         lines = wrap(told[1]) if told[1] else ["Tap an item"]
         for i, s in enumerate(lines):
-            word(260 - len(s) * 3, 12 if len(lines) == 1 else 7 + i * 11, s, not told[1] or s == "not yet")
+            word(260 - len(s) * 3, 12 if len(lines) == 1 else 7 + i * 11, s, not told[1] or s in ("Not found", "Not beaten"))
