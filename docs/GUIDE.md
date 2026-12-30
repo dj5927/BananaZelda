@@ -116,7 +116,8 @@ Everything the app does, part by part. New here? Start with the [README](../READ
 - The bin beside a game on the main menu deletes its ROM and takes it off the list; saves and save states stay.
   **History** has every game you played, and rebuilds the ROM of a deleted one. Both lists show how much of each game's
   316 places you have checked, and the Triforce lights up once Ganon is beaten, the
-  Metroid once Mother Brain is.
+  Metroid once Mother Brain is. The bin beside a game in History takes it off both lists, after asking, and keeps its
+  saves. **Recycle bin**, at the end of History, restores it.
 - **Music** (Settings, Look and sound) plays MSU-1 packs from your card. Copy a pack's zip into `smz3/music` and choose
   **Install**, or put it there unzipped, in a folder of its own, and choose it. While a game runs, **Reset** in its Settings
   starts it with the new music, from the title screen. (7z and rar files need a computer.) A pack can be for both

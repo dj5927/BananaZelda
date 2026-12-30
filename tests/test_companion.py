@@ -3979,6 +3979,63 @@ class Play(unittest.TestCase):
         self.assertEqual((shown("back:"), shown("h:")), (set(), {GUID}))
         tap(a, "home:0")
         self.assertEqual(shown("g:"), {GUID, "f" * 32})
+        # for good, while it is still active, and then as one deleted before: the saves and the player's place stay
+        for active in (True, False):
+            if not active:
+                g["gone"] = 5
+            before = json.loads(json.dumps(g))
+            tap(a, "home:1")
+            tap(a, "forget:" + GUID)
+            said = " ".join(words(a))
+            self.assertEqual(("saves stay" in said, "Active Games" in said), (True, active))
+            tap(a, "no")
+            self.assertEqual((shown("forget:"), a.store.games[GUID]), ({GUID}, before))
+            tap(a, "forget:" + GUID)
+            tap(a, "yes")
+            wait(lambda: GUID not in a.store.games)
+            self.assertEqual((shown("forget:"), GUID in store.Store(d).games), (set(), False))
+            self.assertFalse(os.path.exists(rom_path))
+            self.assertEqual([open(os.path.join(folder, n), "rb").read() for n in keep], [n.encode() for n in keep])
+            tap(a, "home:0")
+            self.assertEqual(shown("g:"), {"f" * 32})
+            # the recycle bin, also after a new start: back in History, from where its ROM can be had again
+            self.assertEqual([b[0] for b in store.Store(d).bin()], [GUID])
+            tap(a, "home:1")
+            tap(a, "bin")
+            self.assertIn("Recycle bin", home.app.screen.title)
+            tap(a, "restore:" + GUID)
+            self.assertIs(a.screen, home)                   # (it was the last one)
+            self.assertEqual((shown("back:"), shown("bin")), ({GUID}, set()))
+            again = store.Store(d)
+            self.assertEqual((again.bin(), again.games[GUID]["client"], bool(again.games[GUID]["gone"])), ([], "c", True))
+            self.assertNotIn("binned", again.games[GUID])
+            tap(a, "forget:" + GUID)                        # and once more, for its code to find it
+            tap(a, "yes")
+            wait(lambda: GUID not in a.store.games)
+            self.assertEqual(shown("bin"), {""})
+            start = a.work
+            a.work = lambda *_: None                        # (without the net)
+            try:
+                a.open_room(GUID)                           # by its code
+            finally:
+                a.work = start
+            g = a.store.games[GUID]
+            self.assertEqual((g["client"], g["seed"], g.get("gone")), ("c", before["seed"], None))
+            self.assertTrue(a.room.joined)
+            a.close_room()
+            a.stack = a.stack[:1]
+            a.dirty = True
+            a.tick(0)
+        # a card that is full: nothing is lost
+        old, a.store.put_away = a.store.put_away, lambda guid: open(d + "/no/such/folder", "w")
+        tap(a, "home:1")
+        tap(a, "forget:" + GUID)
+        tap(a, "yes")
+        wait(lambda: a.toast_text)
+        a.store.put_away = old
+        self.assertIn(GUID, a.store.games)
+        a.store.bring_back("e" * 32)                        # one that never was
+        self.assertNotIn("e" * 32, a.store.games)
 
     def test_the_eye_shows_the_items_on_the_map(self):
         named = {l["itemName"] for l in json.load(open(HERE + "/spoiler.json"))["locations"]}

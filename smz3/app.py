@@ -1157,6 +1157,7 @@ class App:
         if self.room and self.room.guid != guid:
             self.close_room()
         if not self.room:
+            self.store.bring_back(guid)
             self.room = sync.Room(self.store, guid, self.changed)
             self.room.moved = self.moved
             self.room.on_message = self.chat_arrived
@@ -1177,7 +1178,8 @@ class App:
 
     # a deleted game: off the main menu and without its ROM, the rest of its folder stays
 
-    def delete_game(self, guid):
+    def delete_game(self, guid, forget=False):
+        """forget: off the History too, into the recycle bin"""
         g = self.store.games[guid]
         if self.room and self.room.guid == guid:
             if self.game_up:
@@ -1189,11 +1191,16 @@ class App:
             for n in os.listdir(folder):
                 if n.startswith("SMZ3-V") and n.endswith((".sfc", ".sfc.new")):
                     os.unlink(os.path.join(folder, n))
+            if forget:
+                self.store.put_away(guid)
 
         def done(_):
-            g["gone"] = time.time()
+            if forget:
+                self.store.games.pop(guid, None)
+            else:
+                g["gone"] = time.time()
             self.store.save()
-            self.toast("ROM removed. Your saves are kept", GREEN)
+            self.toast("Moved to the recycle bin. Your saves are kept" if forget else "ROM removed. Your saves are kept", GREEN)
         self.work(fetch, done, self.alert)
 
     def restore_game(self, guid, say, done):
@@ -1732,24 +1739,32 @@ class Home(Screen):
         return ", ".join(p["name"] for p in g.get("worlds", [])) or "Seed " + str(g["seed"]["number"])
 
     def draw_history(self, c, games):
+        binned = self.app.store.bin()
         if not games:
-            c.para(36, 206, W - 72, "Every game you play is listed here, also after you delete it.", 18)
+            c.para(36, 206 if not binned else 266, W - 72, "Every game you play is listed here, also after you delete it.", 18)
 
         def draw(i, x, y, w):
+            if i == len(games):
+                n = len(binned)
+                c.row("bin", x, y, w, 58, "Recycle bin", "%d game%s" % (n, "" if n == 1 else "s"),
+                      lambda: self.app.enter(METROID, Bin(self.app)), "Games you deleted from History")
+                return
             guid, g = games[i]
             s, gone, busy = g["seed"], g.get("gone"), self.busy.get(guid)
             when = "Played " + ago(g["played"]) if g.get("played") else "Not played"
             back = lambda: self.bring_back(guid)
             sub = busy or "%s, %s" % (when, "saves kept, no ROM" if gone and g.get("rom") else "deleted" if gone else
                                       "active")
-            c.row("h:" + guid, x, y, w - (154 if gone else 0), 58, self.names(g),
+            c.tool("forget:" + guid, x + w - 50, y, 50, 54, "trash", lambda: self.ask_forget(guid, g), off=bool(busy))
+            w -= 54
+            c.row("h:" + guid, x, y, w - (122 if gone else 0), 58, self.names(g),
                   "" if gone else str(s.get("hash") or s["number"]),
                   None if gone else lambda: self.app.open_room(guid), sub, mark=c.th.line if gone else GREEN,
                   done=sync.progress(g))
             if gone:
-                c.button("back:" + guid, x + w - 150, y, 150, 54, "Working" if busy else "Rebuild ROM" if g.get("rom")
+                c.button("back:" + guid, x + w - 118, y, 118, 54, "Working" if busy else "Rebuild ROM" if g.get("rom")
                          else "Put back", back, off=bool(busy), size=16)
-        self.list(c, "history", 192, 212, len(games), 58, draw, 20, W - 40)
+        self.list(c, "history", 192, 212, len(games) + bool(binned), 58, draw, 20, W - 40)
 
     def ask_delete(self, guid, g):
         a = self.app
@@ -1757,6 +1772,14 @@ class Home(Screen):
                              "save states will not be deleted. You can rebuild it from History at any time." % (
                                  self.names(g), g["seed"].get("hash") or g["seed"]["number"]),
                              "Delete the ROM" if g.get("rom") else "Delete", lambda: a.delete_game(guid), danger=True))
+
+    def ask_forget(self, guid, g):
+        a = self.app
+        a.enter(METROID, Ask(a, "Delete from History?", "%s, %s. It leaves %s%s. Your saves stay on the card, and you can restore "
+                             "it from the recycle bin at the end of History." % (
+                                 self.names(g), g["seed"].get("hash") or g["seed"]["number"],
+                                 *(("History", "") if g.get("gone") else ("History and Active Games", ", and its ROM is removed"))),
+                             "Delete", lambda: a.delete_game(guid, True), danger=True))
 
     def bring_back(self, guid):
         def say(text):
@@ -1795,6 +1818,31 @@ class Home(Screen):
     def top(self, c):
         c.image("bg.title", (0, 0, W, H), 0, 0, W, H)
         c.on_top(lambda c: self.app.title.draw(c, self.app.now))
+
+
+class Bin(Screen):
+    """The games that were deleted from the History"""
+    title = "Recycle bin"
+
+    def draw(self, c):
+        self.header(c)
+        games = self.app.store.bin()
+        if not games:
+            c.para(28, 72, W - 56, "It is empty.", 18)
+
+        def draw(i, x, y, w):
+            guid, g = games[i]
+            c.row("b:" + guid, x, y, w - 122, 58, Home.names(g), "", None,
+                  "%s, deleted %s" % (g["seed"].get("hash") or g["seed"]["number"], ago(g.get("binned", 0))), done=sync.progress(g))
+            c.button("restore:" + guid, x + w - 118, y, 118, 54, "Restore", lambda: self.restore(guid), size=16)
+        self.list(c, "bin", 60, 404, len(games), 58, draw)
+
+    def restore(self, guid):
+        a = self.app
+        if a.store.bring_back(guid):
+            a.toast("Back in History, saves and all", GREEN)
+        if not a.store.bin():
+            a.pop()
 
 
 class Ask(Screen):
