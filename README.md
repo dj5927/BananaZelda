@@ -89,8 +89,9 @@ Store's installed, take the port's two out of `roms/ports`.
 - The numbered rings on the maps are the four **warps** between the games: purple leads to Super Metroid, green to A
   Link to the Past, and the two ends of a warp have the same number. Tap one to see its other end on the other
   game's map, and tap that to come back; the arrow button returns to you.
-- The **eye** beside the gear is shut until you press it. Open, a tap on a treasure on the map tells where and what
-  it is, out of the seed's spoiler log. It is remembered for each game; a race seed keeps its secrets.
+- The **eye** beside the gear is shut until you press it. Open, the map shows the item that lies at each spot, out of
+  the seed's spoiler log, gray once it is taken; one for another player has the first letter of their name on it, in a
+  colour for each. A tap tells where and what it is. It is remembered for each game; a race seed keeps its secrets.
 - **Hints**: **Get a hint** says who should look where next, without
   what is there: a place they can get to, with something the seed can't be finished without. It keeps to the step of the
   playthrough you are all at; press it again for the next one in that step. The seed's spoiler log is on

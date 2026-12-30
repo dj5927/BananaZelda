@@ -49,6 +49,10 @@ class Store:
                 os.replace(self.path, self.path + ".bak")
             os.replace(tmp, self.path)
 
+    def save_soon(self):
+        """as it is now, but nobody waits for the card"""
+        threading.Thread(target=self.save, daemon=True).start()
+
     def game_folder(self, guid):
         p = os.path.join(self.folder, "games", guid)
         os.makedirs(p, exist_ok=True)

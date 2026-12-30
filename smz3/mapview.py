@@ -20,6 +20,8 @@ SHOWS = (("Unopened", "All chests", "No chests", "Reachable", "Opened"),
          ("Not taken", "All items", "No items", "Reachable", "Obtained"))
 CAN, OPEN = 3, 4                                # of these: what the player can get now; what they have
 NOW, SOON = "#3DF0FF", "#FF9A3D"                # its colours: now, and once a boss is beaten
+# whose an item is, by the player's number
+OTHERS = ("#FF8FC8", "#7FD8FF", "#FFC04D", "#9BE86A", "#C9A2FF", "#FF8A6B", "#5FE0C0", "#F2F27A")
 DUNGEONS = ("Hyrule Castle", "Castle Tower", "Eastern Palace", "Desert Palace", "Tower of Hera", "Palace of Darkness",
             "Swamp Palace", "Skull Woods", "Thieves' Town", "Ice Palace", "Misery Mire", "Turtle Rock",
             "Ganon's Tower")
@@ -301,6 +303,7 @@ class MapView:
         self.near = None                            # the zoom while they are indoors; None: outside, the setting's
         self.middle, self.per = (0, 0), (1, 1)
         self.done = set()
+        self.items = lambda: None                   # what lies where, while the eye is open: id -> (item, whose)
         self.box_x, self.box_w = 12, 616              # the box the maps are in
         self.choosing = False                       # what the map shows is being chosen
         self.picking, self.group = False, 0         # the list of places is open, and which of them
@@ -729,6 +732,11 @@ class MapView:
         if not self.say() and not place:
             self.app.note(self.count(name, ids, sm))
 
+    def tell(self, text, seconds=4):
+        """what a mark that is no treasure is; the treasure tapped before it is let go"""
+        self.chosen = self.target = self.told = self.shown_of = None
+        self.app.note(text, seconds)
+
     def say(self):
         """tells what the treasure tapped last is, where the player wants to know -> whether it did"""
         name, ids, _ = self.told or ("", (), 0)
@@ -880,6 +888,7 @@ class MapView:
             x, y = round(x), round(y)
             if not self._seen(c, x, y, 18):
                 continue
+            secret = self._items(ids)
             left, color, dim = sum(1 for i in ids if i not in self.done), GOLD, closed
             if show == CAN and not led: # what they can get stands out, in a colour of its own
                 can = self.can(ids)
@@ -889,7 +898,9 @@ class MapView:
                     r, q = (13, 11) if big else (11, 11) if sm else (9, 8)
                     c.rect(x - r - 1, y - q - 1, r * 2 + 2, q * 2 + 2, BLACK, 4)
                     c.rect(x - r, y - q, r * 2, q * 2, color, 4)
-            if dim and not closed and not (place and big):      # something is there, but not for them yet
+            if secret:                  # the eye is open
+                self._item(c, x, y, secret, big, color if show == CAN and not led else None)
+            elif dim and not closed and not (place and big):      # something is there, but not for them yet
                 c.rect(x - 5, y - 5, 10, 10, BLACK, 3)
                 c.rect(x - 3, y - 3, 6, 6, "#9AA4AE", 2)
             elif place:                 # one goes in there
@@ -899,7 +910,7 @@ class MapView:
             else:
                 n = (2 if sm else 0 if big else 4) + (1 if closed else 0)
                 c.image("map.marks", (n * MARKS, 0, MARKS, MARKS), x - 9, y - 9, MARKS, MARKS)
-            if big and left and (place or len(ids) > 1):
+            if big and left and (place or len(ids) > 1) and not secret:
                 t, far = str(left), 3 if place else 0
                 w = len(t) * 8 + 7
                 c.rect(x + 13 + far - w, y - 2 + far, w, 15, BG, 3)
@@ -910,6 +921,39 @@ class MapView:
                 at = x, y
         if at:
             self._corners(c, *at, 11)
+
+    def _items(self, ids):
+        """with the eye open, what lies at a mark: [(icon, whose if not theirs, whether it is taken)]; nothing for a whole
+        dungeon, or where it isn't known"""
+        there = self.items() if len(ids) <= 2 else None
+        if not there or not self.app.sheet("icons") or any(i not in there for i in ids):
+            return []
+        own, out = self.room.world or 0, []
+        for i in ids:
+            name, whose = there[i]
+            icon = game.map_icon(name)
+            if not icon:
+                return []
+            out.append((icon, whose if self.room.multiworld and whose != own else None, i in self.done))
+        return out
+
+    def _item(self, c, x, y, secret, big, lit):
+        """lit: the colour around what they can get now, where the map shows that"""
+        size = 24 if big else 16
+        for n, (icon, whose, taken) in enumerate(secret):
+            a = x - size // 2 + (n * 2 - 1) * (size // 2 + 1) * (len(secret) > 1)
+            b = y - size // 2
+            if lit and not taken:
+                c.rect(a - 4, b - 4, size + 8, size + 8, BLACK, 4)
+                c.rect(a - 3, b - 3, size + 6, size + 6, lit, 4)
+            c.rect(a - 1, b - 1, size + 2, size + 2, BLACK, 3)
+            c.image("icons", icons.source(icon, not taken, True), a, b, size, size, size != 16)
+            if whose is not None:       # another player's: the first letter of their name, in their colour
+                w, h = (13, 14) if big else (10, 11)
+                left, top = a + size - w // 2 - 1, b - h // 2 + 1
+                c.rect(left - 1, top - 1, w + 2, h + 2, BLACK, 3)
+                c.rect(left, top, w, h, DIM if taken else OTHERS[whose % len(OTHERS)], 2)
+                c.mid(left + w / 2, top, h, (self.room.name(whose).strip() or "?")[0].upper(), 11 if big else 9, BLACK, 1, "c")
 
     def can(self, ids):
         """how many of these they can get now"""
@@ -1041,7 +1085,7 @@ class MapView:
             c.rect(x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2, BLACK, 4)
             c.rect(x - r, y - r, r * 2, r * 2, "#F03020", 4)
             c.mid(x, y - r, r * 2, "!", r + 7, INK, 1, "c")
-            c.hit("trap:%x" % room, x - 15, y - 15, 30, 30, lambda: self.app.note(
+            c.hit("trap:%x" % room, x - 15, y - 15, 30, 30, lambda: self.tell(
                 "Bring " + words, 6), near=True)
 
     def _stations(self, c, at):
@@ -1062,7 +1106,7 @@ class MapView:
             for sign, by in () if kind == "map" else (("energy", -3), ("missile", 3)) if kind == "both" else ((kind, 0),):
                 left, w = mapmaker.SIGNS[sign]
                 c.image("map.signs", (left, 0, w, 8), x + (by - w // 2) * k, y - 4 * k, w * k, 8 * k)
-            c.hit("station:%d" % n, x - 14, y - 14, 28, 28, lambda name=name: self.app.note(name, 4), near=True)
+            c.hit("station:%d" % n, x - 14, y - 14, 28, 28, lambda name=name: self.tell(name), near=True)
         flags, r = bytes.fromhex(self.room.g.get("flags", "")), 16 if self.zoom else 11
         for name, area, x, y in zebes.BOSSES:
             if area == self.area:
@@ -1070,8 +1114,8 @@ class MapView:
                 dead = bool(flags and flags[area] & 1)
                 if self._seen(c, x, y, r):
                     c.image("icons", icons.source(name, not dead), x - r, y - r, r * 2, r * 2, True)
-                    c.hit("boss:" + name, x - 15, y - 15, 30, 30, lambda name=name, dead=dead: self.app.note(
-                        name.title() + (", beaten" if dead else ""), 4), near=True)
+                    c.hit("boss:" + name, x - 15, y - 15, 30, 30, lambda name=name, dead=dead: self.tell(
+                        name.title() + (", beaten" if dead else "")), near=True)
 
         self._prizes(c, [at(x - 0.5 * (name in ("kraid", "draygon")), y - 0.5 * (name != "phantoon")) + (name.title(), region)
                          for region, name in prizes.ZEBES.items() for boss, area, x, y in zebes.BOSSES
@@ -1096,7 +1140,7 @@ class MapView:
             x, y = round(x), round(y)
             if self._seen(c, x, y, size // 2):
                 rows.append((x - size // 2, y - size // 2, what[1]))
-                c.hit("prize:" + region, x - 15, y - 15, 30, 30, lambda s="%s: %s" % (name, what[0]): app.note(s, 4),
+                c.hit("prize:" + region, x - 15, y - 15, 30, 30, lambda s="%s: %s" % (name, what[0]): self.tell(s),
                       near=True)
 
         def draw(c):

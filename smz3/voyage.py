@@ -2,6 +2,8 @@
 loads, and opens again on the map of where one comes out; for Metroid's elevators a shaft that runs past, and covers
 the page from the side one goes to. Its pixels are worked out once; only its colours run."""
 import math
+import os
+import zlib
 
 from . import ui
 from .ui import BLACK, DARK, GOLD, INK, METROID, W, ZELDA
@@ -41,6 +43,8 @@ for _kind, (_to, _way, _name) in PASSES.items():        # a wall's plate, from i
 RIDE = 15.0                             # at most, by elevator: the one up from Blue Brinstar takes ten
 _STREAKS = [(i * 2.39996, i * 0.381966 % 1, 0.7 + i * 5 % 7 / 10) for i in range(26)]      # angle, start, speed
 _shapes, _tables = {}, {}
+PACK = os.path.join(ui.HERE, "data", "tunnel.pack")     # every shape, worked out by tools/bake_tunnel.py
+SHAPES = "down", "left", "right", "shaft", "spiral", "up"
 
 
 def shape(name):
@@ -73,8 +77,22 @@ def shape(name):
     return _shapes[name]
 
 
+def load():
+    """the shapes as they come with the app: a slow handheld takes seconds to work them out"""
+    size = ACROSS * DOWN
+    try:
+        with open(PACK, "rb") as f:
+            d = zlib.decompress(f.read())
+    except (OSError, zlib.error):
+        return
+    if len(d) == 2 * size * len(SHAPES):
+        for n, name in enumerate(SHAPES):
+            _shapes.setdefault(name, (d[2 * n * size:(2 * n + 1) * size], d[(2 * n + 1) * size:(2 * n + 2) * size]))
+
+
 def ready():
     """works out what takes a moment"""
+    load()
     for kind in KINDS:
         shape(KINDS[kind][0])
         _table(kind)
@@ -89,8 +107,8 @@ def _table(kind):
     if kind not in _tables:
         stops = [(at, [int(c[k:k + 2], 16) for k in (1, 3, 5)]) for at, c in KINDS[kind][2]]
         stripe = [next(c for at, c in reversed(stops) if at <= n) for n in range(64)]
-        _tables[kind] = [[bytes(int(stripe[(n + step) % 64][k] * (0.25, 0.5, 0.78, 1)[shade]) for shade in range(4)
-                                for n in range(64)) for k in range(3)] for step in range(64)]
+        lit = [[bytes(int(c[k] * shade) for c in stripe) for shade in (0.25, 0.5, 0.78, 1)] for k in range(3)]
+        _tables[kind] = [[b"".join(b[step:] + b[:step] for b in lit[k]) for k in range(3)] for step in range(64)]
     return _tables[kind]
 
 

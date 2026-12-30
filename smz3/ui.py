@@ -450,6 +450,26 @@ def battery(c, x, y, percent, charging):
     c.mid(x + 78, y, 36, "%d%%" % percent, 13, INK if color == GREEN else color, 1, "r")
 
 
+def level(c, what, percent):
+    """a change of the volume or the brightness, in the middle of the top bar, on every page"""
+    x, y, w, h = W // 2 - 140, 6, 280, 40
+    c.rect(x - 2, y - 2, w + 4, h + 4, BLACK, 8)
+    c.rect(x, y, w, h, GOLD, 7)
+    c.rect(x + 2, y + 2, w - 4, h - 4, PANEL, 6)
+    if what == "brightness":
+        c.glyph("sun", x + 8, y, 36, h, INK)
+    else:                                   # a speaker, and a wave for each third
+        c.rect(x + 14, y + 16, 6, 8, INK)
+        for i in range(5):
+            c.rect(x + 20 + i, y + 15 - i, 1, 10 + 2 * i, INK)
+        for i in range(3):
+            c.rect(x + 29 + i * 5, y + 16 - i * 3, 2, 8 + i * 6, INK if percent > i * 33 else LINE)
+    c.rect(x + 52, y + 15, 160, 10, BLACK, 3)
+    if percent:
+        c.rect(x + 52, y + 15, max(6, round(1.6 * percent)), 10, GOLD, 3)
+    c.mid(x + w - 12, y, h, "%d%%" % percent if percent or what == "brightness" else "Muted", 16, INK, 1, "r")
+
+
 # ---- icons -----------------------------------------------------------------
 
 with open(os.path.join(HERE, "data", "glyphs.json"), encoding="utf-8") as _f:

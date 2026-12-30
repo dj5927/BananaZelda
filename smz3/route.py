@@ -44,21 +44,27 @@ def spot(room, point):
 
 
 def squares(room, a, b):
-    """from one square of a room to another, by the squares a body can pass between"""
+    """from one square of a room to another, by the squares a body can pass between; where something is in between (an
+    elevator's platform, blocks to break), through it, but never out of the room"""
     r = ROOMS[room]
     w, h, links = r["w"], r["h"], r["l"]
     a, b = ((min(max(x, 0), w - 1), min(max(y, 0), h - 1)) for x, y in (a, b))
-    back, todo = {a: None}, [a]
-    for x, y in todo:
-        if (x, y) == b:
-            break
-        for q, on in (((x + 1, y), links[y] >> x & 1), ((x - 1, y), x and links[y] >> x - 1 & 1),
-                      ((x, y + 1), links[h + y] >> x & 1), ((x, y - 1), y and links[h + y - 1] >> x & 1)):
-            if on and q not in back:
-                back[q] = x, y
-                todo.append(q)
-    if b not in back:
-        return [a, b]
+    right = lambda x, y: links[y] >> x & 1
+    down = lambda x, y: links[h + y] >> x & 1
+    used = lambda x, y: right(x, y) or down(x, y) or x and right(x - 1, y) or y and down(x, y - 1)
+    back, best, todo, n = {}, {a: 0}, [(0, 0, a, None)], 0
+    while b not in back:
+        cost, _, at, last = heapq.heappop(todo)
+        if at in back:
+            continue
+        back[at], (x, y) = last, at
+        for q, on in (((x + 1, y), right(x, y)), ((x - 1, y), x and right(x - 1, y)),
+                      ((x, y + 1), down(x, y)), ((x, y - 1), y and down(x, y - 1))):
+            if 0 <= q[0] < w and 0 <= q[1] < h and q not in back:
+                far = cost + (1 if on else 50 if used(*q) else 200)
+                if far < best.get(q, 1e9):
+                    best[q], n = far, n + 1         # (n: of two as good the first, as they were found)
+                    heapq.heappush(todo, (far, n, q, at))
     out = [b]
     while back[out[-1]]:
         out.append(back[out[-1]])
@@ -267,6 +273,9 @@ def legs(route, way, room=0, square=None):
             r = ROOMS[at[0]]
             to = spot(*at)
             path = [to] if to else []
+            if last not in (None, ZELDA) and last[0] != at[0]:      # through a door, to where it lets one out
+                x, y = ROOMS[last[0]]["d"][int(last[1])][3:5]
+                here, room = (min(max(x, 0), r["w"] - 1), min(max(y, 0), r["h"] - 1)), at[0]
             if here and at[0] == room:              # from where they stand, or the last point in this room
                 path = squares(room, here, to) if to else [here]
             here, room = path[-1] if path else None, at[0]

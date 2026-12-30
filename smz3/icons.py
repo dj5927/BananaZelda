@@ -1,15 +1,16 @@
-"""The tracker's pictures: one sheet of 16x16 icons, in colour above and gray below. Most come with the
+"""The tracker's pictures: one sheet of 16x16 icons, in colour above, dark gray and light gray below. Most come with the
 randomizer's own patch (data/icons.png); ammo and energy tanks are read from the owner's Super Metroid."""
 import json
 import os
 import struct
 
-from . import ui
+from . import smalls, ui
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 with open(os.path.join(HERE, "icons.json"), encoding="utf-8") as _f:
     _INFO = json.load(_f)
 NAMES = {n: i for i, n in enumerate(_INFO["names"])}
+NAMES.update({n: len(NAMES) + i for i, n in enumerate(smalls.DRAWN)})      # (after the others)
 ROWS = (len(NAMES) + 15) // 16
 SIZE = 16
 # Super Metroid's tiles for every room (packed), the blocks made of them, and which blocks these are
@@ -75,7 +76,13 @@ def sheet(sm=None):
     """-> (width, height, RGBA). sm: Super Metroid's bytes; without it its four stay empty"""
     with open(os.path.join(HERE, "icons.png"), "rb") as f:
         w, h, px = ui.read_png(f.read())
-    px = bytearray(px)
+    px = bytearray(px) + bytes(w * 4 * (ROWS * SIZE - h))
+    h = ROWS * SIZE
+    for n in smalls.DRAWN:
+        left, top = source(n, True)[:2]
+        for x, y, color in smalls.pixels(n):
+            to = ((top + y) * w + left + x) * 4
+            px[to:to + 4] = bytes(color) + b"\xff"
     if sm:
         try:
             tiles, blocks = unpack(sm, TILES), unpack(sm, BLOCKS)
@@ -83,15 +90,16 @@ def sheet(sm=None):
                 _put_block(px, n, tiles, blocks)
         except (IndexError, KeyError, ValueError, struct.error):
             pass
-    gray = bytearray(px)
+    gray, pale = bytearray(px), bytearray(px)
     for i in range(0, len(px), 4):
         if px[i + 3]:
-            v = int((px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11) * 0.34 + 22)
-            gray[i:i + 3] = bytes((v, int(v * 1.08), int(v * 1.18)))
-    return w, h * 2, bytes(px + gray)
+            light = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11
+            for to, v in (gray, int(light * 0.34 + 22)), (pale, int(light * 0.6 + 34)):
+                to[i:i + 3] = bytes((v, int(v * 1.08), int(v * 1.18)))
+    return w, h * 3, bytes(px + gray + pale)
 
 
-def source(name, on):
-    """where it is on the sheet"""
+def source(name, on, pale=False):
+    """where it is on the sheet; pale: a lighter gray, for the small ones on a map"""
     i = NAMES[name]
-    return i % 16 * 16, (i // 16 + (0 if on else ROWS)) * 16, 16, 16
+    return i % 16 * 16, (i // 16 + (0 if on else ROWS * (1 + pale))) * 16, 16, 16

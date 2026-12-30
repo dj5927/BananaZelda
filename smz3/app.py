@@ -13,7 +13,7 @@ import zlib
 
 from . import emu as emu_mod
 from . import (
-    battery, border, credits, fanfare, game, hints, hotkeys, icons, launch, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
+    battery, border, credits, fanfare, game, hints, hotkeys, icons, launch, levels, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
     rom, summary, sync, title, ui, voyage, where)
 from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED,
                  W, ZELDA)
@@ -87,6 +87,8 @@ class App:
         self.shader_on = bool(store.settings["shader"])
         self.menu = ZELDA                   # the colours of the menus, by the button that led there
         self.game_up = False
+        self.levels, self.level, self.level_until = levels.Levels(), None, 0    # the volume or brightness, just changed
+        self.pace = None                    # how evenly the tunnel into a game runs
         self.sound = None                   # the menus' music, where there is a speaker
         self.leaving = False
         self.atlas = mapview.Atlas(self)
@@ -140,12 +142,12 @@ class App:
         drawing (one takes 21 ms on the RG DS, and what is on top 2 ms)"""
         return min(0.12, max(1 / 30, self.cost * 1.5))
 
-    def animate(self, seconds=0.0):
+    def animate(self, seconds=0.0, rush=False):
         """draw what is on top again after this long. On the beat of a clock, so that the steps are even: 30 a second,
-        fewer where that would take more than a third of the time"""
+        fewer where that would take more than a third of the time; rush: more than four fifths, for a few seconds"""
         beat = 1 / 30
-        while beat < min(0.12, self.over_cost * 3):
-            beat += 1 / 30
+        while beat < min(0.12, self.over_cost * (1.25 if rush else 3)):
+            beat += 1 / 60 if rush else 1 / 30
         t = max(self.now + seconds, (self.now // beat + 1) * beat)
         self.over_due = t if self.over_due is None else min(self.over_due, t)
 
@@ -257,6 +259,11 @@ class App:
             power, self.power_at = battery.read(), now + 5
             if power != self.power:
                 self.power, self.dirty = power, True
+        level = self.levels.news()
+        if level:
+            self.level, self.level_until, self.dirty = level, now + levels.LASTS, True
+        elif self.level and now >= self.level_until:
+            self.level, self.dirty = None, True
         for k in [k for k, t in self.flashes.items() if now >= t]:
             del self.flashes[k]
             self.dirty = True
@@ -312,6 +319,7 @@ class App:
             self.due, self.dirty = None, True
         ends = list(self.flashes.values()) + [t for t in (self.due, self.over_due, self.above_due) if t is not None]
         ends += [self.hot[2]] if self.hot else []
+        ends += [self.level_until] if self.level else []
         ends += [self.note_until] if self.note_text else [self.news_until] if self.news_text else []
         return max(0.0, min(ends) - now) if ends else 1.0
 
@@ -353,8 +361,9 @@ class App:
                     emu_mod.rests(self.store.game_folder(self.room.guid), g["rom"]))
 
     def held(self, now):
-        """the page is not drawn anew: the tunnel to another world spreads over it"""
-        return bool(self.voyage and self.worn and self.voyage.opens(now))
+        """the page is not drawn anew: the tunnel to another world spreads over it, or the one into the game hides it"""
+        return bool(self.voyage and self.worn and self.voyage.opens(now) or
+                    self.launch and self.worn and self.launch.ends is None and self.launch.covers(now))
 
     def alert(self, text):
         self.toast(text, RED, 6.0)
@@ -473,10 +482,13 @@ class App:
             self.sheet("icons")             # (there before the first item is)
         if self.party:
             c.on_top(self._party)
+        if self.level:
+            c.on_top(lambda c: self.level and ui.level(c, *self.level))
         if self.pad and self.focus not in [h["key"] for h in c.hits] and c.hits:
             keep = [h for h in c.hits if h["key"] != "back"] or c.hits
             self.focus = keep[0]["key"]
             return self.draw()
+        self.backend.rush = bool(self.launch or self.voyage)
         t = None
         if not self.game_up:
             t = ui.Canvas()
@@ -490,15 +502,22 @@ class App:
 
     def _voyage(self, c):
         if self.voyage and self.voyage.draw(c, self.now):
-            self.animate()
+            self.animate(rush=True)
         else:
             self.voyage = None
 
     def _launch(self, c):
         if self.launch and self.launch.draw(c, self.now):
-            self.animate()
+            self.animate(rush=True)
+            if self.pace and self.pace[0] is self.launch:
+                self.pace[2:] = self.pace[2] + 1, max(self.pace[3], self.now - self.pace[4]), self.now
+            else:                               # (whose, since when, how many, the longest wait for one, the last)
+                self.pace = [self.launch, self.now, 1, 0, self.now]
         else:
-            self.launch = None
+            if self.pace and self.now > self.pace[1]:
+                print("tunnel: %d pictures in %.1f s, at most %.0f ms apart, each takes %.1f ms" % (
+                    self.pace[2], self.now - self.pace[1], self.pace[3] * 1000, self.over_cost * 1000), flush=True)
+            self.launch = self.pace = None
 
     def _party(self, c):
         if self.party and fanfare.draw(c, self.party[0], self.now - self.party[1], self.atlas.world):
@@ -1026,21 +1045,15 @@ class App:
         if self.emu.running or self.game_up:
             return
 
-        def start(path):
+        def start(got):
+            path, table, rules, marks = got
             if self.room is not room:
                 return self.unmute()
             try:
-                with open(path, "rb") as f:
-                    f.seek(game.CHESTS)
-                    table = f.read(game.CHEST_COUNT * 3)
-                    rules = logic.read_seed(f)
-                    try:
-                        self.backend.image("prizes", *prizes.pictures(f))
-                    except (ValueError, IndexError, struct.error):
-                        rules.marks = {}        # (another randomizer's: its maps stay as they were)
+                if marks:
+                    self.backend.image("prizes", *marks)
                 fd = self.backend.lease()
                 self.game_up = True
-                self.work(voyage.ready)
                 try:
                     self.emu.start(path, self.store.game_folder(room.guid), dict(self.settings, anew=anew, border=self.border), fd)
                 finally:
@@ -1059,10 +1072,10 @@ class App:
             if "played" not in room.g:      # a new game's map starts with everything on it
                 self.settings["map_show"] = 1
             room.g["played"] = time.time()
-            self.store.save()
+            self.store.save_soon()
             room.attach(self.emu, table, rules)
             self.players = False
-            self.work(lambda: players.make(path), self.have_players, lambda text: None)     # (else a dot will do)
+            self.work(lambda: self.read_players(room, path), self.have_players, lambda text: None)     # (else a dot will do)
             shader = self.settings["shader"] if self.shader_on else ""
 
             def ready():
@@ -1078,11 +1091,22 @@ class App:
 
         def ready():
             path = self.build(room, lambda t: self.post(lambda: say(t)))
+            if self.sound:                      # it fades out: the emulator needs the speaker for itself
+                self.sound.hold(0)
+            voyage.ready()
             self.border = self.make_border()
             path = self.with_music(room, path)
-            if self.sound:                      # (the emulator needs the speaker for itself)
+            with open(path, "rb") as f:         # (here, not between two pictures of the tunnel)
+                f.seek(game.CHESTS)
+                table = f.read(game.CHEST_COUNT * 3)
+                rules = logic.read_seed(f)
+                try:
+                    marks = prizes.pictures(f)
+                except (ValueError, IndexError, struct.error):
+                    rules.marks, marks = {}, None       # (another randomizer's: its maps stay as they were)
+            if self.sound:
                 self.sound.hold()
-            return path
+            return path, table, rules, marks
 
         def over(text):
             self.unmute()
@@ -1169,6 +1193,25 @@ class App:
         p = os.path.join(self.store.folder, music.FOLDER)
         os.makedirs(p, exist_ok=True)
         return p
+
+    def read_players(self, room, path):
+        """the map's Link and Samus out of the game; kept beside it, for the next start"""
+        name, key = os.path.join(self.store.game_folder(room.guid), "players.pack"), str(room.g.get("rom_key")).encode()
+        try:
+            with open(name, "rb") as f:
+                if f.readline().strip() == b"1 " + key:
+                    return mapmaker.unpack(f.read())
+        except (OSError, ValueError, struct.error, zlib.error):
+            pass
+        d = players.make(path)
+        if d and room.g.get("rom_key"):
+            try:
+                with open(name + ".new", "wb") as f:
+                    f.write(b"1 " + key + b"\n" + mapmaker.pack(d))
+                os.replace(name + ".new", name)
+            except OSError:
+                pass
+        return d
 
     def have_players(self, d):
         for name, p in d.items():
@@ -1820,6 +1863,7 @@ class RoomScreen(Screen):
         self.code = None
         self.map = mapview.MapView(app, room)
         self.map.treasure = self.treasure
+        self.map.items = lambda: self.treasures if room.g.get("peek") else None
         self.playing = self.map.view == "s"
         self.treasures = None       # what lies where in this player's world: location id -> (item, whose)
         self.peeking = False        # being fetched
@@ -2368,6 +2412,7 @@ class RoomScreen(Screen):
 
         def done(got):
             self.peeking, self.treasures = False, got
+            a.dirty = True
             if a.screen is self and self.page == 0 and r.g.get("peek"):
                 self.map.say()          # (it was tapped before the answer came)
 

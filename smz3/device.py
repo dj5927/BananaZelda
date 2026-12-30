@@ -634,6 +634,8 @@ class Painter:
             self.copy = self.sdl.SDL_CreateRGBSurfaceWithFormat(0, whole[2], h, 32, ARGB8888)
             self.stale = whole
         _, y0, _, y1 = self.stale
+        if swift and over[0][0] == "v" and over[0][8] and self._extent(over[0]) == whole:
+            y1 = y0                                         # (nothing of what lies beneath is to be seen)
         if y1 > y0:
             C.memmove(self.copy.contents.pixels + y0 * pitch, self.surface.contents.pixels + y0 * pitch,
                       (y1 - y0) * pitch)
@@ -950,6 +952,7 @@ class Backend:
         os.set_blocking(self.wake_r, False)
         os.set_blocking(self.wake_w, False)
         self.last = [None, None]
+        self.rush = False                   # what lies on top of the bottom panel's picture covers all of it and never rests
         self.names = set()
         self.lease_fd = None
         self.scan_at = time.monotonic()
@@ -999,7 +1002,7 @@ class Backend:
         for n, ops, more in ((0, top, above), (1, bottom, over)):
             if ops is not None and (ops, more) != self.last[n]:
                 self.last[n] = ops, more
-                self.display.show(n, *self.painters[n].paint(ops, more, n == 0))
+                self.display.show(n, *self.painters[n].paint(ops, more, n == 0 or self.rush))
         return self.display.waited - waited
 
     def beat(self):

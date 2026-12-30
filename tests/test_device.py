@@ -282,13 +282,18 @@ m.at = m.count - sound.SLICE * 30                               # round the end 
 time.sleep(1.2)
 assert m.at < sound.RATE * 2 and not m.silent.is_set()
 t = time.monotonic()
-assert m.hold() and m.device == 0 and time.monotonic() - t < .6     # a game starts
+m.hold(0)                                                       # a game starts: nobody waits for it at first
+assert time.monotonic() - t < .1 and m.hold() and m.device == 0 and .8 < time.monotonic() - t < 1.6
+until(lambda: m.data is None)                                   # nothing of it is kept, and its thread sleeps
+load = time.process_time()
+time.sleep(.3)
+assert time.process_time() - load < .03
 h = heard()
-assert max(h[:3]) < max(h[20:100]) and max(h[-1:]) < 600 < max(h[-30:-10]), h
+assert max(h[:3]) < max(h[20:100]) and max(h[-3:]) < 300 < max(h[-60:-40]) < max(h[20:100]), h
 mock.mock_busy(1)                                               # the emulator still has it: it is tried again
 m.free()
 time.sleep(.3)
-assert m.silent.is_set()
+assert not m.device
 mock.mock_busy(0)
 until(lambda: m.device)
 a.settings["menu_music"] = 0                                    # turned off: nobody is kept from the speaker

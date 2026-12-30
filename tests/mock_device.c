@@ -190,6 +190,9 @@ void SDL_CloseAudioDevice(uint32_t d) { aplay(); fprintf(lg(), "sound closed, %d
 int SDL_QueueAudio(uint32_t d, const void *p, uint32_t n) { aplay(); if (!aq_n) { if (going) fprintf(lg(), "sound ran out\n"); aq_t = anow(); } going = 1; memcpy(aq + aq_n, p, n); aq_n += n; return 0; }
 uint32_t SDL_GetQueuedAudioSize(uint32_t d) { aplay(); return aq_n - aq_at; }
 void SDL_ClearQueuedAudio(uint32_t d) { aplay(); aq_n = aq_at = 0; going = 0; }
+void SDL_LockAudioDevice(uint32_t d) {}
+void SDL_UnlockAudioDevice(uint32_t d) {}
+void SDL_FreeWAV(void *p) { free(p); fprintf(lg(), "sound let go\n"); }
 void SDL_MixAudioFormat(int16_t *d, const int16_t *s, uint16_t f, uint32_t n, int v) { for (uint32_t i = 0; i < n / 2; i++) d[i] += s[i] * v / 128; }
 typedef struct { int n; int16_t b[1 << 17]; } AStream;
 void *SDL_NewAudioStream(uint16_t f, uint8_t c, int r, uint16_t f2, uint8_t c2, int r2) { return r == 32000 && r2 == 48000 ? calloc(1, sizeof(AStream)) : 0; }

@@ -20,7 +20,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, border, credits, device, emu, ending, fanfare, game, hotkeys, hints, icons, launch, logic, mapmaker, mapview, menus, music, names, net,
+    app, battery, border, credits, device, emu, ending, fanfare, game, hotkeys, hints, icons, launch, levels, logic, mapmaker, mapview, menus, music, names, net,
     players, prizes, rom, route, store, sync, title, ui, voyage, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
@@ -866,23 +866,85 @@ class TitleScreen(unittest.TestCase):
         posted[1]()
         self.assertEqual(a.little, {"t.link", "t.samus"})
 
+    def test_volume_and_brightness_show_in_the_bar(self):
+        name, real = os.path.join(tempfile.mkdtemp(), "osd"), levels.FILE
+        self.addCleanup(setattr, levels, "FILE", real)
+        levels.FILE = name
+
+        def press(text):                                                # as Banana OS does it
+            with open(name + ".new", "w") as f:
+                f.write(text)
+            os.rename(name + ".new", name)
+        press("volume 40\n")
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        seen = lambda: (a.tick(0), a.draw(), [o[3] for o in a.over if o[0] == "t"])[-1]
+        self.assertEqual(seen(), [])                                    # from before the start
+        for text, says in (("volume 45", ["45%"]), ("volume 0", ["Muted"]), ("brightness 8", ["8%"])):
+            press(text + "\n")
+            self.assertEqual(seen(), says)
+        a.level_until = 0
+        self.assertEqual(seen(), [])
+        for text in ("", "volume", "volume x", "else 3", "volume 1 2"):
+            press(text)
+            self.assertEqual(seen(), [], text)
+        os.unlink(name)
+        self.assertEqual(seen(), [])
+
+    def test_the_tunnels_shapes_come_with_the_app(self):
+        kept, voyage._shapes = voyage._shapes, {}
+        try:
+            voyage.load()
+            packed, voyage._shapes = voyage._shapes, {}
+            self.assertEqual(sorted(packed), sorted({k[0] for k in voyage.KINDS.values()}))
+            for name in packed:
+                self.assertEqual(voyage.shape(name), packed[name], name)
+        finally:
+            voyage._shapes = kept
+
+    def test_the_page_beneath_the_tunnel_waits(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.draw()
+        a._clock = lambda now: 0
+        drawn, real = [], a.draw
+        a.draw = lambda: drawn.append(1) or real()
+        now = time.monotonic()
+        a.launch = launch.Launch(now)
+        a.dirty = True
+        a.tick(0)
+        self.assertEqual(len(drawn), 1)                                 # it opens over the page
+        a.launch.began = now - 1                                        # all is covered
+        for _ in range(5):
+            a.dirty = True
+            a.tick(0)
+        self.assertEqual((len(drawn), a.dirty, a.backend.rush), (1, True, True))
+        a.launch.ends = time.monotonic()                                # it will open: the page is there by then
+        a.tick(0)
+        self.assertEqual(len(drawn), 2)
+
     def test_the_menus_music_leaves_the_speaker_to_the_game(self):
         said = []
 
         class Sound:
             want = lambda self, level: said.append(level) if level not in said else None
-            hold = lambda self: said.append("hold")
+            hold = lambda self, wait=2: said.append("hold" if wait else "fades")
             free = lambda self: said.append("free")
             close = lambda self: said.append("close")
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
         a.sound, room = Sound(), sync.Room(a.store, "f" * 32)
         a.room, a.make_border, a.with_music = room, lambda: None, lambda room, path: path
-        a.build = lambda room, say: said.append("built") or "/nothing/there.sfc"
+        path = os.path.join(a.store.folder, "seed.sfc")
+        with open(path, "wb") as f:
+            f.write(bytes(0x600000))
+        a.build = lambda room, say: said.append("built") or path
+        a.emu.start = lambda *x: (_ for _ in ()).throw(app.emu_mod.EmuError("no"))
+        a.backend.lease, a.backend.leased, a.backend.unlease = (lambda: None,) * 3
+        read, app.logic.read_seed = app.logic.read_seed, lambda f: said.append("read") or type("Rules", (), {})()
+        self.addCleanup(setattr, app.logic, "read_seed", read)
         a.work = lambda fn, done=None, fail=None: done(fn())
         a.tick(0)
         failed = []
         a.play(lambda text: None, failed.append)                        # a start that goes wrong
-        self.assertEqual((said, len(failed)), ([2, "built", "hold", "free"], 1))
+        self.assertEqual((said, len(failed)), ([2, "built", "fades", "read", "hold", "free"], 1))
         a.push(app.Settings(a))
         for name in ("Quiet", "Off", "Loud", "Medium"):
             a.set("menu_music", (a.settings["menu_music"] - 1) % 4)
@@ -2348,6 +2410,49 @@ class Play(unittest.TestCase):
         tap(a, "home:0")
         self.assertEqual(shown("g:"), {GUID, "f" * 32})
 
+    def test_the_eye_shows_the_items_on_the_map(self):
+        named = {l["itemName"] for l in json.load(open(HERE + "/spoiler.json"))["locations"]}
+        self.assertEqual([n for n in named if game.map_icon(n) not in icons.NAMES], [])
+        a, r, room = screen()
+        m, own = r.map, room.world or 0
+        other = next(w["world"] for w in room.worlds if w["world"] != own)
+        q, two = next(q for q in mapview.PLACES["s"] if q[0] == 1 and len(q[4]) == 1), \
+            next(q for q in mapview.PLACES["s"] if len(q[4]) == 2)
+        a.sheet = lambda name: True
+        a.settings["map_show"] = 1
+
+        def look(ids, area):
+            m.view, m.area, a.dirty = "s", area, True
+            m.pick_area(area)
+            a.dirty = True
+            a.tick(0)
+            return [o[2:6] for o in a.canvas.ops if o[0] == "i" and o[1] == "icons"], words(a)
+        i, = q[4]
+        look(q[4], 1)                                                   # (first it goes to where they stand)
+        at = lambda name, on: tuple(icons.source(name, on, True))
+        r.treasures = {k: ("Nothing", own) for k in game.LOCATIONS}
+        r.treasures[i] = "Hookshot", own
+        self.assertNotIn(at("hookshot", True), look(q[4], 1)[0])        # shut
+        room.g["peek"] = True
+        m.done = set()
+        self.assertIn(at("hookshot", True), look(q[4], 1)[0])
+        self.assertTrue(room.multiworld)
+        letter = room.name(other)[0].upper()
+        before = look(q[4], 1)[1].count(letter)
+        r.treasures[i] = "Hookshot", other
+        self.assertEqual(look(q[4], 1)[1].count(letter), before + 1)    # whose it is
+        room.items = dict(room.items or {"have": {}}, done={i})
+        m.done = {i}
+        got = look(q[4], 1)[0]
+        self.assertIn(at("hookshot", False), got)                       # taken: gray
+        self.assertNotIn(at("hookshot", True), got)
+        r.treasures.update(zip(two[4], (("Lamp", own), ("Turtle Rock Big Key", own))))
+        got = look(two[4], two[0])[0]
+        self.assertTrue({at("lamp", True), at("bigkey", True)} <= set(got))
+        r.treasures = None                                              # (not here yet: the marks stay)
+        r.peeking = True
+        self.assertNotIn(at("lamp", True), look(two[4], two[0])[0])
+
     def test_the_eye(self):
         spoiler = json.load(open(HERE + "/spoiler.json"))
         mine = {l["locationId"]: l for l in spoiler["locations"] if l["worldId"] == 0}
@@ -3524,9 +3629,9 @@ class NewSeed(unittest.TestCase):
 class Icons(unittest.TestCase):
     def test_every_tile_has_its_icons(self):
         w, h, px = icons.sheet()
-        self.assertEqual((w, h, len(px)), (256, icons.ROWS * 32, 256 * icons.ROWS * 32 * 4))
+        self.assertEqual((w, h, len(px)), (256, icons.ROWS * 48, 256 * icons.ROWS * 48 * 4))
         names = [n for t in game.TRACKER for n in ([t[2]] if isinstance(t[2], str) else t[2])] + [b for b, _ in game.BOSSES]
-        self.assertEqual(set(names), set(icons.NAMES))
+        self.assertEqual(set(names), set(icons.NAMES) - set(icons.smalls.DRAWN))      # (those are the map's)
 
         def pixels(name, on):
             x, y, _, _ = icons.source(name, on)
@@ -3775,6 +3880,50 @@ class Route(unittest.TestCase):
                 at, x = route.spot(room, point), route.ROOMS[room]
                 self.assertEqual((x["a"], x["x"] + at[0], x["y"] + at[1]), tuple(q[:3]), q[3])
                 self.assertTrue(r.find({self.SHIP: 0}, (room, point)), q[3])
+
+    def test_no_way_leaves_the_rooms(self):
+        """square by square, from several rooms to all treasures, with nothing and with everything"""
+        at = {(x["a"], x["x"] + i, x["y"] + j) for x in route.ROOMS.values() for i in range(x["w"]) for j in range(x["h"])}
+        targets = [i for q in mapmaker.PLACES["s"] for i in q[4]]
+        for have in ({}, {n: 10 for n in logic.NAMES}):
+            r = route.Route(self.state(**have))
+            for room, square in ((0x91F8, (4, 4)), (0xA7DE, (0, 3)), (0xCFC9, (1, 7)), (0x9AD9, (0, 6))):
+                for i in targets:
+                    legs, _ = route.legs(r, r.find(r.start(room, square), route.home(i)), room, square)
+                    for g in legs:
+                        self.assertTrue(all((g.area, x, y) in at for x, y in g.cells), (i, g.cells))
+                        for (x, y), (p, q) in zip(g.cells, g.cells[1:]):
+                            self.assertEqual(abs(x - p) + abs(y - q), 1, (hex(room), i, g.area, (x, y), (p, q)))
+
+    def test_down_the_shaft_to_brinstar(self):
+        r = route.Route(self.state(**{n: 10 for n in logic.NAMES}))
+        way = r.find({self.SHIP: 9, (0x91F8, "0"): 0}, route.home(35))  # Energy Tank, Brinstar Gate, from the ship
+        cells = route.legs(r, way, 0x91F8, (4, 3))[0][-1].cells
+        self.assertEqual(cells[:4], [(26, 9), (26, 10), (26, 11), (25, 11)])
+        self.assertEqual(cells[-1], (21, 9))
+
+    def test_another_mark_lets_go_of_the_treasure(self):
+        a, r, room = screen()
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), {h["key"]: h for h in a.canvas.hits})[2]
+        room.where, room.items = {"g": "s", "a": 0, "id": 0x91F8, "x": 27, "y": 4}, {"have": {"morph": 1}, "done": set()}
+        room.player = logic.now(logic.Seed(), room.items)
+        room.player.key, room.linked, m = 1, True, r.map
+        m.game("s")
+        look()                                                          # (it goes to where they stand first)
+        m.pick_area(2)
+        marks = [k for k in look() if k.split(":")[0] in ("station", "boss", "prize", "trap")]
+        self.assertTrue({"station", "boss"} <= {k.split(":")[0] for k in marks})
+        for k in marks:
+            look()["m:Hi-Jump Boots"]["fn"]()
+            self.assertIn("route", look())
+            look()[k]["fn"]()
+            self.assertNotIn("route", look(), k)
+        look()["m:Hi-Jump Boots"]["fn"]()                               # a way that is shown stays, to be turned off
+        look()["route"]["fn"]()
+        look()[marks[0]]["fn"]()
+        self.assertEqual((m.wanted(), "route" in look()), ((53,), True))
+        look()["route"]["fn"]()
+        self.assertNotIn("route", look())
 
     def test_the_button(self):
         a, r, room = screen()

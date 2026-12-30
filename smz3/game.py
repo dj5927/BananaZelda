@@ -257,9 +257,28 @@ ICONS = {
     "ReserveTank": "reserve", "Missile": "missile", "Super": "super", "PowerBomb": "pb"}
 
 
+_NAMED = {n: i for i, n in ITEMS.items()}
+
+
 def item_icon(i):
     name = ITEM_KEYS.get(i, "")
     return "bottle" if name.startswith("Bottle") else ICONS.get(name)
+
+
+def map_icon(name):
+    """the picture for the map of an item by its whole name, also of keys and the like; None: there is none"""
+    i = _NAMED.get(name)
+    if i is None:
+        return None
+    if item_icon(i):
+        return item_icon(i)
+    for end, icon in (("Big Key", "bigkey"), ("Keycard", "card"), ("Key", "key"), ("Map", "map"), ("Compass", "compass"),
+                      ("Bombs", "ammo"), ("Bomb Capacity", "ammo"), ("Arrow", "arrows"), ("Arrows", "arrows"),
+                      ("Arrow Capacity", "arrows"), ("One Rupee", "rupee1"), ("Five Rupees", "rupee5"),
+                      ("Rupees", "rupee20")):
+        if name.endswith(end):
+            return icon
+    return None
 
 
 def tile_icon(tile, v):
