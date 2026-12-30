@@ -20,7 +20,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, border, device, emu, ending, fanfare, game, hotkeys, hints, icons, launch, logic, mapmaker, mapview, menus, music, names, net,
+    app, battery, border, credits, device, emu, ending, fanfare, game, hotkeys, hints, icons, launch, logic, mapmaker, mapview, menus, music, names, net,
     players, prizes, rom, route, store, sync, title, ui, voyage, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
@@ -885,7 +885,7 @@ class TitleScreen(unittest.TestCase):
 
     def test_the_battery_before_a_game(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
-        every = [app.Home(a), app.Settings(a), app.Look(a), app.Music(a), app.Emu(a), app.Keys(a), app.NewGame(a),
+        every = [app.Home(a), app.Credits(a), app.Settings(a), app.Look(a), app.Music(a), app.Emu(a), app.Keys(a), app.NewGame(a),
                  app.Keyboard(a, "Find", "", print), app.Ask(a, "Delete it?", "", "Delete", print),
                  app.Choose(a, "Link's sprite", [("Link %d" % i, i) for i in range(60)], 3, print)]
         for s in every:
@@ -896,6 +896,38 @@ class TitleScreen(unittest.TestCase):
                 self.assertEqual("64%" in words(a), bool(power), type(s).__name__)
                 self.assertTrue(all(o[1] > ui.W - 92 for o in a.canvas.ops if o[0] == "t" and o[3] == "64%"))   # at the right
                 self.assertNotIn("64%", [o[3] for o in a.above.ops + a.above.over() if o[0] == "t"])    # only below
+
+    def test_the_credits(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.draw()
+        boxes = [a.canvas.box(next(h for h in a.canvas.hits if h["key"] == k)) for k in ("settings", "credits", "exit")]
+        for (x, _, w, _), (x2, *_) in zip(boxes, boxes[1:]):
+            self.assertLessEqual(x + w, x2)                             # side by side
+        self.assertLessEqual(boxes[-1][0] + boxes[-1][2], ui.W - 12)
+        tap(a, "credits")
+        s, seen, last = a.stack[-1], set(), -1
+        self.assertIsInstance(s, app.Credits)
+        a.on_key(545, True)                                          # the first press only shows where the pad is
+        while a.scroll["credits"] != last:                              # all the way down with the pad
+            last = a.scroll["credits"]
+            a.draw()
+            seen |= {o[3] for o in a.canvas.ops if o[0] == "t"}
+            a.on_key(545, True)
+            a.draw()
+        seen = " ".join(seen)
+        for _, _, what in credits.PARTS:
+            for one in what:
+                for name in one if len(one) > 2 else one[1].split(", "):
+                    self.assertTrue(all(word in seen for word in name.split()), name)
+        self.assertEqual(credits.PARTS[0], ("BananaSMZ3", "both", (("App", "studleylemon"), ("Title art", "studleylemon"))))
+        for kind, text, _ in s.lines:
+            if kind in ("part", "games"):
+                self.assertTrue(all(ui.menu_width(t.upper()) for t in ([text] if kind == "part" else text)), text)
+        s.tab(-99)
+        a.draw()
+        self.assertEqual(a.scroll["credits"], 0)
+        s.back()
+        self.assertIsInstance(a.stack[-1], app.Home)
 
     def test_no_battery_on_a_finished_game(self):
         a, r, room = screen()

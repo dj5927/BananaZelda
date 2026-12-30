@@ -154,4 +154,4 @@ exchange, `ui.py` and `app.py` the interface, `device.py` the panels, buttons an
 processor in `z3cpu.py`) draws the maps, `mapview.py` shows them, `logic.py` knows what is
 reachable, `route.py` the way there (by `ways.py`, what each passage takes), `where.py` finds the player.
 
-See THIRD_PARTY.md for what others made.
+See THIRD_PARTY.md for what others made, and Credits on the home screen (`credits.py`) for who made it.

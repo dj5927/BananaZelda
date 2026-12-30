@@ -11,7 +11,7 @@ import traceback
 
 from . import emu as emu_mod
 from . import (
-    battery, border, fanfare, game, hints, hotkeys, icons, launch, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
+    battery, border, credits, fanfare, game, hints, hotkeys, icons, launch, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
     rom, summary, sync, title, ui, voyage, where)
 from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED,
                  W, ZELDA)
@@ -576,7 +576,8 @@ class App:
         self.dirty = True
         if code in DPAD:
             if self.pad:
-                self._move(*DPAD[code])
+                if not (DPAD[code][1] and self.screen.pushed(DPAD[code][1])):
+                    self._move(*DPAD[code])
             self.pad = True
         elif code == 305 and self.pad:
             h = next((h for h in self.canvas.hits if h["key"] == self.focus), None)
@@ -1136,6 +1137,10 @@ class Screen:
     def idle(self):
         pass
 
+    def pushed(self, dy):
+        """the pad up or down -> whether that is all it does here (a page without buttons)"""
+        return False
+
     @property
     def edge(self):
         """where the top's right side ends: at the battery, while no game runs; then it is at the left, as on the tabs"""
@@ -1238,8 +1243,10 @@ class Home(Screen):
                       s.get("hash", "") or str(s["number"]), mark=GREEN if g.get("client") or s["mode"] != "multiworld"
                       else GOLD)
             self.list(c, "home", 192, 212, len(games), 58, draw, 20, W - 40)
-        left("settings", 420, 52, "Settings", lambda: a.enter(METROID, Settings(a)))
-        right("exit", 420, 52, "Exit", self.leave)
+        for theme, x, k, name, fn in ((METROID, 12, "settings", "Settings", lambda: a.enter(METROID, Settings(a))),
+                                      (BOTH, 220, "credits", "Credits", lambda: a.enter(BOTH, Credits(a))),
+                                      (ZELDA, 428, "exit", "Exit", self.leave)):
+            self.half(c, theme, x, k, 420, 52, name, fn, w=200)
 
     def turn(self, history):
         self.history = history
@@ -1283,10 +1290,10 @@ class Home(Screen):
         self.app.restore_game(guid, say, lambda: self.busy.pop(guid, None))
 
     @staticmethod
-    def half(c, theme, x, key, y, h, label, fn, **k):
+    def half(c, theme, x, key, y, h, label, fn, w=305, **k):
         """a button on one game's side"""
         c.th = theme
-        c.button(key, x, y, 305, h, label, fn, menu=True, **k)
+        c.button(key, x, y, w, h, label, fn, menu=True, **k)
         c.th = BOTH
 
     def back(self):
@@ -1335,6 +1342,74 @@ class Ask(Screen):
     def go(self):
         self.app.pop()
         self.fn()
+
+
+class Credits(Screen):
+    """Who made all this, as a roll to push along"""
+    title = "Credits"
+    LINE, TOP, HIGH = 24, 68, H - 84
+
+    def __init__(self, app):
+        super().__init__(app)
+        app.scroll["credits"] = 0
+        self.lines = []             # (its kind, what it says, its colours)
+        add = lambda kind, text="", th=BOTH: self.lines.append((kind, text, th))
+        for name, th, what in credits.PARTS:
+            th = {"z": ZELDA, "s": METROID}.get(th, BOTH)
+            add("part", name, th)
+            add("")
+            if what[0] is credits.ZELDA:
+                add("games", ("A Link to the Past", "Super Metroid"))
+                for i in range(max(map(len, what))):
+                    add("two", [w[i] if i < len(w) else "" for w in what])
+                add("")
+                continue
+            for did, who in what:
+                if did:
+                    add("did", did, th)
+                for line in ui.wrap(who, 18, 1, W - 90):
+                    add("who", line)
+                if did:
+                    add("")
+            if not what[-1][0]:
+                add("")
+        for line in ui.wrap(credits.LAST, 15, 0, W - 90):
+            add("last", line)
+
+    def draw(self, c):
+        self.header(c)
+        c.frame(12, 58, W - 24, H - 66)
+
+        def draw(i, x, y, w):
+            kind, text, th = self.lines[i]
+            mid = W / 2
+            if kind == "part":
+                c.th = th
+                half = ui.menu_width(text.upper()) / 2 + 14
+                for a, b in ((x + 4, mid - half), (mid + half, x + w - 4)):
+                    c.rect(a, y + 13, b - a, 2, th.edge)
+                c.menu(mid, y + 5, text, th.tint, "c")
+            elif kind == "games":
+                for at, name, own in zip((x + w / 4, x + w * 3 / 4), text, (ZELDA, METROID)):
+                    c.menu(at, y + 2, name, own.tint, "c")
+            elif kind == "two":
+                for at, name in zip((x + w / 4, x + w * 3 / 4), text):
+                    c.mid(at, y, self.LINE, name, 16, INK, 0, "c")
+            elif kind:
+                c.mid(mid, y, self.LINE, text, {"did": 15, "who": 18, "last": 15}[kind], INK if kind == "who" else DIM,
+                      int(kind == "who"), "c")
+        self.list(c, "credits", self.TOP, self.HIGH, len(self.lines), self.LINE, draw, 22, W - 44)
+
+    def pushed(self, dy):
+        self.slide(dy * self.LINE * 4)
+        return True
+
+    def tab(self, step):
+        self.slide(step * (self.HIGH - self.LINE * 2))
+
+    def slide(self, far):
+        self.app.scroll["credits"] = max(0, self.app.scroll.get("credits", 0) + far)    # (list() knows the end)
+        self.app.dirty = True
 
 
 class End(Screen):
