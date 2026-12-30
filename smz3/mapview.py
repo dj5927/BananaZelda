@@ -289,6 +289,16 @@ def _dots(points, far=13):
     return out
 
 
+DUSKS, DAWN = 6, .22                    # shades over the map as they go in somewhere or out; how long it takes to clear
+LANDED = "landed"                       # what is chosen after stairs were tapped: the spot they lead to
+WAYS = {"up": "#7FD8FF", "down": "#7FD8FF", "hole": "#D9A6FF", "warp": "#D9A6FF", "out": "#A8F07A"}
+_UP = (4, 1), (3, 3), (2, 5), (1, 7), (0, 9), (3, 3), (3, 3), (3, 3), (3, 3)
+_DOWN = _UP[::-1]
+_RIGHT = (4, 1), (4, 2), (4, 3), (0, 8), (0, 9), (0, 8), (4, 3), (4, 2), (4, 1)
+_STAR = (4, 1), (4, 1), (3, 3), (2, 5), (0, 9), (2, 5), (3, 3), (4, 1), (4, 1)
+ARROWS = {"up": _UP, "down": _DOWN, "hole": _DOWN, "warp": _STAR, "out": _RIGHT}    # lines: from the left, how wide
+
+
 class MapView:
     def __init__(self, app, room):
         self.app, self.room = app, room
@@ -309,6 +319,9 @@ class MapView:
         self.picking, self.group = False, 0         # the list of places is open, and which of them
         self.treasure = lambda ids, name: ""        # what is there, if the player wants to know
         self.chosen = None                          # the mark last tapped: its ids, or a warp's name
+        self.dawn = None                            # they went in or out: when, and when that was first drawn
+        self.landed = None                          # where stairs led that were tapped: place, floor, x, y
+        self.ways = None, []                        # which floor, and its where.ways
         self.target = None                          # a place chosen there: (world, x, y, name)
         self.going = None                           # the treasure the way is shown to: its ids
         self.way = None, [], None                   # what that was worked out for; its route.Legs, what is missing
@@ -425,6 +438,8 @@ class MapView:
             self.trail.clear()
             self.track()
         if here and here != self.was:       # somewhere new: the map goes there too
+            if self.was and not loaded and "s" not in (here[0], self.was[0]) and "in" in (here[0], self.was[0]):
+                self.dawn = [self.app.now, None]    # (through a door, that is)
             self.was, self.follow, self.cam, self.chosen = here, True, None, None
             if here[0] != "in":
                 self.near = None                    # (as it was before they went in)
@@ -500,7 +515,7 @@ class MapView:
             c.hit(k, x, top + 7, 154, 34, lambda i=i: self.pick_group(i))
         all_, me = self.places(self.group), self.me()
         here = me[0][1] if me and me[0][0] == "in" else None
-        show = self.app.settings["map_show"] == CAN and self.room.reach
+        show = self.show_now == CAN and self.room.reach
 
         def draw(i, x, y, w):
             for n, (name, ids, z) in enumerate(all_[i * 3:i * 3 + 3]):
@@ -522,7 +537,7 @@ class MapView:
     def _areas(self, c, top, h):
         """Super Metroid's areas, and what is left in each"""
         c.frame(12, top, 616, h)
-        me, show = self.me(), self.app.settings["map_show"] == CAN and self.room.reach
+        me, show = self.me(), self.show_now == CAN and self.room.reach
         for i, name in enumerate(AREAS):
             k, x, y = "area:%d" % i, 24 + i % 2 * 299, top + 12 + i // 2 * 81
             n, left, can = len(ids_of(i)), self.left_of(i), self.can(ids_of(i)) if show else 0
@@ -555,7 +570,10 @@ class MapView:
     # -- the way to a treasure ---------------------------------------------
 
     def wanted(self):
-        """the ids of the treasure the Route button is for now: the one tapped, else the one the way is shown to"""
+        """the ids of the treasure the Route button is for now: the one tapped, else the one the way is shown to; in a
+        race there is none"""
+        if self.room.race:
+            return None
         ids = self.chosen
         if self.shown_of and self.shown_of == (ids, self.shown_of[1]) and self.shown_of[1] != (self.room.world or 0):
             return self.going                       # (it lies in someone else's world)
@@ -757,7 +775,7 @@ class MapView:
 
     def count(self, name, ids, sm):
         left, n = len([i for i in ids if i not in self.done]), len(ids)
-        if left and self.app.settings["map_show"] == CAN and self.room.reach:
+        if left and self.show_now == CAN and self.room.reach:
             can = self.can(ids)
             if can:
                 return name + (": %d of the %d left reachable now" % (can, left) if left > 1 else ": reachable now")
@@ -848,6 +866,27 @@ class MapView:
             self._indoors(c, top, h)
         else:
             self._worlds(c, top, h)
+        if self.dawn and not self.picking:
+            c.clip(self.box_x, top, self.box_w, h)
+            c.on_top(lambda c: self._clears(c, top, h))
+            c.unclip()
+
+    def _clears(self, c, top, h):
+        """the map comes out of a light shade, for a moment, after they went through a door"""
+        if not self.dawn:
+            return
+        now = self.app.now
+        if self.dawn[1] is None:
+            self.dawn[1] = now
+        k = (now - self.dawn[1]) / DAWN
+        if k >= 1 or now - self.dawn[0] > 1.5:      # (another page showed meanwhile)
+            self.dawn = None
+            return
+        i = math.ceil((1 - k) ** 1.5 * DUSKS) - 1
+        for y in range(top, top + math.ceil(h), 120):   # (each in its own size: SDL has its quick way for that)
+            for x in range(self.box_x, self.box_x + self.box_w, 160):
+                c.image("dusk", (0, 120 * i, 160, 120), x, y, 160, 120)
+        self.app.animate()
 
     def _map(self, c, key, own, middle, per, limits, box, paint):
         """a zoomed map in its box, with the player always in the middle; or what it was dragged to, or its own middle.
@@ -877,7 +916,7 @@ class MapView:
     def _marks(self, c, spots, sm=False, big=False):
         """spots: (x on the panel, y, name, ids, place)"""
         at = None
-        show = self.app.settings["map_show"]
+        show = self.show_now
         now, soon = self.room.reach or ((), ())
         eye = bool(self.items())        # (then the places with many come last: their numbers lie over the items)
         rows = [(all(i in self.done for i in s[3]), s) for s in spots]
@@ -943,7 +982,7 @@ class MapView:
 
     def told_of(self, ids):
         """those of a mark's treasures the open eye tells of: the ones the map is set to show"""
-        show, now = self.app.settings["map_show"], self.room.reach[0] if self.room.reach else ()
+        show, now = self.show_now, self.room.reach[0] if self.room.reach else ()
         return [i for i in ids if show == 1 or (i in self.done if show == OPEN else i not in self.done and
                                                 (show != CAN or i in now))]
 
@@ -957,7 +996,7 @@ class MapView:
         own, out = self.room.world or 0, []
         for i in every:
             if i not in ids:
-                if len(every) == 2 and self.app.settings["map_show"] == CAN and i not in self.done:
+                if len(every) == 2 and self.show_now == CAN and i not in self.done:
                     out.append((None, None, False))
                 continue
             name, whose = there.get(i, ("", own))
@@ -985,6 +1024,12 @@ class MapView:
                 c.rect(left - 1, top - 1, w + 2, h + 2, BLACK, 3)
                 c.rect(left, top, w, h, DIM if taken else OTHERS[whose % len(OTHERS)], 2)
                 c.mid(left + w / 2, top, h, (self.room.name(whose).strip() or "?")[0].upper(), 11 if big else 9, BLACK, 1, "c")
+
+    @property
+    def show_now(self):
+        """which of SHOWS the map goes by; in a race what they can reach stays theirs to find out"""
+        show = self.app.settings["map_show"]
+        return 0 if show == CAN and self.room.race else show
 
     def can(self, ids):
         """how many of these they can get now"""
@@ -1100,7 +1145,7 @@ class MapView:
 
     def _traps(self):
         have = (self.room.items or {}).get("have")
-        if have is None or not self.app.settings["traps"]:
+        if have is None or not self.app.settings["traps"] or self.room.race:
             return []
         return zebes.traps(have, bytes.fromhex(self.room.g.get("flags", "")), self.area)
 
@@ -1269,6 +1314,45 @@ class MapView:
             self._me(c, at, own, own[0])
         c.unclip()
 
+    def _ways(self, c, f, at):
+        """the stairs, holes, warps and ways out of a floor: tapped, the map goes where they lead"""
+        here, key = (self.inside, self.floor), (self.inside, self.floor, self.app.atlas.world is not None)
+        if self.ways[0] != key:
+            self.ways = key, where.ways(f)
+        lit = self.landed if self.landed and self.landed[:2] == here and self.chosen == LANDED else None
+        for n, (tx, ty, kind, to) in enumerate(self.ways[1]):
+            x, y = map(round, at(tx, ty))
+            if not self._seen(c, x, y, 24):
+                continue
+            if not self.zoom:                       # (all of it shows: these too, at the very edge)
+                y = max(c.clip_box[1] + 10, min(c.clip_box[1] + c.clip_box[3] - 10, y))
+            t = "Out" if kind == "out" else where.floors(to[0])[to[1]]["l"] if to[:2] != here else ""
+            w, k = (ui.width(t, 11, 1) + 5 if t else 0) + 17, "way:%d" % n
+            a, b = round(x - w / 2), y - 9
+            c.rect(a - 1, b - 1, w + 2, 19, BLACK, 5)
+            c.rect(a, b, w, 17, INK if c.pressed == k else WAYS[kind], 4)
+            for i, (left, wide) in enumerate(ARROWS[kind]):
+                c.rect(a + 4 + left, b + 4 + i, wide, 1, BLACK)
+            if t:
+                c.mid(a + 16, b, 17, t, 11, BLACK, 1)
+            c.hit(k, a - 5, y - 16, w + 10, 32, lambda kind=kind, to=to: self.go_way(kind, to), near=True)
+        if lit:
+            x, y = map(round, at(*lit[2:]))
+            self._corners(c, x, y, 20, 14)
+
+    def go_way(self, kind, to):
+        """down the stairs, or out of the door"""
+        name = lambda p: p if isinstance(p, str) else "Cave or house"
+        if kind == "out":
+            self.show(to + ("Way out of " + name(self.inside) if isinstance(self.inside, str) else "The way out",))
+            self.app.note(self.target[3])
+            return
+        place, floor, x, y = to
+        label = where.floors(place)[floor]["l"]
+        self.look()
+        self.inside, self.floor, self.cam, self.chosen, self.landed = place, floor, [x, y], LANDED, (place, floor, x, y)
+        self.app.note("%s %s" % (name(place), label) if label else name(place))
+
     def _indoors(self, c, top, h):
         floors = where.floors(self.inside)
         self.floor = min(self.floor, len(floors) - 1)
@@ -1301,6 +1385,7 @@ class MapView:
                 elif x - side < rx < x + w and top - side < ry < top + h:
                     missing.append(r in self.app.atlas.bad or bool(self.app.atlas.error))
             at = lambda a, b: (ox + a * t, oy + b * t)
+            self._ways(c, f, at)
             self._marks(c, [at(i[0], i[1]) + (i[2], i[3], None) for i in f["i"]], big=True)
             return at
         if self.zoom:
@@ -1326,7 +1411,7 @@ class MapView:
                 y, on = top + h - (i + 1) * each, i == self.floor
                 inside = [n for q in g["i"] for n in q[3]]
                 left = any(n not in self.done for n in inside)
-                can = self.app.settings["map_show"] == CAN and self.can(inside)
+                can = self.show_now == CAN and self.can(inside)
                 k = "floor:%d" % i
                 fill = INK if c.pressed == k else c.th.lit if on else RAISED
                 ink = INK if fill == RAISED else BLACK

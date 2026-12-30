@@ -52,6 +52,8 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   worlds a castle is a dungeon, an arch a cave and a red roof a house, with the number of chests left inside; a chest
   lies out in the open. Tap a place to look inside, or choose one from the
   list above the map. Going indoors shows all of the place; outside again, the zoom is as it was before.
+  Inside, tap a tag on the stairs, a hole or a warp to see the floor it leads to, and **Out** to see where that door is on
+  the world map.
   Tap either world to zoom in there; the sun or moon
   in its upper right corner goes to the same spot in the other one. Drag the zoomed map to look around, and press the arrow beside the zoom button to come back. The
   first button turns from one game's map to the other's, and the list beside the arrow picks which chests or items
@@ -72,7 +74,12 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   the seed's spoiler log, gray once it is taken; one for another player has the first letter of their name on it, in a
   colour for each. A cave, house or dungeon where one or two are left shows them; with more it stays a place, with how many
   are left. A tap tells where and what it is. The eye keeps to what the map is set to show: with **Reachable**, only what
-  you can get now is told. It is remembered for each game; a race seed keeps its secrets.
+  you can get now is told. It is remembered for each game.
+- A **race seed** follows [racetime.gg's rules for SMZ3](https://racetime.gg/smz3). Turned off are save states, rewind,
+  resuming, fast forward, slow motion, pause and RetroArch's menu, their hotkeys too; the eye, hints and the spoiler log;
+  Reachable and Route; and the stuck and boss warnings. A box says so before the first start, and the gear has it again
+  under Race seed. Save in the game before you close it. What you chose for your other games stays as it was. An event may
+  have its own rules, about tracking too: ask who runs it.
 - **Hints**: **Get a hint** says who should look where next, without
   what is there: a place they can get to, with something the seed can't be finished without. It keeps to the step of the
   playthrough you are all at; press it again for the next one in that step. What others find for themselves
@@ -129,6 +136,7 @@ python3 tools/simulator.py --blank --find 5   # both screens in a browser, a toy
 python3 tests/test_companion.py 20            # offline tests and 20 s of random input
 python3 tests/test_device.py LIBDRM_HEADERS OUT   # the device's display code on a Mac, against stand-ins
 python3 tools/bake_maps.py Z3_ROM BUILT_ROM   # smz3/data/places.json; bake_glyphs.py: the icons
+python3 tools/bake_doors.py Z3_ROM            # smz3/data/doors.json: where stairs, holes and doors lead
 python3 tools/bake_theme.py                   # the backdrops and menu letters; bake_title.py DRAWING: the title
 sh tools/package.sh                           # bananasmz3.zip, the port
 python3 tools/store.py                        # store/: the Store's zip, its catalog entry

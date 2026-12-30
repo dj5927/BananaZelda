@@ -7,6 +7,8 @@ import sys
 import tempfile
 import time
 
+import tidy  # noqa: F401  (its temporary files go when it ends)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from smz3 import emu, game, logic, net, rom, store, sync  # noqa: E402

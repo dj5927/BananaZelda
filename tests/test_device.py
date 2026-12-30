@@ -7,6 +7,8 @@ import sys
 import tempfile
 import zlib
 
+import tidy  # noqa: F401  (its temporary files go when it ends)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 headers, out = sys.argv[1], sys.argv[2]

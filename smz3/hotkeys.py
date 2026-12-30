@@ -12,6 +12,8 @@ ACTIONS = [
     ("fps", "FPS counter", (F, 308)), ("menu", "RetroArch menu", (F, 307)), ("panel", "Next page", (F, 545)),
     ("reset", "Reset the game", ()), ("mute", "Mute", ()), ("slowmo", "Slow motion (hold)", ()),
     ("quit", "Close the game", (F, 315))]
+# what a race leaves out: by racetime.gg's rules for SMZ3 nothing that only an emulator can do
+NO_RACE = "save", "load", "slot_up", "slot_down", "rewind", "fast", "slowmo", "pause", "menu"
 DEFAULTS = {a: list(c) for a, _, c in ACTIONS}
 NAMES = {a: n for a, n, _ in ACTIONS}
 

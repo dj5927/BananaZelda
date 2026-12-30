@@ -1,4 +1,6 @@
 """Where the player is, out of the running game's memory, and which map that is on."""
+import json
+import os
 import struct
 
 from . import bosses, ending
@@ -10,6 +12,8 @@ FLAGS = 0x7ED828, 0xA8              # Super Metroid's bosses beaten (a byte an a
 BRIDGE = (0, 181, 178)              # where the hobo sleeps: the right half of the grove's screen
 OVER, PICK = "Game over", "Choose where to start"
 BEGINS = ()                         # read()'s answer while the game brings them into the world, out of its menu or on their way
+with open(os.path.join(os.path.dirname(__file__), "data", "doors.json")) as _f:
+    DOORS = json.load(_f)               # room -> [x, y, which way, and to: a room or a world, x, y] (tools/bake_doors.py)
 _floors = {}                        # dungeon room -> [(place, floor, column, row)]
 _caves = {}                         # cave room -> [(place, its cells)]
 _parts, _cells = {}, {}
@@ -188,6 +192,19 @@ def find(pos):
             return name, 0, x, y
     a = min(p) if p else (0, 0)
     return (r, a[0], a[1]), 0, x, y
+
+
+def ways(floor):
+    """the stairs, holes, warps and ways out on one of a place's floors: [(x, y there, "up", "down", "hole", "warp" or
+    "out", where to)]: find()'s answer, or (world, x, y) outside"""
+    out = []
+    for gx, gy, r in floor["r"]:
+        for x, y, kind, *to in DOORS.get(str(r), ()):
+            if "c" in floor and not (part(r, int(x), int(y)) or frozenset()) & cells(floor):
+                continue                            # (another cave of the same room)
+            out.append((gx * 64 + x, gy * 64 + y, kind,
+                        tuple(to) if kind == "out" else find({"room": to[0], "x": to[1], "y": to[2]})))
+    return out
 
 
 def floors(place):

@@ -69,6 +69,7 @@ class Room:
         self.counted = None
         self.crossing = None                # another world they are on their way to: "s", "z", "light", "dark" or, by
         # elevator or tunnel, a key of zebes.RIDES, or voyage.STARTS'; "bird": by the flute; "": to none after all
+        self._race = None, False            # (the worlds it was looked up in, race's answer)
         self.flies, self.flown = False, None    # the flute's bird takes them; from where
         self.dark = False                   # Link is in the Dark World, or was when he was last seen
         self.ride = None                    # the elevator's room or the door they are leaving by
@@ -119,6 +120,14 @@ class Room:
         if self.where:
             self._side = self.where["g"]
         return self._side
+
+    @property
+    def race(self):
+        """whether it is a race seed: then the app helps with nothing the others wouldn't have"""
+        if self._race[0] is not self.worlds:
+            self._race = self.worlds, any('"race":"true"' in (w.get("settings") or "").replace(" ", "").lower()
+                                          for w in self.worlds)
+        return self._race[1]
 
     @property
     def multiworld(self):

@@ -17,10 +17,12 @@ import unittest
 import zipfile
 import zlib
 
+import tidy  # noqa: F401  (its temporary files go when it ends)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, bird, border, credits, device, emu, ending, fanfare, game, hotkeys, hints, icons, launch, levels, logic, mapmaker, mapview, menus, music, names, net,
+    app, battery, bird, border, credits, device, emu, ending, fanfare, game, hotkeys, hints, icons, keyring, launch, levels, logic, mapmaker, mapview, menus, music, names, net,
     players, prizes, rom, route, store, sync, title, ui, voyage, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
@@ -2399,6 +2401,221 @@ class Play(unittest.TestCase):
         room.g["side"] = room._side = "s"                               # in Metroid there is none
         a.tick(0)
         self.assertIs(a.hyrule, ui.ZELDA)
+
+    def test_stairs_and_doors_lead_on(self):
+        a, r, room = screen()
+        m, find = r.map, where.find
+        for room_, ways in where.DOORS.items():             # every one of them leads somewhere, and stairs lead back
+            for x, y, kind, *to in ways:
+                self.assertIn(kind, mapview.ARROWS)
+                if kind == "out":
+                    self.assertTrue(to[0] in (0, 1) and 0 < to[1] < 256 and 0 < to[2] < 256, (room_, to))
+                    continue
+                here, there = (find({"room": n, "x": b, "y": c})[0] for n, b, c in ((int(room_), x, y), to))
+                self.assertTrue(here == there or not {here, there} & set(mapview.DUNGEONS), (here, there))
+                if kind in ("up", "down"):
+                    self.assertIn([to[1], to[2], "down" if kind == "up" else "up", int(room_), x, y], where.DOORS[str(to[0])])
+        for name, floors in where.PLACES["places"].items(): # out of every place, near where the world's map has it
+            outs = [w[3] for f in floors for w in where.ways(f) if w[2] == "out"]
+            spots = [z for z in where.PLACES["z"] if z[5] == name]
+            if name in mapview.DUNGEONS:
+                self.assertTrue(any(abs(o[1] - z[1]) + abs(o[2] - z[2]) < 14 and o[0] == z[0] for o in outs for z in spots), name)
+        self.assertIn((144, 100.5, "up", ("Eastern Palace", 1, 144, 100.5)), where.ways(where.floors("Eastern Palace")[0]))
+
+        def ways():
+            a.dirty = True
+            a.tick(0)
+            return [h["key"] for h in a.canvas.hits if h["key"].startswith("way:")]
+        m.open("Eastern Palace")
+        self.assertEqual(len(ways()), 2)
+        self.assertIn("Out", words(a))
+        kinds = [w[2] for w in m.ways[1]]
+        tap(a, "way:%d" % kinds.index("up"))
+        self.assertEqual((m.inside, m.floor, m.chosen, m.follow), ("Eastern Palace", 1, mapview.LANDED, False))
+        self.assertEqual(a.note_text, "Eastern Palace 2F")
+        self.assertEqual(ways(), ["way:0"])
+        tap(a, "way:0")
+        self.assertEqual(m.floor, 0)
+        ways()
+        tap(a, "way:%d" % kinds.index("out"))
+        self.assertEqual((m.inside, m.world, m.target[3]), (None, 0, "Way out of Eastern Palace"))
+        self.assertEqual(ways(), [])
+
+    def test_the_map_clears_after_a_door(self):
+        a, r, room = screen()
+        m = r.map
+        shades = lambda: [o[3] // 120 for o in a.over if o[0] == "i" and o[1] == "dusk"]
+
+        def at(past=0, **where_):
+            """past: so long after it began"""
+            if where_:
+                room.where = dict({"g": "z"}, **where_)
+            if past:
+                m.dawn[1] = time.monotonic() - past
+            a.over_due = 0
+            a.tick(0)
+            return shades()
+        field, hera = {"w": 0, "x": 120, "y": 120}, {"room": 0x77, "door": 0, "x": 32, "y": 50}
+        self.assertEqual(at(**field), [])                           # nothing at first
+        first = at(**hera)
+        self.assertEqual(set(first), {mapview.DUSKS - 1})
+        self.assertLess(at(mapview.DAWN * .6)[0], first[0])
+        self.assertEqual(at(mapview.DAWN), [])
+        self.assertIsNone(m.dawn)
+        self.assertEqual(at(room=0x31, door=0, x=32, y=50), [])     # up the stairs
+        self.assertTrue(at(**field))                                # out again
+        self.assertEqual(at(mapview.DAWN), [])
+        self.assertEqual(at(w=1, x=120, y=120), [])                 # to the other world
+        self.assertEqual(at(g="s", a=0, id=0x91F8, x=20, y=5), [])
+
+    def test_the_page_of_keys(self):
+        a, r, room = screen()
+        room.worlds = [dict(w, settings='{"keyshuffle":"keysanity"}') for w in room.worlds]
+        self.assertEqual(sorted(keyring.BIG), sorted(d for d, _, _ in keyring.LIGHT + keyring.DARKER if d not in ("HC", "CT")))
+        self.assertEqual(keyring.small(room), {})                       # before the game has answered
+        r.go(1)
+        r.set_view(4)
+
+        def look(big, cards, got):
+            room.items = {"game": "z3", "done": set(), "have": {"bigkeys": big, "cards": cards}}
+            room.rules, room.counted, a.dirty = object(), (room.items, ()), True
+            a.tick(0)
+        real, found = keyring.logic.inventory, {}
+        keyring.logic.inventory = lambda rules, items, received: found
+        try:
+            look([], 0, {})
+            keys = [h["key"] for h in a.canvas.hits if h["key"][:4] in ("key:", "card")]
+            self.assertEqual((len(keys), len(set(keys))), (13 + 16, 13 + 16))
+            self.assertIn("0 of 11 big, 0 of 29 small", words(a))
+            found = {"KeyPD": 4, "KeyHC": 9}
+            look(["PD", "EP"], 0b101, {})
+            self.assertIn("2 of 11 big, 5 of 29 small", words(a))      # (never more than there are)
+            self.assertIn("2 of 16", words(a))
+            for key, says in (("key:PD", "Palace of Darkness\nbig key, 4 of 6 small keys"), ("key:EP", "Eastern Palace\nbig key"),
+                              ("key:HC", "Hyrule Castle\n1 of 1 small key"), ("key:DP", "Desert Palace\nno big key yet, 0 of 1 small key"),
+                              ("card:2", "Crateria\nboss keycard, found"), ("card:13", "Wrecked Ship\nboss keycard, not yet")):
+                tap(a, key)
+                self.assertEqual(r.told, says)
+                self.assertIn(says.split("\n")[0], words(a))
+            for t in (0, .1, .3, .44, .5, 1.3, 2.9):                    # the light that goes over them
+                c = ui.Canvas()
+                again = []
+                keyring._glint(c, [("key", 9, 9), ("card", 9, 9)], t, lambda s=0: again.append(s))
+                self.assertEqual((len(again), bool(c.ops)), (1, t % keyring.EVERY < keyring.LASTS))
+        finally:
+            keyring.logic.inventory = real
+
+    def test_a_race_gets_no_help(self):
+        a, r, room = screen(map_show=mapview.CAN)
+        room.g["peek"], r.treasures, asked = True, {0: ("Hookshot", 0)}, []
+        r.get_treasures = lambda: asked.append(1)
+        place = next(z for z in mapmaker.PLACES["z"] if len(z[4]) == 1)
+        room.reach, r.map.chosen, r.map.going = ((), ()), tuple(place[4]), None
+        room.player, real = object(), mapview.route.home
+        keys = lambda: [h["key"] for h in a.canvas.hits]
+
+        def look():
+            a.dirty = True
+            a.tick(0)
+            return [k for k in keys() if k in ("eye", "route") or k.startswith("tab:")]
+        mapview.route.home = lambda i: 1
+        try:
+            for settings, race in (('{"race":"false"}', False), ('{"mode": "x", "race": "true"}', True)):
+                room.worlds = [dict(w, settings=settings) for w in room.worlds]
+                self.assertEqual(room.race, race)
+                got = look()
+                self.assertEqual([k for k in ("eye", "route", "tab:3") if k in got], [] if race else ["eye", "route", "tab:3"])
+                self.assertEqual([k for k in got if k[:4] == "tab:"], ["tab:%d" % i for i in range(5) if i != 3 or not race])
+                self.assertEqual((r.map.show_now, bool(r.map.items()), bool(r.treasure(place[4], "x"))),
+                                 (0, False, False) if race else (mapview.CAN, True, True))
+                r.map.turn_shows()
+                look()
+                self.assertEqual("shows:%d" % mapview.CAN in keys(), not race)
+                self.assertEqual(sum(k.startswith("shows:") for k in keys()), 5 - race)
+                r.map.turn_shows()
+                seen = []
+                for _ in range(5):                                      # the shoulder buttons go round them all
+                    r.tab(1)
+                    look()
+                    seen.append(r.page)
+                self.assertEqual(seen, [1, 2, 4, 0, 1] if race else [1, 2, 3, 4, 0])
+                r.go(3)
+                look()
+                self.assertEqual(r.page, 0 if race else 3)
+                r.go(0)
+        finally:
+            mapview.route.home = real
+        self.assertEqual((a.settings["map_show"], room.g["peek"], asked), (mapview.CAN, True, []))     # as it was, for others
+
+    def test_a_race_goes_by_the_rules(self):
+        a, r, room = screen()
+        sent, begun = [], []
+        a.emu.press = a.emu.hold = a.emu.toggle_fast = a.emu.toggle_pause = lambda *q: sent.append(q)
+        a.emu.save_state = a.emu.load_state = lambda *q: sent.append(q)
+        a.emu.set_slot = lambda *q: sent.append(q)
+        row = lambda: [h["key"] for h in a.canvas.hits if h["key"] in ("save", "load", "rewind", "fast", "pause", "tools", "slot_up")]
+
+        def look():
+            a.dirty = True
+            a.tick(0)
+        look()
+        self.assertTrue(row() and a.resumes)
+        for tools in (True, False):
+            a.settings["tools"] = tools
+            room.worlds = [dict(w, settings='{"race":"true"}') for w in room.worlds]
+            look()
+            self.assertEqual((row(), a.resumes), ([], False))
+        a.settings["tools"] = True
+        for action in hotkeys.NO_RACE:
+            a.act(action)
+            a.act(action, False)
+        self.assertEqual((sent, a.hot[1]), ([], "Off in a race seed"))
+        self.assertTrue(set(hotkeys.NO_RACE) < set(hotkeys.DEFAULTS))
+        a.act("mute")
+        self.assertEqual(len(sent), 1)                                  # what isn't banned goes on
+        a.emu.toggle_fast = a.emu.press
+        room.alarm = time.monotonic()
+        look()
+        self.assertFalse([o for o in a.over if o[0] == "i" and o[1].startswith("alarm")])
+        r.turn_gear()
+        look()
+        self.assertFalse([h for h in a.canvas.hits if h["key"] == "menu"])
+        tap(a, "race")
+        self.assertIsInstance(a.stack[-1], app.Race)
+        look()
+        self.assertFalse([h for h in a.canvas.hits if h["key"] == "no"])
+        tap(a, "yes")
+        self.assertIs(a.stack[-1], r)
+        # before the first start they have to say that they know, once
+        a.game_up, a.play, a.begin = False, lambda say, fail: begun.append(1), lambda: None
+        a.emu.proc = None
+        for key, starts in (("no", 0), ("yes", 1)):
+            r.play()
+            self.assertIsInstance(a.stack[-1], app.Race)
+            look()
+            tap(a, key)
+            self.assertEqual((len(begun), a.stack[-1]), (starts, r))
+        r.play()
+        self.assertEqual((len(begun), a.stack[-1], room.g["race_ok"]), (2, r, True))
+        r.busy = ""
+
+    def test_a_race_starts_without_states(self):
+        for race in (False, True):
+            a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+            room = sync.Room(a.store, GUID)
+            room.seed, room.world = {"mode": "singleplayer", "number": 1, "hash": "x", "version": "11.3.2"}, 0
+            room.worlds = [{"world": 0, "name": "Me", "state": 6, "settings": '{"race":"%s"}' % str(race).lower()}]
+            path, got = os.path.join(a.store.folder, "x.sfc"), []
+            with open(path, "wb") as f:
+                f.write(bytes(0x600000))
+            a.room, a.build = room, lambda r, say: path
+            a.emu.start = lambda path, folder, options, fd: got.append((options["resume"], options["rewind"]))
+            a.play(lambda t: None, lambda t: None)
+            end = time.monotonic() + 9
+            while not got and time.monotonic() < end:
+                a.tick(.01)
+            self.assertEqual(got, [(not race, not race)])
+            self.assertTrue(a.settings["resume"] and a.settings["rewind"])      # (for the other games)
 
     def test_the_flutes_bird(self):
         a, r, room = screen()

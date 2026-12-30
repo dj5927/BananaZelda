@@ -156,6 +156,8 @@ Your games, saves and settings are in the card's `smz3` folder, and stay there i
 - **Emulation:** the BananaSNES, Snes9x, RetroArch and libretro teams
 - **Sprites:** their authors, named in the game's own credits
 
+BananaSMZ3 is not affiliated with any of these fine people. I am a major admirer of their work.
+
 The app's **Credits** page has the full list. [THIRD_PARTY.md](THIRD_PARTY.md) has the licenses of what others made;
 BananaSMZ3 itself is [MIT](LICENSE).
 
