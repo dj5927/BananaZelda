@@ -20,8 +20,8 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, device, emu, ending, fanfare, game, hotkeys, hints, icons, launch, logic, mapmaker, mapview, menus, music, names, net,
-    players, rom, route, store, sync, title, ui, voyage, where, zebes)
+    app, battery, border, device, emu, ending, fanfare, game, hotkeys, hints, icons, launch, logic, mapmaker, mapview, menus, music, names, net,
+    players, prizes, rom, route, store, sync, title, ui, voyage, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
 SEED = json.load(open(HERE + "/seed.json"))
@@ -300,7 +300,7 @@ class Where(unittest.TestCase):
         self.assertIsNone(where.read(self.ram(a998=1), False))
         self.assertIs(where.read(self.ram(a998=0xB), False), False)
         states = [where.read(self.ram(a998=s), False) for s in (0x13, 0x15, 0x1A, 5, 6, 7)]     # as the game went
-        self.assertEqual(states, [where.OVER] * 3 + [where.PICK, False, False])
+        self.assertEqual(states, [where.OVER] * 3 + [where.PICK, where.BEGINS, where.BEGINS])
         paused = self.ram(a998=0xF, a79F=1, a7A1=10, a7A3=5, aAF6=0x380, aAFA=0x180)
         self.assertEqual(where.read(paused, False), where.read(ram, False))
 
@@ -965,11 +965,111 @@ class TitleScreen(unittest.TestCase):
             self.assertTrue(all(min(o[2:6]) >= 0 for o in c.ops if o[0] == "i"))
             self.assertTrue(k.covers(now) or now < 100.5 or now >= 110)
 
+    def test_waiting_for_the_game_to_be_started(self):
+        room = type("R", (), {"where": None, "resting": None, "idles": False, "entered": 0})()
+        new = lambda: launch.Wait(100, 5)
+        w = new()
+        self.assertIsNone(w.step(160, "Building the game", False, room, 5))
+        self.assertEqual(w.words("Building the game", room), ("Getting Ready", "Building the game"))
+        self.assertEqual(w.step(160, "", False, room, 5), "end")        # it couldn't be started
+        w.step(161, "", True, room, 5)
+        room.idles = True
+        self.assertIsNone(w.step(900, "", True, room, 5))               # as long as they like
+        self.assertEqual(w.words("", room)[0], "Press Start")
+        room.resting = where.PICK
+        self.assertEqual(w.words("", room)[1], "Choose where to start on the top screen")
+        room.idles, room.entered = False, 901
+        self.assertEqual(w.step(901, "", True, room, 5), "enter")
+        self.assertEqual(w.step(901, "", True, room, 6), "end")         # by a slot: they are there at once
+        w, room.entered, room.where = new(), 99, {"g": "z"}             # (what was before the reset)
+        self.assertIsNone(w.step(101, "", True, room, 5))
+        self.assertEqual(w.step(102 + w.LOST, "", True, room, 5), "end")
+        room.where, w = None, new()
+        self.assertIsNone(w.step(101, "", True, room, 5))
+        self.assertEqual(w.step(102 + w.SILENT, "", True, room, 5), "end")
+        q = launch.Quick(100)
+        self.assertLess(q.ends + q.OPENS, 100.7)
+        self.assertEqual([q.covers(t) for t in (100.1, 100.25, 100.4)], [False, True, False])
+        for large in ("Getting Ready", "Almost There", "Press Start"):
+            self.assertLess(3 * ui.menu_width(large.upper()), app.W - 60)
+
+    def test_a_reset_waits_and_then_enters(self):
+        a, r, room = screen()
+        a.emu.reset = lambda: None
+        room.where, room.items = {"g": "z", "w": 0, "x": 120, "y": 130}, None
+        r.go(2)
+        a.act("reset")
+        self.assertIsInstance(a.launch, launch.Quick)
+        self.assertEqual(r.page, 0)
+        a.tick(0)
+        self.assertFalse(a.wait.shown)                                  # the map stays until it is out of sight
+        a.launch.began -= .25
+        a.launch.ends -= .25
+        a.tick(0)
+        self.assertTrue(a.wait.shown)
+        a.launch.began -= 2
+        a.launch.ends -= 2
+        a.hot, a.dirty = None, True
+        a.tick(0)
+        a.tick(0)
+        self.assertIsNone(a.launch)
+        self.assertTrue([o for o in a.over if o[0] == "i" and o[1] == "letters"])
+        self.assertIn("Then choose your file on the top screen", words(a))
+        self.assertIn("slot_up", [h["key"] for h in a.canvas.hits])
+        self.assertNotIn("places", [h["key"] for h in a.canvas.hits])
+        room.where, room.idles, room.crossing = None, True, "s"
+        a.tick(0)
+        self.assertIsNone(a.voyage)                                     # one way at a time
+        room.idles, room.entered = False, time.monotonic()
+        a.tick(0)
+        self.assertIsInstance(a.launch, launch.Launch)
+        self.assertTrue(a.wait and a.launch.chosen)
+        a.launch.began -= 1
+        a.tick(0)
+        self.assertIsNone(a.wait)                                       # the map lies beneath now
+        room.resting = where.PICK                                       # (left over from the choice)
+        a.tick(0)
+        self.assertIsNone(a.launch.ends)
+        room.resting, room.where = None, {"g": "z", "w": 0, "x": 120, "y": 130}
+        a.tick(0)
+        self.assertTrue(a.launch.ends)
+        a.launch = None                                                 # a slot loaded at the title: no more to see
+        a.act("reset")
+        a.launch, a.wait.shown, room.idles = None, True, True
+        a.tick(0)
+        room.idles = False
+        a.emu.loads += 1
+        a.tick(0)
+        self.assertTrue(a.wait is None and a.launch is None)
+
+    def test_play_goes_on_or_waits(self):
+        a, r, room = screen()
+        a.game_up, a.emu.proc, a.missing, a.play = False, None, lambda: [], lambda say, fail: None
+        folder = os.path.join(a.store.game_folder(room.guid), "states")
+        os.makedirs(folder, exist_ok=True)
+
+        def kind():
+            a.launch = a.wait = None
+            r.play()
+            return type(a.launch).__name__, bool(a.wait)
+        self.assertEqual(kind(), ("Quick", True))                       # never built
+        room.g["rom"] = "/x/SMZ3-V11.3.2-1-Me.sfc"
+        self.assertEqual(kind(), ("Quick", True))                       # nothing to go on from
+        open(os.path.join(folder, "SMZ3-V11.3.2-1-Me.state.auto"), "w").close()
+        self.assertEqual(kind(), ("Launch", False))
+        room.g["at_menu"] = True                                        # it was closed at its title screen
+        self.assertEqual(kind(), ("Quick", True))
+        room.g["at_menu"], a.settings["resume"] = False, False
+        self.assertEqual(kind(), ("Quick", True))
+        a.settings["resume"], a.anew = True, True
+        self.assertEqual(kind(), ("Quick", True))
+
     def test_play_shows_the_way_to_the_game(self):
         a, r, room = screen()
         a.game_up, a.emu.proc, a.missing = False, None, lambda: []
         said = []
         a.play = lambda say, fail: said.append((say, fail))
+        a.goes_on = lambda: True
         r.play()
         a.tick(0)
         self.assertLess(2 * ui.menu_width(launch.WORDS.upper()), app.W - 60)     # (it can be written, and fits)
@@ -1246,6 +1346,29 @@ class Play(unittest.TestCase):
         look()
         self.assertLessEqual(row | {"tools"}, set(look()))
         self.assertTrue(all(h == 264 for _, _, _, h in boxes()))
+
+    def test_the_way_out_of_the_menu_is_noticed(self):
+        a, r, room = screen()
+        spot = {"g": "z", "w": 0, "x": 50, "y": 120}
+        # playing; reset; the title, its demo, the menu, the choice of a place; on the way; there
+        answers = [spot, where.BEGINS, False, None, False, None, where.PICK, where.BEGINS, spot, None, spot, spot]
+        seen, real = [], where.ask
+        room.emu = type("E", (), {"sram": 1, "running": True, "paused": False, "fresh": True, "loads": 0,
+                             "quiet_until": 0, "held": set()})()
+
+        def ask(emu, flag, tell=None):
+            seen.append((room.idles, room.entered > 0))
+            if len(seen) == 10:
+                room.entered = 0
+            room.closed = len(answers) == 1
+            return answers.pop(0)
+        where.ask, room.closed = ask, False
+        try:
+            room._where_loop()
+        finally:
+            where.ask = real
+        no, idle, now = (False, False), (True, False), (False, True)
+        self.assertEqual(seen, [no] * 4 + [idle] * 4 + [now, now, idle, now])     # (without the way there, too)
 
     def test_the_game_is_watched_through_a_death(self):
         a, r, room = screen()
@@ -2123,6 +2246,62 @@ class Play(unittest.TestCase):
                     self.assertEqual(a._under(x + w / 2, y + hh / 2)["key"], h["key"])
         finally:
             time.monotonic = old
+    def test_the_prizes_flash_on_the_maps(self):
+        a, r, room = screen()
+        a.atlas.world = True
+        rules = logic.Seed()
+        rules.marks = {"EasternPalace": (0, 4), "TowerOfHera": (0x80, 2), "MiseryMire": (0x40, 1), "Kraid": (0x40, 0x10),
+                       "NorfairLowerEast": (0x80, 1)}
+        room.rules = rules
+        none = dict(pendant_bits=0, crystal_bits=0, kraid=0, phantoon=0, draygon=0, ridley=0)
+
+        def cells(turn, **have):
+            room.items = {"game": "z3", "have": dict(none, **have), "done": set(), "been": b""}
+            a.dirty = True
+            a.tick(0)
+            a.now = (turn + .5) * prizes.BEAT
+            return sorted(o[2] // prizes.SIZE for o in a.canvas.over() if o[0] == "i" and o[1] == "prizes")
+        r.map.game("z")
+        self.assertEqual(cells(0), [0, 4, 13])                          # green pendant, red crystal, Phantoon's token
+        self.assertEqual(cells(1), [10])                                # the crystal's number, 6; the others go out
+        for h in a.canvas.hits:
+            if h["key"].startswith("prize:"):
+                x, y, w, hh = a.canvas.box(h)
+                self.assertTrue(12 <= x + w / 2 <= 628 and 92 <= y + hh / 2 <= 356, h["key"])
+        next(h for h in a.canvas.hits if h["key"] == "prize:MiseryMire")["fn"]()
+        self.assertEqual(a.note_text, "Misery Mire: Red crystal, number 6")
+        self.assertEqual(cells(0, pendant_bits=4, crystal_bits=1), [13])        # those they have are gone
+        self.assertEqual(cells(0, pendant_bits=4, crystal_bits=1, phantoon=1), [])
+        r.map.game("s")
+        r.map.pick_area(1)
+        self.assertEqual((cells(0), cells(1)), ([3], [6]))              # under Kraid: a blue crystal, 2
+        r.map.pick_area(2)
+        self.assertEqual(cells(0), [12])                                # under Ridley: Kraid's token
+        self.assertEqual(cells(0, kraid=1), [])
+        rules.keysanity = True                                          # each shows once its map is found
+        self.assertEqual((cells(0), cells(0, markers=["kraid"]), cells(0, markers=["ridley"])), ([], [], [12]))
+        r.map.game("z")
+        self.assertEqual((cells(0), cells(0, maps=["EP"]), cells(0, maps=["EP", "MM"])), ([], [0], [0, 4]))
+        room.rules = None
+        self.assertEqual(cells(0), [])
+        self.assertEqual(len(prizes.PLACES) + len(prizes.ZEBES), 14)
+        self.assertLessEqual(set(prizes.PLACES), {z[3] for z in mapview.PLACES["z"]})
+
+    def test_the_prizes_pictures(self):
+        f = io.BytesIO(bytes(0x600000))
+        self.assertRaises(ValueError, prizes.pictures, f)               # nothing of the randomizer's there
+        d = bytearray(0x600000)
+        put = lambda at, b: d.__setitem__(slice(logic._at(at), logic._at(at) + len(b)), b)
+        put(prizes.LOADER, bytes.fromhex("5c000051"))
+        put(0x510000, bytes.fromhex("e0f0b0008a290faabf00105185028505bf0210518501bf0410518500"))
+        put(0x511000, bytes((0, 0x50, 0, 0x20, 0, 0x00)))
+        put(0x502000, b"\xff" * 0x300)
+        put(prizes.COLORS, struct.pack("<H", 0x7C1F) * 60)
+        w, h, px = prizes.pictures(io.BytesIO(d))
+        self.assertEqual((w, h, len(px)), (16 * 18, 18, 16 * 18 * 18 * 4))
+        self.assertEqual(px[(9 * w + 13 * 18 + 9) * 4:][:4], b"\xff\x00\xff\xff")       # a token's middle
+        self.assertEqual(px[(9 * w + 9) * 4:][:4], bytes(4))            # and an empty pendant
+
     def test_places_have_their_own_marks(self):
         a, r, room = screen(map_zoom=True, map_show=1)
         m, seen = r.map, {}
@@ -2433,8 +2612,22 @@ class Play(unittest.TestCase):
         self.assertEqual(set(got.own), set(own))
         for i, n in got.own.items():                # (its maps and compasses go without their dungeon's name)
             self.assertTrue(own[i].endswith(game.item_name(n)), (own[i], n))
-        got.own = {}
+        got.own, marks, got.marks = {}, got.marks, {}
         self.assertEqual(vars(got), vars(seeds[0]))
+        self.assertEqual(set(marks), set(logic.BOSSES))
+        words = {"PendantGreen": "Green pendant", "CrystalRed": "Red crystal",
+                 "CrystalBlue": "Blue crystal"}
+        got.marks, seen = marks, set()
+        for r, p in zip(logic.BOSSES, json.loads(worlds[0]["worldState"])["rewards"]):
+            says = prizes.waiting(got, {}, r)[0]
+            seen.add(says)
+            if p.startswith("Boss"):
+                self.assertEqual(says, p[9:] + "'s token")
+            elif p == "PendantNonGreen":
+                self.assertIn(says, ("Red pendant", "Blue pendant"))
+            else:
+                self.assertTrue(says.startswith(words[p]), (says, p))
+        self.assertEqual(len(seen), 14)             # each of them once
 
     def test_where_they_have_been_is_read(self):
         """in Zelda out of the work RAM, in Metroid out of the save"""
@@ -2753,7 +2946,7 @@ class Play(unittest.TestCase):
         a.work = lambda fn, done=None, fail=None: done(fn()) if fail and done else None
         a.backend.lease, a.backend.leased = lambda: None, lambda: None
         a.emu.start, a.have_players, real = lambda *q: None, lambda d: None, (logic.read_seed, players.make)
-        logic.read_seed, players.make, room.attach = lambda f: None, lambda p: {}, lambda *q: None
+        logic.read_seed, players.make, room.attach = lambda f: logic.Seed(), lambda p: {}, lambda *q: None
         try:
             for was, then in ((mapview.CAN, 1), (0, 0)):            # the first start, and every later one
                 a.settings["map_show"], a.game_up = was, False
@@ -2888,6 +3081,47 @@ class Slots(unittest.TestCase):
                 self.assertIn('input_%s_btn = "nul"' % k, cfg)
         finally:
             e.stop(2)
+
+
+class Border(unittest.TestCase):
+    def test_the_picture_around_the_game(self):
+        for w, h, hole in ((640, 480, (64, 16, 512, 448)), (1024, 768, (128, 48, 768, 672))):
+            self.assertEqual(border.hole(w, h), hole)
+            d = border.picture(w, h)
+            self.assertEqual(struct.unpack_from(">II", d, 16), (w, h))
+            at = d.index(b"IDAT")
+            px = zlib.decompress(d[at + 4:at + 4 + struct.unpack_from(">I", d, at - 4)[0]])
+            self.assertEqual(len(px), h * (w * 4 + 1))
+            x, y, gw, gh = hole
+            alpha = [px[v * (w * 4 + 1) + 1:][3:w * 4:4] for v in range(h)]
+            for v, row in enumerate(alpha):         # clear where the game is, and nowhere else
+                inside = y <= v < y + gh
+                self.assertEqual(row, b"\xff" * x + (b"\0" if inside else b"\xff") * gw + b"\xff" * (w - x - gw))
+        self.assertIsNone(border.hole(200, 200))
+
+    def test_the_emulator_is_told(self):
+        fake = os.path.join(os.path.dirname(HERE), "tools", "fake_retroarch.py")
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator([sys.executable, fake]), [])
+        self.assertIsNone(a.make_border())                          # not chosen
+        a.settings["integer"] = True
+        self.assertIsNone(a.make_border())                          # a panel of an unknown size: the black there was
+        a.backend.size = lambda: (640, 480)
+        made = a.make_border()
+        self.assertEqual(made[1:], (640, 480))
+        self.assertTrue(os.path.exists(made[0]) and os.path.exists(made[0][:-3] + "png"))
+        self.assertIn(os.path.basename(made[0])[:-3] + "png", open(made[0]).read())
+        self.assertEqual(a.make_border(), made)
+        rom_path = os.path.join(a.store.folder, "x.sfc")
+        with open(rom_path, "wb") as f:
+            f.write(bytes(0x8000))
+        for options, has in (({"integer": True, "border": made}, True), ({"integer": True, "border": None}, False),
+                             ({"integer": False, "border": made}, False)):
+            a.emu.start(rom_path, a.store.folder, options)
+            cfg = open(a.store.folder + "/companion.cfg").read()
+            a.emu.stop(2)
+            self.assertEqual('input_overlay = "%s"' % made[0] in cfg, has)
+            self.assertEqual('custom_viewport_width = "512"' in cfg, has)
+            self.assertIn('video_scale_integer = "%s"' % ("true" if options["integer"] and not has else "false"), cfg)
 
 
 class Null:

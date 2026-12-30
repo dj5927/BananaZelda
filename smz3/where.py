@@ -9,6 +9,7 @@ WATERFALL = (0, 247, 37)
 FLAGS = 0x7ED828, 0xA8              # Super Metroid's bosses beaten (a byte an area) and, 0x88 on, doors opened
 BRIDGE = (0, 181, 178)              # where the hobo sleeps: the right half of the grove's screen
 OVER, PICK = "Game over", "Choose where to start"
+BEGINS = ()                         # read()'s answer while the game brings them into the world, out of its menu or on their way
 _floors = {}                        # dungeon room -> [(place, floor, column, row)]
 _caves = {}                         # cave room -> [(place, its cells)]
 _parts, _cells = {}, {}
@@ -42,7 +43,7 @@ def read(ram, in_z3):
     """-> {"g": "z", "w": 0 or 1, "x", "y"} on a world's map (0..256), {"g": "z", "room", "door", "x", "y"}
     indoors (tiles of its 64x64; the door they came in by), {"g": "s", "a": area, "id": room, "x", "y"} on an area's map
     (cells); OVER or PICK on those two screens; None: no game is being
-    played; False: nothing to go by just now (a menu, a door, a text box)"""
+    played; BEGINS; False: nothing to go by just now (a menu, a door, a text box)"""
     if in_z3:
         b = ram(0x7E0010, 0x92)
         word = lambda at: b[at - 0x10] | b[at - 0x0F] << 8
@@ -68,12 +69,14 @@ def read(ram, in_z3):
             return {"g": "z", "w": area >> 6 & 1, "x": min(x / 16 + 0.5, 256), "y": min(y / 16 + 0.75, 256)}
         if module == 0x12 or b[0] == 0x1B:
             return OVER if module == 0x12 else PICK
-        return None if module < 5 and not menu else False       # (5: on the way into the game)
+        if b[0] in (6, 8):
+            return BEGINS
+        return None if module < 5 and not menu else False       # (5: they may still choose where)
     state, = struct.unpack("<H", ram(0x7E0998, 2))
     if state == 5 or 0x13 <= state <= 0x1A:             # the map with the save stations; from the death on
         return PICK if state == 5 else OVER
     if state != 8 and not 0x0C <= state <= 0x12:        # playing, or its pause screen
-        return None if state < 5 else False
+        return None if state < 5 else BEGINS if state in (6, 7, 0x1F) else False
     room, _, area, _, rx, _, ry = struct.unpack("<HH5B", ram(0x7E079B, 9))
     x, _, y = struct.unpack("<3H", ram(0x7E0AF6, 6))
     if area > 5 or x > 0x1000 or y > 0x1000:

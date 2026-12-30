@@ -43,6 +43,13 @@ Store's installed, take the port's two out of `roms/ports`.
   all is well, yellow items are on their way, orange no internet. Tap it to have that in words.
 - Super Metroid's map has the squares you have been in in pink, as the game's own map does.
 - It also shows your ship, the save, map, energy and missile stations and the four bosses; tap one for its name.
+- **Pixel-perfect picture** (Settings, Emulator) shows each of the game's pixels as an even block. The picture is
+  sharper but smaller, with a border around it.
+- A game that starts at its title screen, or that you reset, has a **Press Start** page there until you have chosen your
+  file; then it takes you to the map. Play goes right on where you left off if the game was saved as you closed it.
+- What each boss still has to give **flashes** on both maps as in the games: pendants, crystals with their numbers and
+  boss tokens. Tap one for its name; it goes once you have it. With keysanity it shows once you have found that
+  dungeon's map.
 - Each elevator to another area says where it goes, and so do the tunnels into Maridia; tap its arrow or the name to see the map there.
 - **Red stripes** and a **!** mark a Metroid room you could get stuck in with the items you have; tap the sign for what
   it takes to get out. It knows the rooms that lock or drop you, not every jump (Settings, Trap warnings).

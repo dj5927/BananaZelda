@@ -4,14 +4,15 @@ import json
 import math
 import os
 import queue
+import struct
 import threading
 import time
 import traceback
 
 from . import emu as emu_mod
 from . import (
-    battery, fanfare, game, hints, hotkeys, icons, launch, logic, mapmaker, mapview, menus, music, names, net, players, qr, rom,
-    summary, sync, title, ui, voyage, where)
+    battery, border, fanfare, game, hints, hotkeys, icons, launch, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
+    rom, summary, sync, title, ui, voyage, where)
 from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED,
                  W, ZELDA)
 
@@ -62,7 +63,9 @@ class App:
         self.news_text, self.news_until = "", 0     # and the items found, one after the other
         self.party = None                           # the one the fanfare is for, and since when
         self.dark = False                   # the player is in the Dark World, as far as the panel shows it
-        self.launch = None                  # launch.Launch: from the Play button until their place is known
+        self.launch = None                  # launch.Launch: into the world, until their place is known; launch.Quick
+        self.border = None                  # what surrounds a pixel-perfect picture
+        self.wait = None                    # launch.Wait: the game is at its title screen or its menu
         self.voyage = None                  # voyage.Voyage: the player is on the way to another world
         self.hot = None                     # what a hotkey just did: (icon, words, until when it shows)
         self.slow = self.mute = False
@@ -137,6 +140,8 @@ class App:
             return BOTH
         if isinstance(s, RoomScreen):
             if not r or not r.seed or s.page == 0 and not self.game_up:
+                return BOTH
+            if s.page == 0 and self.wait and self.wait.shown:
                 return BOTH
             if s.page == 0:
                 return METROID if s.map.view == "s" else self.hyrule
@@ -252,7 +257,8 @@ class App:
             if not to:
                 if self.voyage:
                     self.voyage.ends = self.voyage.ends or now
-            elif to in voyage.KINDS and not self.launch and self.settings["voyage"] and self.game_up and isinstance(self.screen, RoomScreen):
+            elif to in voyage.KINDS and not self.launch and not self.wait and \
+                    self.settings["voyage"] and self.game_up and isinstance(self.screen, RoomScreen):
                 self.voyage, self.dirty = voyage.Voyage(to, now), True
                 if self.worn:                       # the page stays as it was last seen, all that moved on it, too
                     still = [o for o in self.over if o[0] != "v"]
@@ -267,6 +273,10 @@ class App:
                 was = self.launch.ends
                 self.launch.step(now, s.busy, self.game_up, r, self.atlas.world)
                 self.dirty = self.dirty or was != self.launch.ends      # (the page as it is now lies beneath)
+                if was is None and self.launch.ends and self.launch.menu:
+                    self.wait = launch.Wait(now, self.emu.loads, True)
+        if self.wait:
+            self._wait(now, r)
         if self.voyage and not self.game_up:
             self.voyage, self.dirty = None, True
         elif self.voyage and r and r.where and self.voyage.there(r.where):
@@ -279,6 +289,36 @@ class App:
         ends += [self.hot[2]] if self.hot else []
         ends += [self.note_until] if self.note_text else [self.news_until] if self.news_text else []
         return max(0.0, min(ends) - now) if ends else 1.0
+
+    def _wait(self, now, r):
+        w, s = self.wait, next((s for s in self.stack if isinstance(s, RoomScreen)), None)
+        if not s or s.room is not r:
+            self.wait, self.dirty = None, True
+            return
+        covered = not self.launch or self.launch.covers(now)
+        if w.over:
+            if covered:
+                self.wait, self.dirty = None, True
+            return
+        if covered and not w.shown:
+            w.shown = self.dirty = True
+        does = w.step(now, s.busy or self.leaving or self.anew, self.game_up, r, self.emu.loads)
+        if does == "enter" and self.screen is s:
+            self.launch, w.over = launch.Launch(now, True), True
+            self.dirty = True
+        elif does:
+            self.wait, self.dirty = None, True
+
+    def begin(self):
+        """the game starts from its title screen"""
+        now = time.monotonic()
+        self.launch, self.wait, self.dirty = launch.Quick(now), launch.Wait(now, self.emu.loads), True
+
+    def goes_on(self):
+        """whether Play leads right into the world: to the state in which the game was closed"""
+        g = self.room.g
+        return bool(self.settings["resume"] and not self.anew and not g.get("at_menu") and g.get("rom") and
+                    emu_mod.rests(self.store.game_folder(self.room.guid), g["rom"]))
 
     def held(self, now):
         """the page is not drawn anew: the tunnel to another world spreads over it"""
@@ -294,7 +334,7 @@ class App:
 
     def plain(self):
         """something can't be drawn: the game's page anew, without all that was open or on the way"""
-        self.party = self.launch = self.voyage = self.touch = self.focus = self.pressed = None
+        self.party = self.launch = self.wait = self.voyage = self.touch = self.focus = self.pressed = None
         if self.room:
             self.stack = self.stack[:1] + [RoomScreen(self, self.room)]
         self.dirty = True
@@ -631,7 +671,7 @@ class App:
         elif action == "fps":
             e.press("FPS_TOGGLE")
             if not s["top_messages"]:
-                self.did("gear", "The FPS counter needs Settings, Top screen messages", 5)
+                self.did("gear", "FPS needs Top screen messages on", 5)
         elif action == "menu":
             e.press("MENU_TOGGLE")
         elif action == "mute":
@@ -639,6 +679,10 @@ class App:
             self.mute = not self.mute
             self.did("gear", "Sound off" if self.mute else "Sound on")
         elif action == "reset":
+            for s in self.stack:
+                if isinstance(s, RoomScreen):
+                    s.go(0)
+            self.begin()
             if self.music_waits():          # (the emulator takes a pack only as it starts)
                 self.anew = True
                 self.close_game()
@@ -885,11 +929,15 @@ class App:
                     f.seek(game.CHESTS)
                     table = f.read(game.CHEST_COUNT * 3)
                     rules = logic.read_seed(f)
+                    try:
+                        self.backend.image("prizes", *prizes.pictures(f))
+                    except (ValueError, IndexError, struct.error):
+                        rules.marks = {}        # (another randomizer's: its maps stay as they were)
                 fd = self.backend.lease()
                 self.game_up = True
                 self.work(voyage.ready)
                 try:
-                    self.emu.start(path, self.store.game_folder(room.guid), dict(self.settings, anew=anew), fd)
+                    self.emu.start(path, self.store.game_folder(room.guid), dict(self.settings, anew=anew, border=self.border), fd)
                 finally:
                     self.backend.leased()
             except (emu_mod.EmuError, OSError) as e:
@@ -924,8 +972,20 @@ class App:
 
         def ready():
             path = self.build(room, lambda t: self.post(lambda: say(t)))
+            self.border = self.make_border()
             return self.with_music(room, path)
         self.work(ready, start, fail)
+
+    def make_border(self):
+        """-> what surrounds a pixel-perfect picture: (its file, the panel's size), or None for the black there is"""
+        if not self.settings["integer"] or not hasattr(self.backend, "size"):
+            return None
+        w, h = self.backend.size()
+        try:
+            return (border.make(os.path.join(self.store.folder, "borders"), w, h), w, h) if border.hole(w, h) else None
+        except (OSError, ValueError, KeyError) as e:
+            print("border:", e)
+            return None
 
     def with_music(self, room, path):
         """-> the ROM to start, with the chosen pack beside it. Whatever is wrong with the pack, the game starts."""
@@ -1014,6 +1074,9 @@ class App:
         if code and not self.leaving:
             self.alert("The game closed by itself (%d). Its log is in %s" % (
                 code, self.store.game_folder(self.room.guid) if self.room else self.store.folder))
+        elif self.room:                     # (what it goes on from next time)
+            self.room.g["at_menu"] = bool(self.wait or self.room.idles)
+            self.store.save()
         self.leaving = False
         if self.anew:
             while len(self.stack) > 1 and not isinstance(self.stack[-1], RoomScreen):
@@ -1720,6 +1783,9 @@ class RoomScreen(Screen):
         a, r = self.app, self.room
         text, color = self.status()
         self.room.watched = a.game_up
+        waits = a.wait if a.wait and a.wait.shown else None
+        if waits and not a.game_up:
+            return self.draw_wait(c, waits)
         if not a.game_up:
             self.header(c, r.name(r.world) if r.multiworld else "One-player seed", "Seed " + str(r.seed["number"]))
             c.frame(12, 60, W - 24, 78)
@@ -1773,7 +1839,7 @@ class RoomScreen(Screen):
             news = ""                               # the banner has it
         started = r.linked or not r.multiworld or not r.online
         here, m = None, self.map
-        way, room = not doing and m.wanted(), SAY
+        way, room = not doing and not waits and m.wanted(), SAY
         if way:                                     # (the button at the line's end takes some of its room)
             room = 424 - x - 34
             if m.going and not say and not news and started:
@@ -1808,6 +1874,8 @@ class RoomScreen(Screen):
         c.tool("gear", 576, TOP, 52, TALL, "gear", self.turn_gear, on=self.gear)
         if self.gear:
             return self.draw_gear(c)
+        if waits:
+            return self.draw_wait(c, waits)
         self.draw_map(c)
         if self.map.picking:
             if not self.slid and a.settings["tools"]:
@@ -1820,6 +1888,26 @@ class RoomScreen(Screen):
         else:
             c.on_top(lambda c: self.draw_tab(c, True))      # (over the map)
             self.hit_tab(c)
+
+    def draw_wait(self, c, w):
+        """until they play: what the game waits for, and the slots, which lead right into it"""
+        a, r = self.app, self.room
+        if not a.game_up:                           # the top line, as it is once the game is there
+            x = 12
+            if a.power:
+                ui.battery(c, x, TOP, *a.power)
+                x = 102
+            c.plate(x, TOP, W - 12 - x, TALL)
+            c.mid(x + 14, TOP, TALL, r.name(r.world) if r.multiworld else "One-player seed", 16, INK, 1, "l", 240)
+            c.mid(W - 26, TOP, TALL, "Seed " + str(r.seed["number"]), 14, DIM, 1, "r")
+        c.frame(12, 50, W - 24, 306)
+        c.on_top(lambda c: (w.draw(c, a.now, 50, 306, w.words(self.busy, r)), a.animate(.05)))
+        if a.game_up:
+            c.th = a.theme()
+            self.draw_tools(c, 0)
+        else:
+            c.plate(12, 362, W - 24, 60)
+            c.mid(W / 2, 362, 60, r.seed["hash"], 18, DIM, 1, "c", W - 60)
 
     def hit_tab(self, c):
         c.hit("tools", 598, 356, 42, 70, self.turn_tools)
@@ -2103,7 +2191,10 @@ class RoomScreen(Screen):
             self.busy = ""
             self.app.alert(t)
         self.busy = "Getting ready"
-        self.app.launch, self.app.dirty = launch.Launch(time.monotonic()), True
+        if self.app.goes_on():
+            self.app.launch, self.app.wait, self.app.dirty = launch.Launch(time.monotonic()), None, True
+        elif not self.app.wait:                 # (else a reset has begun it)
+            self.app.begin()
 
         def started():
             for _ in range(600):
@@ -2774,8 +2865,8 @@ class Look(Rows):
             ("Low-energy beep", onoff("energy_beep"), lambda: self.switch("energy_beep"), "Samus's alarm", METROID),
             ("Quick swap", onoff("quick_swap"), lambda: self.switch("quick_swap"),
              "L and R change items in A Link to the Past", ZELDA),
-            ("Separate spin jumps", onoff("spinjumps"), lambda: self.switch("spinjumps"),
-             "Samus sprites with their own space and screw jumps", METROID)]
+            ("Show missing Space Jump", onoff("spinjumps"), lambda: self.switch("spinjumps"),
+             "Screw Attack spins differently until you find Space Jump", METROID)]
 
     def sprite(self, title, key):
         a, names = self.app, self._lists[key]
@@ -2991,8 +3082,9 @@ class Emu(Rows):
             ("Fast forward speed", next(n for n, v in self.SPEEDS if v == s["ff_speed"]),
              lambda: self.choose("Fast forward speed", "ff_speed", self.SPEEDS), "From the next start"),
             ("Rewind", onoff("rewind"), lambda: self.switch("rewind"), "From the next start. Uses some battery"),
-            ("Go on where you left off", onoff("resume"), lambda: self.switch("resume"), "From the next start"),
-            ("Whole pixels only", onoff("integer"), lambda: self.switch("integer"), "From the next start")]
+            ("Resume where you left off", onoff("resume"), lambda: self.switch("resume"), "From the next start"),
+            ("Pixel-perfect picture", onoff("integer"), lambda: self.switch("integer"),
+             "Sharper but smaller, with a border. From the next start")]
 
 
 class Keys(Screen):
@@ -3025,7 +3117,7 @@ class Keys(Screen):
             c.row("h:%s" % k, x, y, w, 50, name, hotkeys.chord_name(a.store.hotkeys[k]), lambda: self.listen(k),
                   color=INK if a.store.hotkeys[k] else FAINT)
         self.list(c, "keys", 58, H - 100, len(hotkeys.ACTIONS), 50, draw)
-        c.text(16, H - 32, "With F held, the game doesn't see the other buttons.", 15, DIM)
+        c.text(16, H - 32, "While you hold F, buttons only work as hotkeys.", 15, DIM)
 
     def listen(self, action):
         self.waiting = action

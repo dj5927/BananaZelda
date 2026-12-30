@@ -83,6 +83,7 @@ class Room:
         self.strolled = False               # there is more of that than the disk has
         self.saved_at = 0.0
         self.menu_at = None                 # since when the game is at its own menu, or before it: nobody plays there
+        self.idles, self.entered = False, 0     # nobody plays since that menu showed; when last they went from it into the game
         self.resting = None                 # where.OVER or PICK, while the game is at that screen
         self.where = None                   # where.read()'s answer; the last one while there is none
         self.outdoors = None                # the last one on the world's map
@@ -362,7 +363,7 @@ class Room:
         self.seen = self.had = None
         self.items = self.reach = self.player = self.counted = self.mail = self.where = self.outdoors = self._side = None
         self.resting = self.crossing = self.about = self.place = self.ride = self.leapt = None
-        self.leap, self.menu_at = False, None
+        self.leap, self.menu_at, self.idles, self.entered = False, None, False, 0
         self.game_error = ""
         self.trouble_at = 0.0
         self.linked = False
@@ -515,7 +516,12 @@ class Room:
             if emu is not self.emu:
                 continue
             self.menu_at = None if p is not None else self.menu_at or end
-            if p is False:
+            if p is None:
+                self.idles = True
+            elif self.idles and (p == where.BEGINS or isinstance(p, dict)):
+                self.idles, self.entered = False, end
+                self.changed()
+            if p is False or p == where.BEGINS:
                 continue
             rests = p if isinstance(p, str) else None
             if rests != self.resting:

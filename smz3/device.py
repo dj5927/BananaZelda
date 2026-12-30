@@ -1022,6 +1022,10 @@ class Backend:
     def has_image(self, name):
         return name in self.names
 
+    def size(self):
+        """the top panel's"""
+        return self.painters[0].w, self.painters[0].h
+
     def lease(self):
         try:
             self.lease_fd = self.display.lease()

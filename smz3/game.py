@@ -146,18 +146,18 @@ def read_items(mem, checks=None, saved=False):
     # Super Metroid: live in work RAM while it plays, else its copy in the save RAM
     if in_z3 or saved:
         sm = mem.sram(0x3900, 0x34)
-        cards, tokens = struct.unpack("<HH", mem.sram(0x3970, 4))
+        cards, tokens, markers = struct.unpack("<3H", mem.sram(0x3970, 6))
         locs = mem.sram(0x20C0, 0x20)
     else:
         sm = mem.ram(0x7E09A2, 0x34)
-        cards, tokens = struct.unpack("<HH", mem.ram(0x7ED830, 4))
+        cards, tokens, markers = struct.unpack("<3H", mem.ram(0x7ED830, 6))
         locs = mem.ram(0x7ED870, 0x20)
     word = lambda at: struct.unpack_from("<H", sm, at)[0]
     have.update(_bits(word(2), _SM_ITEMS))
     have.update(_bits(word(6), _BEAMS))
     have.update(_bits(tokens, _BOSSES))
     have.update(etank=max(0, word(0x22) - 99) // 100, missile=word(0x26), super=word(0x2A), pb=word(0x2E),
-                reserve=word(0x32) // 100, cards=cards)
+                reserve=word(0x32) // 100, cards=cards, markers=[b for bit, b in _BOSSES if markers & bit])
     # A Link to the Past
     if in_z3:
         z = mem.ram(0x7EF340, 0x50)
@@ -195,6 +195,8 @@ def read_items(mem, checks=None, saved=False):
                 agahnim=int(bool(f0[0x41] & 8) or f3c0[5] >= 3), pendant_bits=b(0x74) & 7, crystal_bits=b(0x7A) & 0x7F)
     bigkeys = b(0x66) | b(0x67) << 8
     have["bigkeys"] = [d for d, bit in DUNGEONS if bigkeys >> bit & 1]
+    maps = b(0x68) | b(0x69) << 8
+    have["maps"] = [d for d, bit in DUNGEONS if maps >> bit & 1]
     done = {i for i in LOCATIONS if i < 256 and locs[i >> 3] >> (i & 7) & 1}
     done |= {i for i, c in (checks or {}).items() if _z3_done(c, f0, f3c0, f410)}
     # the quarters of each room they have been in: 8 and 4 above, 2 and 1 below

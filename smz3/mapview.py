@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from . import ending, game, icons, mapmaker, players, route, ui, where, zebes
+from . import ending, game, icons, mapmaker, players, prizes, route, ui, where, zebes
 from .mapmaker import MARKS, PLACES
 from .ui import BG, BLACK, DIM, GOLD, INK, PANEL, RAISED
 
@@ -995,6 +995,8 @@ class MapView:
                 c.image("map.z%d" % k, (0, 0, 264, 264), ox, oy, round(264 * s), round(264 * s))
                 at = lambda x, y: (ox + (x + 4) * s, oy + (y + 4) * s)
                 self._marks(c, [at(z[1], z[2]) + tuple(z[3:]) for z in PLACES["z"] if z[0] == k], big=self.zoom)
+                self._prizes(c, [at(z[1], z[2]) + (z[3], prizes.PLACES[z[3]]) for z in PLACES["z"]
+                                 if z[0] == k and z[3] in prizes.PLACES], at(260, 0)[0])
                 self._warps(c, 0, k, at)
                 if self.target and self.target[0] == k:
                     self._aim(c, *at(*self.target[1:3]), x, x + w, top)
@@ -1070,6 +1072,42 @@ class MapView:
                     c.image("icons", icons.source(name, not dead), x - r, y - r, r * 2, r * 2, True)
                     c.hit("boss:" + name, x - 15, y - 15, 30, 30, lambda name=name, dead=dead: self.app.note(
                         name.title() + (", beaten" if dead else ""), 4), near=True)
+
+        self._prizes(c, [at(x - 0.5 * (name in ("kraid", "draygon")), y - 0.5 * (name != "phantoon")) + (name.title(), region)
+                         for region, name in prizes.ZEBES.items() for boss, area, x, y in zebes.BOSSES
+                         if boss == name and area == self.area])
+
+    def _prizes(self, c, spots, right=None):
+        """what the bosses still have, flashing by their dungeons and under those of Zebes, as on the games' own maps.
+        spots: (x on the panel, y, name, region); right: where a world's map ends"""
+        app, have, size = self.app, (self.room.items or {}).get("have"), prizes.SIZE * (1 + self.zoom)
+        rows = []
+        for x, y, name, region in spots:
+            what = prizes.waiting(self.room.rules, have, region)
+            if not what:
+                continue
+            far = 9 + size // 2 + 4 * self.zoom
+            if right and region == "MiseryMire":                # (a warp is beside it)
+                y += far
+            elif right:                     # beside the dungeon's mark, on the side where the map has room
+                x += far if x + far + size // 2 <= right else -far
+            else:
+                y += (16 if self.zoom else 11) + size // 2
+            x, y = round(x), round(y)
+            if self._seen(c, x, y, size // 2):
+                rows.append((x - size // 2, y - size // 2, what[1]))
+                c.hit("prize:" + region, x - 15, y - 15, 30, 30, lambda s="%s: %s" % (name, what[0]): app.note(s, 4),
+                      near=True)
+
+        def draw(c):
+            turn = int(app.now / prizes.BEAT)
+            for x, y, cells in rows:
+                n = cells[turn % 2]
+                if n is not None:
+                    c.image("prizes", (n * prizes.SIZE, 0, prizes.SIZE, prizes.SIZE), x, y, size, size)
+            app.animate((turn + 1) * prizes.BEAT - app.now)
+        if rows:
+            c.on_top(draw)
 
     def ride(self, n, end):
         """to the map at that end of an elevator, and there to its arrow"""

@@ -410,6 +410,7 @@ class Seed:
         self.medallions = "Ether", "Quake"  # Misery Mire's and Turtle Rock's
         self.tower, self.tourian = 7, 4     # crystals for Ganon's Tower, bosses for Tourian
         self.prizes = {}                    # region -> "PendantGreen", "Pendant", "CrystalRed", "Crystal", "Token"
+        self.marks = {}                     # region -> (0 a pendant, 0x40 a crystal, 0x80 a token; its bit)
         self.keys = {}                      # location -> the key of this world's that lies there
         self.own = {}                       # location -> what lies there for this player: an item's number
 
@@ -447,6 +448,7 @@ def read_seed(f):
     s.tower, s.tourian = byte(0x30805E), byte(0xF47200, 2)
     for region, (a, b) in zip(BOSSES, _PRIZES):
         bit, kind = byte(a), byte(b)
+        s.marks[region] = kind, bit
         s.prizes[region] = "Token" if kind == 0x80 else ("CrystalRed" if bit in (1, 4) else "Crystal") \
             if kind == 0x40 else "PendantGreen" if bit == 4 else "Pendant"
     me = byte(0x80FF50, 2)

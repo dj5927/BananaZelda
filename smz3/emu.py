@@ -8,7 +8,7 @@ import subprocess
 import threading
 import time
 
-from . import game
+from . import border, game
 
 CORES = ("bananasnes", "snes9x2010")
 CORE_DIRS = ("/data/retroarch/cores", "/usr/lib/libretro")
@@ -176,6 +176,8 @@ class Emulator:
             "quit_press_twice": "false", "cheevos_enable": "false", "netplay_public_announce": "false",
             "network_cmd_enable": "false", "pause_nonactive": "false", "video_scale_integer":
                 _b(options.get("integer")), "auto_overrides_enable": "false", "auto_remaps_enable": "false"}
+        if options.get("integer") and options.get("border"):        # (its file, and the panel's size)
+            cfg.update(border.settings(*options["border"]))
         # the hotkeys are the companion's: one bound in RetroArch's own settings too would work twice
         # (fast forward switched on and off again by one press)
         cfg.update({"input_%s_%s" % (k, how): "nul" for k in RA_HOTKEYS for how in ("btn", "axis")})
@@ -448,6 +450,11 @@ class Emulator:
 
 def _b(v):
     return "true" if v else "false"
+
+
+def rests(folder, rom):
+    """whether the state is there that a game goes on from"""
+    return os.path.exists(os.path.join(folder, "states", os.path.splitext(os.path.basename(rom))[0] + ".state.auto"))
 
 
 def state_files(folder, rom):

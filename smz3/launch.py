@@ -1,9 +1,10 @@
 """From the Play button to the running game on the touch screen: the button's burst becomes a tunnel in its colours, in
 which the Metroid and the Triforce circle a core, faster with each step, until the page beneath knows where the player
-is. Then they run into one another, and it opens on the map."""
+is. Then they run into one another, and it opens on the map. That is for the way into the world itself: a game that
+starts at its title screen has a short turn of the tunnel, and a page that waits until they have chosen their file."""
 import math
 
-from . import title, ui, voyage
+from . import title, ui, voyage, where
 from .ui import BLACK, BOTH, H, W
 
 OPENS, LEAST, CRASH, ENDS = 0.5, 2.2, 0.35, 1.05    # seconds: covering all; at least until it ends; both running together; ending
@@ -17,9 +18,11 @@ MID = 212                               # the core's height
 
 
 class Launch:
-    def __init__(self, now):
+    def __init__(self, now, chosen=False):
+        """chosen: they come from the game's own menu"""
         self.began = self.last = now
         self.up = self.ends = self.placed = None    # since when the game runs; when it ends; since when their place is known
+        self.chosen, self.menu = chosen, False      # menu: it was at its menu after all
         self.turn, self.speed = 0.0, 2.4
 
     def step(self, now, busy, running, room, maps):
@@ -31,10 +34,11 @@ class Launch:
                 self.ends = now
             return
         self.up = self.up or now
-        if room.where or room.resting:
+        if room.where or room.resting and not self.chosen:
             self.placed = self.placed or now
         if self.placed and (maps or now - self.placed > MAPS) or now - self.up > MOST or \
                 not self.placed and room.menu_at is not None and now - max(room.menu_at, self.up) > MENU:
+            self.menu = not self.placed and room.menu_at is not None
             self.ends = max(now, self.began + LEAST)
 
     def covers(self, now):
@@ -138,3 +142,73 @@ class Launch:
         if half < 20:
             return
         ui.big(c, W // 2, y - 18, WORDS)
+
+
+class Quick:
+    """a turn of the tunnel, over in half a second"""
+    SHUTS, OPENS = .22, .3
+
+    def __init__(self, now):
+        self.began, self.ends = now, now + self.SHUTS + .06
+
+    def step(self, *_):
+        pass
+
+    def covers(self, now):
+        return self.began + self.SHUTS <= now < self.ends
+
+    def draw(self, c, now):
+        left = (now - self.ends) / self.OPENS
+        if left >= 1:
+            return False
+        inner = left ** 1.4 * 262 if left > 0 else 0
+        outer = min(1, (now - self.began) / self.SHUTS) ** 1.3 * 262
+        c.pixels(0, 0, W, H, voyage.ACROSS, voyage.DOWN, *voyage.picture("play", (now - self.began) * 2, inner, outer))
+        return True
+
+
+class Wait:
+    """from a start at the title screen until they go from the game's menu into the world"""
+    LOST, SILENT = 8.0, 25.0        # seconds: somebody plays, yet no menu was seen; the game says nothing
+
+    def __init__(self, now, loads, shown=False):
+        self.began, self.loads, self.shown = now, loads, shown      # shown: the page has it (once the tunnel covers it)
+        self.up, self.menu, self.over = None, False, False          # over: it goes when the next tunnel covers it
+
+    def step(self, now, busy, running, room, loads):
+        """-> None; "enter": they go into the world; "end": there is nothing to wait for"""
+        if not running:
+            self.up = None
+            return None if busy or now - self.began < .3 else "end"
+        self.up = self.up or now
+        self.menu = self.menu or room.idles
+        if room.entered > self.began or loads != self.loads and room.where and not room.idles:
+            return "enter" if loads == self.loads else "end"        # (a slot was loaded: they are right there)
+        if not self.menu and now - self.up > (self.LOST if room.where else self.SILENT):
+            return "end"
+        return None
+
+    def words(self, busy, room):
+        """-> (large, small)"""
+        if self.up is None:
+            return "Getting Ready", busy or "One moment"
+        if room.resting == where.PICK:
+            return "Almost There", "Choose where to start on the top screen"
+        return "Press Start", "Then choose your file on the top screen"
+
+    def draw(self, c, now, y, h, words):
+        """what moves on its page, in the box between y and y + h"""
+        mid, up, t = W / 2, y + round(h * .37), now - self.began
+        c.th = BOTH
+        for k in range(16):                             # what the two give off runs into the middle
+            u, side = (t * .3 + k / 16) % 1, 1 if k % 2 else -1
+            title.glow(c, mid + side * 150 * (1 - u) ** 1.2, up + math.sin(k * 2.4 + u * 5) * 26 * (1 - u),
+                       title.GOLD if side > 0 else title.LIME, .3 + .6 * u, True)
+        title.glow(c, mid, up, title.CYAN, .6 + .3 * math.sin(t * 3))
+        for side, name in ((-1, "em.s"), (1, "em.z")):
+            x, b = mid + side * 170, up + 5 * math.sin(t * 2 + side)
+            title.glow(c, x, b, title.GOLD if side > 0 else title.LIME, .6 + .2 * math.sin(t * 3 + side))
+            c.image(name, (0, 0, 22, 20), round(x - 44), round(b - 40), 88, 80)
+        large, small = words
+        ui.big(c, W // 2, y + round(h * .64), large, "g", 3)
+        c.text(W / 2, y + round(h * .88), small, 17, ui.INK, 0, "c", W - 60)
