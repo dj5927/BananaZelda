@@ -8,27 +8,23 @@ through samus.link. The game runs on the top screen; maps, items, hints and chat
 **New to Super Metroid, A Link to the Past, or both?** Many of the app's features are designed to make SMZ3 more
 approachable, such as live maps that show what you can reach, hints, and warnings for rooms you could get stuck in.
 
-![The two worlds, joined by a ribbon of light](docs/images/title.png)
+<p align="center">
+  <img src="docs/images/menu.gif" width="32%" alt="The main menu">
+  <img src="docs/images/new.gif" width="32%" alt="Making a new game">
+  <img src="docs/images/load.gif" width="32%" alt="Loading a game">
+  <img src="docs/images/tutorial.gif" width="32%" alt="The tutorial">
+  <img src="docs/images/tabs.gif" width="32%" alt="Map, items, activity, hints and players">
+  <img src="docs/images/options.gif" width="32%" alt="The options">
+  <img src="docs/images/zmap.gif" width="32%" alt="Zelda's maps and dungeons">
+  <img src="docs/images/route.gif" width="32%" alt="A route on Super Metroid's map">
+  <img src="docs/images/item.gif" width="32%" alt="An item for another player">
+  <img src="docs/images/boss.gif" width="32%" alt="A boss wakes up">
+  <img src="docs/images/glass.gif" width="32%" alt="The glass tunnel breaks">
+  <img src="docs/images/bird.gif" width="32%" alt="The flute's bird">
+</p>
 
 [Get started](#get-started) · [Features](#features) · [Add music](#add-msu-1-music-optional) · [Hotkeys](#hotkeys) ·
 [Help](#help) · [Full guide](docs/GUIDE.md) · [Credits](#credits) · [Donate](#support-the-project)
-
-## Screenshots
-
-| | |
-|---|---|
-| ![Main menu](docs/images/home.png)<br>Make a game or join a friend's | ![New game](docs/images/new.png)<br>Every option samus.link offers |
-| ![Item summary](docs/images/summary.png)<br>What is found and what is left | ![Activity](docs/images/activity.png)<br>Every find, and chat with the others |
-| ![Hints](docs/images/hints.png)<br>Who should look where next | ![Game menu](docs/images/gear.png)<br>Everything else, while you play |
-
-While you play, the game is on the top screen and the map or your items are on the touch screen:
-
-| | | | |
-|---|---|---|---|
-| ![Zelda's map](docs/images/zelda-map.png)<br>A map that follows you | ![Both worlds](docs/images/world-map.png)<br>Both worlds, with chests, dungeons and warps | ![A dungeon](docs/images/dungeon.png)<br>Dungeons, floor by floor | ![Link's items](docs/images/zelda-items.png)<br>What Link has |
-| ![A route](docs/images/metroid-route.png)<br>A route to what you want, and what it takes | ![Samus's items](docs/images/metroid-items.png)<br>What Samus has | ![The bird](docs/images/bird.png)<br>The flute's bird sweeps across the touch screen | ![The Dark World](docs/images/dark-world.png)<br>Into the Dark World |
-
-The app draws its maps and item menus on your handheld from your own games. They don't come with it.
 
 ## Get started
 
