@@ -380,6 +380,8 @@ class Painter:
         self.copy = None            # the same with something on top, but where it is stale
         self.stale = self.covered = NOWHERE
         self.swift = {}             # for _swift: (name, part, w, h) -> (surface, the part in it), and so on
+        self.hems, self.cuts, self.solid = {}, {}, NOWHERE              # for _hem, _cut, _sheet
+        self.extra = self.pins = None               # for _grow
         self.backs = {}             # backdrops at the panel's size, without alpha: quick to copy
 
     def _box(self, x, y, w, h):
@@ -429,13 +431,16 @@ class Painter:
             self.sheet = (None,) + self.sheet[1:]
         old = self.images.pop(name, None)
         if old:
+            self.hems.pop(name, None)
+            self._unpin()
             self._forget()
             for k in [k for k in self.smooth if k[0] == name]:
                 self.sdl.SDL_FreeSurface(self.smooth.pop(k))
             self.sdl.SDL_FreeSurface(old[1])
 
     def _shows(self, ops, name):
-        return any(op[0] == "i" and op[1] == name or op[0] == "s" and self._shows(op[7], name) for op in ops)
+        return any(op[0] == "i" and op[1] == name or op[0] == "s" and self._shows(op[7], name) or
+                   op[0] == "z" and (self._shows(op[8], name) or any(self._shows(p[2], name) for p in op[9])) for op in ops)
 
     def _forget(self):
         for v in self.swift.values():
@@ -686,17 +691,166 @@ class Painter:
             self.sheet = None
         if not self.sheet:
             self.sheet = None, self.sdl.SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, ARGB8888), w, h
+            self.solid = NOWHERE
         if self.sheet[0] != op[7]:
             keep = self.surface, self.dx, self.dy
             self.surface, self.dx, self.dy = self.sheet[1], -round(op[5] * self.k), -round(op[6] * self.k)
             try:
                 self.sdl.SDL_SetClipRect(self.surface, None)
                 self.sdl.SDL_FillRect(self.surface, None, 0)
-                self._draw(op[7], (0, 0, w, h), False)
+                first, pic = op[7][0] if op[7] else ("",), None
+                self.solid = self._filled(first, (0, 0, w, h))
+                if first[0] == "i" and first[1] in self.images:
+                    pic = self.images[first[1]][1]
+                    self.sdl.SDL_SetSurfaceBlendMode(pic, 0)        # (there is nothing under it: only copied)
+                try:
+                    self._draw(op[7][:1], (0, 0, w, h), False)
+                finally:
+                    if pic:
+                        self.sdl.SDL_SetSurfaceBlendMode(pic, 1)
+                self._draw(op[7][1:], (0, 0, w, h), False)
             finally:
                 self.surface, self.dx, self.dy = keep
             self.sheet = (op[7],) + self.sheet[1:]
         return self.sheet[1]
+
+    def _filled(self, op, area):
+        """the pixels an op hides all of -> (left, top, right, bottom)"""
+        if op[0] == "r" and not op[6]:
+            return _common(self._extent(op), area)
+        if op[0] != "i" or op[1] not in self.images or op[2:4] != (0, 0):
+            return NOWHERE
+        pic, part = self.images[op[1]][1].contents, self._hem(op[1])
+        if part is None or op[4:6] != (pic.w, pic.h):
+            return NOWHERE
+        r = self._extent(op)
+        ex, ey = (r[2] - r[0]) / pic.w, (r[3] - r[1]) / pic.h
+        return _common((r[0] + math.ceil(part[0] * ex) + 1, r[1] + math.ceil(part[1] * ey) + 1,
+                        r[0] + int(part[2] * ex) - 1, r[1] + int(part[3] * ey) - 1), area)
+
+    def _hem(self, name):
+        """the largest part of a picture, about its middle, that hides all: (left, top, right, bottom), or None. The
+        worlds' edges are ragged"""
+        if name not in self.hems:
+            keep, s = self.images[name]
+            w, h = s.contents.w, s.contents.h
+            alpha, best = keep.raw[3:w * h * 4:4], None
+            for n in range(0, w // 8, 2):
+                full = lambda y: alpha.count(255, y * w + n, (y + 1) * w - n) == w - 2 * n
+                a = b = h // 2
+                while a > 0 and full(a - 1):
+                    a -= 1
+                while b < h and full(b):
+                    b += 1
+                if b - a > h // 2 and (best is None or (b - a) * (w - 2 * n) > (best[2] - best[0]) * (best[3] - best[1])):
+                    best = n, a, w - n, b
+            self.hems[name] = best
+        return self.hems[name]
+
+    def _lay(self, pic, w, h, solid, x, y, clip):
+        """a picture of that size; solid: the part of it that hides all, which is only copied"""
+        s, seen = self.sdl, _common((0, 0, w, h), (clip[0] - x, clip[1] - y, clip[2] - x, clip[3] - y))
+        if seen == NOWHERE:
+            return
+        a, b, e, f = _common(solid, seen)
+        parts = ((0, a, b, e, f),) if e > a else ()
+        l, t, r, u = seen
+        for part in ((l, t, r, b), (l, f, r, u), (l, b, a, f), (e, b, r, f)) if parts else (seen,):
+            parts += (1,) + part,
+        for blend, l, t, r, u in parts:             # (no more of it than shows)
+            if r > l and u > t:
+                s.SDL_SetSurfaceBlendMode(pic, blend)
+                s.SDL_UpperBlit(pic, C.byref(Rect(l, t, r - l, u - t)), self.surface, C.byref(Rect(x + l, y + t, 0, 0)))
+        s.SDL_SetSurfaceBlendMode(pic, 1)
+
+    def _cut(self, w, h, n, color):
+        """a small box with cut corners"""
+        key = w, h, n, color
+        pic = self.cuts.get(key)
+        if not pic:
+            if len(self.cuts) > 200:
+                for old in self.cuts.values():
+                    self.sdl.SDL_FreeSurface(old)
+                self.cuts.clear()
+            pic = self.cuts[key] = self.sdl.SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, ARGB8888)
+            self.sdl.SDL_FillRect(pic, None, 0)
+            for i in range(n):
+                for y in (i, h - 1 - i):
+                    self.sdl.SDL_FillRect(pic, C.byref(Rect(n - i, y, w - 2 * (n - i), 1)), color)
+            self.sdl.SDL_FillRect(pic, C.byref(Rect(0, n, w, h - 2 * n)), color)
+        return pic
+
+    def _grow(self, op, clip):
+        """a map on its way closer or farther: its ground at that size, and the marks where they are then, as big as ever"""
+        s, scale = self.sdl, self.k
+        k, dx, dy, ground, pins = op[5:]
+        x0, y0, x1, y1 = clip
+        wide, high = x1 - x0, y1 - y0
+        for g in ground:
+            if g[0] != "i" or g[1] not in self.images:
+                continue
+            pic, (sx, sy, sw, sh) = self.images[g[1]][1], g[2:6]
+            left, top = (g[6] * k + dx) * scale + self.dx - x0, (g[7] * k + dy) * scale + self.dy - y0
+            ex, ey = g[8] * k * scale / sw, g[9] * k * scale / sh           # (pixels here for one of the picture)
+            a, b = max(0, int(-left // ex)), max(0, int(-top // ey))
+            e, f = min(sw, int((wide - left) // ex) + 1), min(sh, int((high - top) // ey) + 1)
+            if e <= a or f <= b:
+                continue
+            # whole pixels of it, to beyond the edge, and only then cut: SDL would shift all of it a little otherwise
+            x, y = round(left + a * ex), round(top + b * ey)
+            w, h = round(left + e * ex) - x, round(top + f * ey) - y
+            to, part, solid = self._spare(w, h), self._hem(g[1]), NOWHERE
+            if part:
+                solid = _common((math.ceil(left + part[0] * ex) + 1 - x, math.ceil(top + part[1] * ey) + 1 - y,
+                                 int(left + part[2] * ex) - 1 - x, int(top + part[3] * ey) - 1 - y), (0, 0, w, h))
+            s.SDL_SetSurfaceBlendMode(pic, 0)
+            s.SDL_UpperBlitScaled(pic, C.byref(Rect(sx + a, sy + b, e - a, f - b)), to, C.byref(Rect(0, 0, w, h)))
+            s.SDL_SetSurfaceBlendMode(pic, 1)
+            self._lay(to, w, h, solid, x0 + x, y0 + y, clip)
+        if self.pins is None or self.pins[0] is not pins:
+            self._unpin()
+            self.pins = pins, {}
+        have, at = self.pins[1], Rect()
+        for n, (x, y, ops) in enumerate(pins):
+            px, py = round((x * k + dx) * scale) + self.dx, round((y * k + dy) * scale) + self.dy
+            if not (x0 - 40 * scale < px < x1 + 40 * scale and y0 - 40 * scale < py < y1 + 40 * scale):
+                continue
+            pic = have.get(n)
+            if pic is None:
+                pic = have[n] = self._pin(x, y, ops)
+            at.x, at.y = px + pic[1], py + pic[2]
+            s.SDL_UpperBlit(pic[0], None, self.surface, C.byref(at))
+
+    def _spare(self, w, h):
+        """a surface at least that big"""
+        if not self.extra or self.extra[1] < w or self.extra[2] < h:
+            if self.extra:
+                self.sdl.SDL_FreeSurface(self.extra[0])
+            w, h = w + 16, h + 16
+            self.extra = self.sdl.SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, ARGB8888), w, h
+        return self.extra[0]
+
+    def _pin(self, x, y, ops):
+        """one mark -> (its picture, where that lies from the mark's place)"""
+        box = NOWHERE
+        for op in ops:
+            box = _both(box, self._extent(op))
+        w, h = max(1, box[2] - box[0]), max(1, box[3] - box[1])
+        pic = self.sdl.SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, ARGB8888)
+        keep = self.surface, self.dx, self.dy
+        px, py = round(x * self.k) + self.dx, round(y * self.k) + self.dy
+        self.surface, self.dx, self.dy = pic, self.dx - box[0], self.dy - box[1]
+        try:
+            self.sdl.SDL_FillRect(pic, None, 0)
+            self._draw(ops, (0, 0, w, h), False)
+        finally:
+            self.surface, self.dx, self.dy = keep
+        return pic, box[0] - px, box[1] - py
+
+    def _unpin(self):
+        for pic, _, _ in self.pins[1].values() if self.pins else ():
+            self.sdl.SDL_FreeSurface(pic)
+        self.pins = None
 
     def _draw(self, ops, area, fresh=True):
         """fresh: on an empty ground. -> what the ops touched"""
@@ -721,6 +875,9 @@ class Painter:
             if kind == "r":
                 r, color = self._box(*op[1:5]), 0xFF000000 | int(op[5][1:], 16)
                 n = min(round(op[6] * self.k), r.h // 2, r.w // 2)
+                if n > 0 and r.w <= 40 and r.h <= 40:       # (one of many alike)
+                    s.SDL_UpperBlit(self._cut(r.w, r.h, n, color), None, self.surface, C.byref(r))
+                    continue
                 for i in range(n):          # the cut corners
                     self._fill(r.x + n - i, r.y + i, r.w - 2 * (n - i), 1, color)
                     self._fill(r.x + n - i, r.y + r.h - 1 - i, r.w - 2 * (n - i), 1, color)
@@ -735,8 +892,10 @@ class Painter:
                     s.SDL_UpperBlit(word, None, self.surface, C.byref(at))
             elif kind == "s":
                 r = self._box(*op[1:5])
-                s.SDL_UpperBlit(self._sheet(op, round(op[3] * self.k), round(op[4] * self.k)), None, self.surface,
-                                C.byref(Rect(r.x, r.y, 0, 0)))
+                pic = self._sheet(op, r.w, r.h)
+                self._lay(pic, r.w, r.h, self.solid, r.x, r.y, clip)
+            elif kind == "z":
+                self._grow(op, clip)
             elif kind == "v":
                 pic = s.SDL_CreateRGBSurfaceWithFormatFrom(C.cast(C.c_char_p(op[7]), C.c_void_p), op[5], op[6], 32,
                                                            op[5] * 4, ARGB8888)

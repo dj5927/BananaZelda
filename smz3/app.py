@@ -100,6 +100,7 @@ class App:
         self.atlas = mapview.Atlas(self)
         backend.image("glyphs", *ui.glyph_sheet(), bottom=True)
         backend.image("veil", 1, 1, bytes((12, 15, 18, 205)), bottom=True)
+        backend.image("clear", 40, 320, b"".join(bytes.fromhex(c[1:]) * (40 * 160) for c in (ui.SHADE, ui.GHOST)))
         backend.image("alarm", 160, 120 * SHADES, b"".join(bytes((255, 16, 24, 26 + 9 * i)) * (160 * 120) for i in range(SHADES)),
                       bottom=True)
         backend.image("alarm.edge", W, 10 * SHADES, b"".join(bytes((255, 16, 24, 60 + 21 * i)) * (W * 10) for i in range(SHADES)),
@@ -626,7 +627,8 @@ class App:
 
     def _pinch(self, *at):
         """two fingers: a button under the first is not meant"""
-        self.dirty = True
+        if not at or self.two is None:
+            self.dirty = True
         if not at:
             self.two = None
             self._settle()
@@ -725,12 +727,16 @@ class App:
         cur = next((h for h in hits if h["key"] == self.focus), None)
         if not cur:
             return
-        x, y, w, h = cur["box"]
+        x, y, w, h = self.canvas.box(cur)
         best = None
         for o in hits:
-            ox, oy, ow, oh = o["box"]
+            ox, oy, ow, oh = self.canvas.box(o)
             if o is cur:
                 continue
+            if o.get("slides"):             # (only what shows of the map)
+                a, b, c, d = o["clip"]
+                if not (a <= ox + ow / 2 < a + c and b <= oy + oh / 2 < b + d):
+                    continue
             # how far that way, and how far aside (none where the two overlap)
             ahead = (ox - (x + w) if dx > 0 else x - (ox + ow)) if dx else (oy - (y + h) if dy > 0 else y - (oy + oh))
             if ahead < -8:
@@ -2410,7 +2416,8 @@ class RoomScreen(Screen):
             if m.going and not say and not news and started:
                 say = m.directions()
         if started and not say and not news:
-            here = (r.resting, "") if r.resting else names.here(r.where) if r.where else None
+            here = (r.resting, "") if r.resting else self.page == 0 and m.looked_at() or (
+                names.here(r.where) if r.where else None)
         if doing:
             say, here = doing[1], None
         lines = (say or news or (here[0] if here else text)).split("\n")
@@ -2636,18 +2643,14 @@ class RoomScreen(Screen):
         low, high = mapview.CLOSE
 
         def draw(c):
-            for grow, color in ((2, ui.SHADE), (0, ui.GHOST)):
-                box = lambda a, b, w, h: c.rect(a - grow, b - grow, w + 2 * grow, h + 2 * grow, color, 2 if grow else 0)
-                on = round(track[0] + (high - m.close) / (high - low) * track[1])
-                box(x + 18, y + 14, 16, 4)              # (none lies over another: one sees through them)
-                if grow:
-                    box(x + 24, y + 8, 4, 4), box(x + 24, y + 20, 4, 4)
-                else:
-                    box(x + 24, y + 8, 4, 6), box(x + 24, y + 18, 4, 6)
-                box(x + 18, y + 158, 16, 4)
-                box(x + 24, track[0], 4, on - 10 - track[0])
-                box(x + 24, on + 10, 4, track[0] + track[1] - on - 10)
-                box(x + 14, on - 5, 24, 10)
+            on = round(track[0] + (high - m.close) / (high - low) * track[1])
+            parts = ((18, 14, 16, 4), (24, 8, 4, 6), (24, 18, 4, 6), (18, 158, 16, 4),      # (none lies over another:
+                     (24, 34, 4, on - 10 - track[0]), (24, on + 10 - y, 4, track[0] + track[1] - on - 10),  # one sees
+                     (14, on - 5 - y, 24, 10))                                              # through them)
+            for dx, dy, top in ((-2, 0, 0), (2, 0, 0), (0, -2, 0), (0, 2, 0), (0, 0, 160)):     # (as draw_other does)
+                for a, b, w, h in parts:
+                    if h > 0:
+                        c.image("clear", (0, top, w, h), x + a + dx, y + b + dy, w, h)
         c.on_top(draw)
         c.hit("closer", x, y, 52, 30, lambda: m.set_close(m.close + .5))
         c.hit("close", x, y + 30, 52, 116, lambda: m.set_close(
@@ -2656,7 +2659,7 @@ class RoomScreen(Screen):
 
         def start():
             was = m.close
-            return lambda dx, dy: m.set_close(was - dy / track[1] * (high - low))
+            return lambda dx, dy: m.set_close(was - dy / track[1] * (high - low), True)
         c.pans.insert(n, ((x, y + 30, 52, 116), start, None))
 
     def draw_shows(self, c, touch):

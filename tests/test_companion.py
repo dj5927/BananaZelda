@@ -178,6 +178,20 @@ def screen(**settings):
     return a, r, room
 
 
+def fills(m, o, c):
+    """whether a sheet reaches over all of its window, or holds all there is of the map"""
+    size = {"z": 264 * m.close, "s": 0}.get(m.view if m.inside is None else "in", 0)
+    if m.view == "s":
+        x0, y0, x1, y1 = mapview.BOUNDS[m.area]
+        whole = o[3] >= (x1 - x0 + 2) * 24 and o[4] >= (y1 - y0 + 2) * 24
+    elif m.inside is not None:
+        b = where.floors(m.inside)[m.floor]["b"]
+        whole = o[3] >= b[2] * m.per[0] and o[4] >= b[3] * m.per[1]
+    else:
+        whole = min(o[3:5]) >= size
+    return whole or o[1] <= c[1] and o[2] <= c[2] and o[1] + o[3] >= c[1] + c[3] and o[2] + o[4] >= c[2] + c[4]
+
+
 def words(a):
     return [o[3] for o in a.canvas.ops + a.over if o[0] == "t"]
 
@@ -2549,6 +2563,132 @@ class Play(unittest.TestCase):
             for e, k, way in ((10, 0, 1), (11, 0, -1), (12, 1, -1)):
                 self.assertGreater((mid(by[e])[k] - mark[k]) * way, 17)
 
+    def test_closer_without_a_new_page(self):
+        """while two fingers or the slider are on their way only the map changes, and each place is where it will be"""
+        a, r, room = screen(map_zoom=True, map_show=1)
+        m, real, pages = r.map, a.draw, []
+        room.where = {"g": "z", "w": 0, "x": 128, "y": 128}
+        a.tick(0)
+        m.game("z")
+        m.look()
+        m.cam, m.world, m.close = [120, 130], 0, 2.
+        a.dirty = True
+        a.tick(0)
+        calm = time.monotonic()
+        while time.monotonic() - calm < .4:                 # (what is worked out meanwhile brings a page of its own)
+            calm = time.monotonic() if a.dirty else calm
+            a.tick(.01)
+        a.draw = lambda: (pages.append(1), real())
+        a.on_touch("down", 300, 220)
+        a.on_touch("two", 280, 220, 360, 220)
+        a.tick(0)
+        n = len(pages)
+        for i in range(1, 30):
+            a.on_touch("two", 280 - i * 2, 220, 360 + i * 2, 220)
+            a.tick(0)
+            z = [o for o in a.over if o[0] == "z"]
+            self.assertEqual(len(z), 1)
+            self.assertAlmostEqual(z[0][5], m.close / 2, 3)
+        self.assertEqual(len(pages), n)
+        k, dx, dy, ground, pins = z[0][5:]
+        self.assertEqual([o[1] for o in ground], ["map.z0"])
+        grown = sorted((x * k + dx, y * k + dy) for x, y, _ in pins)
+        a.on_touch("two")
+        a.tick(0)
+        self.assertEqual(len(pages), n + 1)
+        self.assertFalse([o for o in a.over if o[0] == "z"])
+        # the marks of the new page are where they had gone, but for doors that stand aside from one
+        now = [(a.canvas.box(h)[0] + a.canvas.box(h)[2] / 2, a.canvas.box(h)[1] + a.canvas.box(h)[3] / 2)
+               for h in a.canvas.hits if h["key"].startswith(("m:", "warp:", "in:"))]
+        near = sum(1 for x, y in grown if any(abs(x - p) < 2.5 and abs(y - q) < 2.5 for p, q in now))
+        self.assertGreater(len(grown), 100)
+        self.assertGreater(near, len(grown) - 12)
+        # and the player stays on their place
+        m.track()
+        a.dirty = True
+        a.tick(0)
+        m.set_close(m.close + .7, True)
+        a.draw_over()
+        self.assertEqual(m.around, (320, 224))
+
+    def test_all_of_a_world_is_drawn_once(self):
+        a, r, room = screen(map_zoom=True, map_show=1)
+        m, real, pages = r.map, a.draw, []
+        for m.close in (2., 3.5, 5.):
+            m.game("z")
+            m.follow, m.inside, m.world, m.cam = False, None, 0, [128, 128]
+            a.dirty = True
+            a.tick(0)
+            a.draw = lambda: (pages.append(1), real())
+            sheet = {id(o[7]) for o in a.over if o[0] == "s"}
+            for x, y in ((0, 0), (256, 0), (256, 256), (0, 256)):
+                m.cam, a.over_due = [x, y], 0
+                a.tick(0)
+                self.assertEqual({id(o[7]) for o in a.over if o[0] == "s"}, sheet)
+            self.assertEqual(pages, [])
+            a.draw = real
+
+    def test_the_pad_goes_by_what_shows_of_the_map(self):
+        a, r, room = screen(map_zoom=True, map_show=1)
+        m = r.map
+        for cam in ([40, 60], [128, 128], [220, 200]):
+            m.game("z")
+            m.follow, m.inside, m.world, m.cam, m.close = False, None, 0, cam, 5.
+            a.dirty = True
+            a.tick(0)
+            rnd, a.pad, a.focus = random.Random(2), True, "places"
+            for _ in range(60):
+                a._move(*rnd.choice(((0, 1), (0, 1), (1, 0), (-1, 0), (0, -1))))
+                h = next(h for h in a.canvas.hits if h["key"] == a.focus)
+                if h.get("slides"):
+                    x, y, w, hh = a.canvas.box(h)
+                    self.assertTrue(0 <= x + w / 2 < 640 and 92 <= y + hh / 2 < 428, a.focus)
+
+    def test_the_line_tells_of_the_map_that_shows(self):
+        a, r, room = screen()
+        m = r.map
+        room.where = room.outdoors = {"g": "z", "w": 0, "x": 204, "y": 84}
+        a.tick(0)
+        self.assertIn("Potion Shop Grounds", words(a))
+
+        def look(do):
+            do()
+            a.note_text, a.dirty = "", True
+            a.tick(0)
+            return words(a)
+        cave = where.find({"room": 0xE3, "x": 16, "y": 60})[0]
+        for part in (cave, where.find({"room": 0xE3, "x": 48, "y": 50})[0], "Magic Bat"):
+            w = look(lambda: m.open(part))
+            self.assertNotIn("Potion Shop Grounds", w)
+            self.assertGreaterEqual(w.count("Magic Bat's Cave"), 2)     # in the line, and over the map
+        self.assertIn("Brinstar", look(lambda: (m.game("s"), m.pick_area(1))))
+        self.assertIn("Potion Shop Grounds", look(m.track))
+
+    def test_the_cave_of_the_magic_bat(self):
+        """from its entrance through both rooms to the bat, and back"""
+        here = where.find({"room": 0xE3, "x": 16, "y": 60})[:2]
+        way = [here]
+        while way[-1][0] != "Magic Bat":
+            way.append(next(q[3][:2] for q in where.ways(where.floors(way[-1][0])[way[-1][1]])
+                            if q[2] == "door" and q[3][:2] not in way))
+        self.assertEqual(len(way), 3)
+        self.assertEqual([q[3][:2] for q in where.ways(where.floors("Magic Bat")[0])], [way[1]])
+
+    def test_the_slider_is_seen_through(self):
+        """as the sun over it: in pictures, for a plain shape hides what is under it"""
+        a, r, room = screen(map_zoom=True)
+        m = r.map
+        m.game("z")
+        for m.close in (2., 3.3, 5.):
+            a.dirty = True
+            a.tick(0)
+            ops = a.canvas.ops + a.over
+            tops = [o[3] for o in ops if o[0] == "i" and o[1] == "clear"]
+            self.assertEqual(tops, sorted(tops))                            # all of the shade first
+            self.assertEqual(tops.count(0), 4 * tops.count(160))
+            self.assertGreaterEqual(tops.count(160), 6)
+            self.assertFalse([o for o in ops if o[0] == "r" and len(o[5]) > 7])
+
     def test_the_worlds_keep_their_zoom(self):
         """whatever it is in a place, and whichever way one comes back out"""
         fairy, first = where.find({"room": 0x115, "x": 48, "y": 60}), (1, 28, 205)
@@ -2820,6 +2960,73 @@ class Play(unittest.TestCase):
         at()
         at(**hera)
         self.assertEqual((m.dusk, m.inside), (None, "Tower of Hera"))
+
+    def test_every_place_fills_the_map(self):
+        """as far as it goes, and with all of its buttons in sight"""
+        places = {where.find({"room": w[3], "x": w[4], "y": w[5]})[0] for w in where.ENTRANCES} | \
+            set(mapview.PLACES["places"])
+        for tools in (True, False):
+            a, r, room = screen(map_zoom=False, tools=tools)
+            m, high = r.map, 264 if tools else 336
+            for p in places:
+                m.open(p)
+                for m.floor in range(len(where.floors(p))):
+                    a.dirty = True
+                    a.tick(0)
+                    f = where.floors(p)[m.floor]
+                    x, w, side, t = m._fit(f, len(where.floors(p)) > 1, high, False)[:4]
+                    wide, tall = f["b"][2] * t, f["b"][3] * t
+                    self.assertTrue(wide <= w and tall <= high, (p, m.floor))
+                    self.assertTrue(wide > w - 45 or tall > high - 45, (p, m.floor, wide, tall))
+                    ways = [h for h in a.canvas.hits if h["key"].startswith("way:")]
+                    self.assertEqual(len(ways), len(where.ways(f)), (p, m.floor))
+                    for h in ways:
+                        bx, by, bw, bh = h["box"]
+                        self.assertTrue(x <= bx + 5 and bx + bw - 5 <= x + w and 92 <= by + 4 and by + bh - 4 <= 92 + high,
+                                        (p, m.floor, h["box"]))
+
+    def test_two_doors_in_a_row_are_one_shade(self):
+        """between two caves of a room he is in the wall for a while: that is no place of its own"""
+        for number, path, ends in (
+                (0x55, [(16, 40, 0), (16, 33, 1), (16, 31, 1), (24, 27, 1), (24, 20, 1), (24, 20, 0)], ("Link's Uncle",) * 2),
+                (0x108, [(24, 48, 0), (31, 48, 1), (33, 48, 1), (36, 48, 1), (40, 48, 0)], (None, "Chicken House")),
+                (0xE3, [(48, 42, 0), (48, 36, 1), (48, 30, 1), (48, 24, 1), (48, 20, 0)], (None, "Magic Bat"))):
+            a, r, room = screen()
+            m = r.map
+            m._ready = lambda key: True
+            goes, real = [], m._goes
+            m._goes = lambda *q: (goes.append(q), real(*q))
+            seen = []
+            for n, (x, y, moves) in enumerate(path):
+                room.where = dict({"g": "z", "room": number, "door": 0, "x": x, "y": y}, **{"moves": True} if moves else {})
+                for _ in range(3):
+                    if m.dusk is not None:                              # (long enough for a shade of its own)
+                        m.dusk -= .4
+                        m.came = m.came and m.came - .4
+                    a.dirty, a.over_due = m.dusk is None, 0
+                    a.tick(0)
+                    seen.append((m.inside, m.dusk is not None))
+                self.assertNotIn((number, 0, 0), [q[0] for q in seen])
+            self.assertLessEqual(len(goes), 1, number)
+            if ends[0] != ends[1]:
+                self.assertEqual(len(goes), 1, number)
+            self.assertEqual(seen[-1], (ends[1], False), number)
+            self.assertLessEqual(len({q[0] for q in seen}), 2)
+            dark = [q[1] for q in seen]                                 # dark once, in one piece, and clear at the end
+            self.assertEqual("".join("01"[d] for d in dark).strip("0").count("0"), 0, number)
+        # who only stands in a door stays on the map they came by
+        room.where = {"g": "z", "room": 0x108, "door": 0, "x": 24, "y": 48}
+        m.track()
+        m.dusk = None
+        a.dirty = True
+        a.tick(0)
+        n = len(goes)
+        first = where.find(room.where)[0]
+        room.where = dict(room.where, x=32)
+        a.dirty = True
+        a.tick(0)
+        if where.between(room.where):
+            self.assertEqual(m.me()[0][1], where.find({"room": 0x108, "x": 24, "y": 48})[0])
 
     def test_how_the_game_tells_of_a_door(self):
         ram, got, (a, r, room) = bytearray(0x20000), [], screen()
@@ -3709,8 +3916,7 @@ class Play(unittest.TestCase):
                     c, o = next(o for o in a.over if o[0] == "c"), sheet()
                     x, y = [(o[6] + o[8] / 2, o[7] + o[9] / 2) for o in a.over if o[0] == "i" and o[1][:3] == "me."][0]
                     self.assertLessEqual(max(abs(x - c[1] - c[3] / 2), abs(y - c[2] - c[4] / 2)), 1, walk)     # always
-                    self.assertTrue(o[1] <= c[1] and o[2] <= c[2] and o[1] + o[3] >= c[1] + c[3] and
-                                    o[2] + o[4] >= c[2] + c[4], (o[:7], c))         # and the map fills the window
+                    self.assertTrue(fills(m, o, c), (o[:7], c))             # and the map fills the window
                     spots.append((o[1] - o[5], o[2] - o[6]))
                 self.assertGreater(len(set(spots)), 20)
                 self.assertLess(len(base), (now[0] - start) / 2)    # it is only drawn again every few seconds
@@ -4047,8 +4253,7 @@ class Play(unittest.TestCase):
             self.assertEqual([round(v * 2) for v in m.middle], [round(max(0, min(256, 128 - d / 2)) * 2)
                                                                for d in (x - 300, y - 220)])
             c, o = next(o for o in a.over if o[0] == "c"), next(o for o in a.over if o[0] == "s")
-            self.assertTrue(o[1] <= c[1] and o[2] <= c[2] and o[1] + o[3] >= c[1] + c[3] and
-                            o[2] + o[4] >= c[2] + c[4], (i, o[:7], c))      # there is map all over the window
+            self.assertTrue(fills(m, o, c), (i, o[:7], c))      # there is map all over the window
         self.assertLess(len(whole), 15)
         a.on_touch("up", x, y)
         self.assertFalse(m.follow)
@@ -4297,7 +4502,8 @@ class Play(unittest.TestCase):
         m.track()
         a.dirty = True
         a.tick(0)
-        self.assertEqual(shown(), {"warp:1"})
+        self.assertTrue({h["key"] for h in a.canvas.hits if h["key"].startswith("warp:") and
+                         12 <= a.canvas.box(h)[0] < 628 and 92 <= a.canvas.box(h)[1] < 428} <= {"warp:1"})
         a.settings["map_zoom"], room.where = False, None
         seen = {}
         for area in range(len(mapview.AREAS)):

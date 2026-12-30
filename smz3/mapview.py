@@ -39,6 +39,9 @@ HOUSES = {"Blind's Hideout", "Sick Kid", "Kakariko Tavern", "Potion Shop", "Saha
           "C-Shaped House", "Brewery", "Library", "Link's House", "Chicken House", "Mire Shed", "Floodgate Chest"}
 JUMPS = {"z": 8, "in": 14, "s": 2.5}            # further than this at once: a door or a warp, not a walk
 CLOSE = 2, 5                # how many pixels one of a zoomed world's is: at first, and as close as it goes
+WHOLE = 2200000             # pixels of a zoomed map up to which all of it is drawn at once: then it slides without a stop
+RIM = 16                    # around a place indoors: half a button on a door, and a little
+EDGE = 40                   # around it, for the marks there
 MORE = 128                  # pixels of a zoomed map that are drawn beyond each side, for it to slide
 KEEP = 24 << 20             # bytes of pictures kept in memory
 
@@ -328,6 +331,7 @@ class MapView:
         self.follow = True
         self.cam = None                             # what is in the middle, once dragged there
         self.loads = 0                              # states loaded, when last looked at
+        self.stood_in = None                        # the number of the room that was in, indoors
         self.stood = None                           # me(), when last looked at
         self.was = None                             # the map the player was on
         self.near = False                           # the zoom in a place, all of it at first; that of the other maps is the setting's
@@ -367,6 +371,7 @@ class MapView:
         self.late, self.now, self.gap = 0.1, 0, 0.08        # how long ago the picture is of; now; the time between two
         self.at = None                              # where they are drawn
         self.drawn = None                           # what the zoomed map was drawn around: (which, x, y)
+        self.grown = None                           # while it is brought closer: Canvas.grown
         self.off = 0, 0                             # how far it has slid since, on the panel
         self.strolls = None, []                     # what is kept of an area walked, and that in rows
 
@@ -381,6 +386,8 @@ class MapView:
         if p["g"] == "s":
             return ("s", p["a"]), p["x"], p["y"]
         if "room" in p:
+            if where.between(p) and self.stood and self.stood_in == p["room"]:
+                return self.stood               # (in a door: not in the next cave yet)
             place, floor, x, y = where.find(p)
             return ("in", place, floor), x, y
         return ("z", p["w"]), p["x"], p["y"]
@@ -483,7 +490,13 @@ class MapView:
         if shuts and not loaded and self.dusk is None and self.view == "z" and self._shown() and \
                 time.monotonic() - shuts[0] < LOST and self._leaves(shuts[1]):
             self._goes(shuts[0], shuts[1] is None)  # (the game says so before they are anywhere else)
-        if self.dusk is not None and shuts and not loaded and time.monotonic() - self.dusk < LOST:
+        p = self.room.where
+        moves = p and p.get("moves") and not loaded
+        gap = p and "room" in p and not loaded and where.between(p)
+        if moves and gap and self.dusk is None and self.view == "z" and self.follow and self._shown() and \
+                self.stood and self.stood_in == p["room"]:
+            self._goes(time.monotonic(), False)     # (one shade, however many doors there are in a row)
+        if self.dusk is not None and not loaded and (shuts or moves or gap) and time.monotonic() - self.dusk < LOST:
             return False
         door = here and self.was and here != self.was and "s" not in (here[0], self.was[0]) and "in" in (here[0], self.was[0])
         stairs = here == self.was and self.follow and self.stood and me[0][0] == "in" and me[0] != self.stood[0] if here else False
@@ -504,6 +517,7 @@ class MapView:
         if self.follow:
             self._go()
         old, self.stood = self.stood, me
+        self.stood_in = p.get("room") if p else None
         on = self.going and me != old               # (the line starts where they are)
         return on or was != (self.view, self.world, self.area, self.inside, self.floor, self.dark) or \
             (old and old[0]) != (me and me[0]) or loaded
@@ -887,17 +901,36 @@ class MapView:
         spot = self.middle[0] + (x - a) / self.per[0], self.middle[1] + (y - b) / self.per[1]
 
         def move(x, y, now):
-            self.set_close(was * now / far)
+            self.set_close(was * now / far, True)
             if self.held and self.follow:
                 return
             if self.follow:
                 self.look()
+                self.app.dirty = True
             self.cam = [min(m, max(0, s - d / self.close)) for m, s, d in zip(self.limits, spot, (x - a, y - b))]
         return move
 
-    def set_close(self, k):
+    def looked_at(self):
+        """the map that shows, while it is another than the one the player is on -> as names.here() has it, or None"""
+        me = self.me()
+        if self.follow or self.picking or not self.app.atlas.world:
+            return None
+        if self.view == "s":
+            return None if me and me[0] == ("s", self.area) else (AREAS[self.area], "Zebes")
+        if self.inside is not None:
+            label = where.floors(self.inside)[self.floor]["l"]
+            return None if me and me[0] == ("in", self.inside, self.floor) else (names.title(self.inside), label)
+        if not self.zoom or me and me[0] == ("z", self.world):
+            return None                             # (both worlds show, and the player on one of them)
+        return ("Light World", "Dark World")[self.world], "Hyrule"
+
+    def set_close(self, k, going=False):
+        """going: with more to come. Then the map only grows as it is, and is drawn anew once it stays"""
         self.close = min(CLOSE[1], max(CLOSE[0], k))
-        self.app.dirty = True
+        if going and self.app.canvas.tops:
+            self.app.over_due = 0
+        else:
+            self.app.dirty = True
 
     def keep_close(self):
         k = round(self.close, 2)
@@ -940,7 +973,7 @@ class MapView:
             return
         self.box_y, self.box_h, self.around = top + h / 2, h, None
         c.pan(self.box_x, top, self.box_w, h, self._drag, self._pinch)
-        self.off = 0, 0
+        self.off, self.grown = (0, 0), None
         if self.view == "s":
             self._metroid(c, top, h)
         elif self.inside is not None:
@@ -1030,15 +1063,21 @@ class MapView:
             c.rect(x, y, a - x, high, NIGHT)
             c.rect(b, y, x + w - b, high, NIGHT)
 
-    def _map(self, c, key, own, middle, per, limits, box, paint):
+    def _map(self, c, key, own, middle, per, limits, box, paint, all_):
         """a zoomed map in its box, with the player always in the middle; or what it was dragged to, or its own middle.
-        paint(canvas, x, y) draws it around a place -> at(x, y), a place on it -> on the panel"""
+        paint(canvas, x, y) draws it around a place -> at(x, y), a place on it -> on the panel; all_: where the map lies,
+        (left, top, right, bottom)"""
         self.per, self.limits, at = (per, per), limits, []
         dragged = self.cam and not self.follow
         follows = self.held = bool(own and not dragged)
         eye = tuple(self.cam if dragged else own[1:] if own else middle)
+        size = [round((b - a) * per) + 2 * EDGE for a, b in zip(all_, all_[2:])]
+        whole = size[0] * size[1] <= WHOLE
+        close, cx, cy = self.close, box[0] + box[2] / 2, box[1] + box[3] / 2
         far = lambda p: max(abs(p[0] - self.drawn[1]), abs(p[1] - self.drawn[2])) * per
-        if not self.drawn or self.drawn[0] != key or far(eye) > self.box_w:
+        if whole:
+            self.drawn = (key, (all_[0] + all_[2]) / 2, (all_[1] + all_[3]) / 2)
+        elif not self.drawn or self.drawn[0] != key or far(eye) > self.box_w:
             self.drawn = (key,) + eye
         elif far(eye) > MORE - 24:              # drawn anew, with more of it on the side they are going to
             lead = MORE * 0.6 / per
@@ -1047,12 +1086,16 @@ class MapView:
         def slide(_):
             p = self.glide() if follows else None
             self.middle = tuple(self.cam or eye) if dragged else p[1:] if p and p[0] == own[0] else eye
-            self.off = tuple((a - b) * per for a, b in zip(self.drawn[1:], self.middle))
+            k = self.close / close if key[0] == "z" else 1
+            self.per = per * k, per * k
+            self.off = tuple((a - b) * per * k for a, b in zip(self.drawn[1:], self.middle))
             c.shift = tuple(map(round, self.off))
-            c.short = far(self.middle) > MORE - 16
+            c.short = not whole and far(self.middle) > MORE - 16
+            c.grown = None if k == 1 else (k, cx * (1 - k) + self.off[0], cy * (1 - k) + self.off[1])
+            self.grown = c.grown
         c.clip(*box)
         c.on_top(slide)
-        c.sheet(*box, MORE, lambda s: at.append(paint(s, *self.drawn[1:])))
+        c.sheet(*box, (round(cx - size[0] / 2), round(cy - size[1] / 2)) + tuple(size) if whole else MORE, lambda s: at.append(paint(s, *self.drawn[1:])))
         return at[0]
 
     def _marks(self, c, spots, sm=False, big=False):
@@ -1074,6 +1117,7 @@ class MapView:
             if not self._seen(c, x, y, 18):
                 continue
             self.marked.append((x, y, name))
+            start = len(c.ops)
             told = self.told_of(ids)
             if len(ids) > 2 and show != OPEN:       # (of many, those taken don't count)
                 told = [i for i in told if i not in self.done]
@@ -1116,6 +1160,7 @@ class MapView:
             r = 28 if big and len(secret) > 1 else 20 if len(secret) > 1 else 15
             c.hit("m:" + name, x - r, y - 15, r * 2, 30,
                   lambda n=name, i=ids, p=place: self.spot(n, i, p, sm), near=True)
+            c.pin(x, y, start)
             if self.chosen == tuple(ids):
                 at = x, y, 11
                 if len(secret) > 1:     # about both of them, and what is around those they can get
@@ -1213,9 +1258,10 @@ class MapView:
             x, y = map(round, at(x, y))
             if not self._seen(c, x, y, 15):
                 continue
-            s = ui.glyph("warp_z" if side else "warp_s")
+            s, start = ui.glyph("warp_z" if side else "warp_s"), len(c.ops)
             c.image("glyphs", s, x - 15, y - 15, 30, 30)
             c.mid(x, y - 10, 20, str(n + 1), 14, INK, 1, "c")
+            c.pin(x, y, start)
             c.hit("warp:%d" % n, x - 17, y - 17, 34, 34, lambda n=n: self.warp(n, side), near=True)
             if self.chosen == name or not side and self.going and any(
                     leg.area is None and leg.to == WARP_ROOMS[n] for leg in self.trip()[0]):
@@ -1236,7 +1282,9 @@ class MapView:
             p = self.glide() if key else me
             if self.room.resting or not p or key and p[0] != key:
                 return
-            x, y = (round(a + b) for a, b in zip(at(*p[-2:]), self.off))
+            k, dx, dy = self.grown or (1,) + tuple(self.off)
+            x, y = at(*p[-2:])
+            x, y = round(x * k + dx), round(y * k + dy)
             s = ui.glyph("ring%d" % (int(app.now * 30 + 0.5) % ui.RINGS) if app.players else
                          "me%d" % (int(app.now / 0.3) % ui.PHASES))
             self.around = x, y
@@ -1260,13 +1308,15 @@ class MapView:
                 ox, oy = round(x + w / 2 - (mx + 4) * s), round(top + h / 2 - (my + 4) * s)
                 c.image("map.z%d" % k, (0, 0, 264, 264), ox, oy, round(264 * s), round(264 * s))
                 at = lambda x, y: (ox + (x + 4) * s, oy + (y + 4) * s)
-                first = len(c.ops)
+                first, c.pins = len(c.ops), [] if self.zoom else None
                 self._marks(c, [at(z[1], z[2]) + tuple(z[3:]) for z in PLACES["z"] if z[0] == k], big=self.zoom)
                 if self.zoom:                   # (beneath the marks, though those say where they go)
-                    marks = c.ops[first:]
+                    marks, pins = c.ops[first:], c.pins
                     del c.ops[first:]
+                    c.pins = []
                     self._entrances(c, k, at, s)
                     c.ops += marks
+                    c.pins += pins
                 self._prizes(c, [at(z[1], z[2]) + (z[3], prizes.PLACES[z[3]]) for z in PLACES["z"]
                                  if z[0] == k and z[3] in prizes.PLACES], at(260, 0)[0])
                 self._warps(c, 0, k, at)
@@ -1275,7 +1325,7 @@ class MapView:
                 return at
             if self.zoom:
                 at = self._map(c, ("z", k), here and (me if walks else own), (128, 128), s, (256, 256), (x, top, w, h),
-                               paint)
+                               paint, (-4, -4, 260, 260))
             else:
                 c.clip(x, top, w, h)
                 n = len(c.hits)
@@ -1449,6 +1499,8 @@ class MapView:
         c.rect(*box, DARK)
 
         def paint(c, mx, my):
+            if self.zoom:
+                c.rect(*c.clip_box, DARK)           # (then it covers all of its place: quicker to lay down)
             ox, oy = round(320 - (mx + 0.5) * 8 * s), round(top + h / 2 - (my + 0.5) * 8 * s)
             c.image("map.s%d" % self.area, (0, 0, 512, 256), ox, oy, 512 * s, 256 * s)
             for x, y, n in self._walked():
@@ -1481,7 +1533,8 @@ class MapView:
                 self._warning(c, at, room, box, "Bring " + words)
             return at
         if self.zoom:
-            at = self._map(c, ("s", self.area), own, middle, 8 * s, (64, 32), box, paint)
+            at = self._map(c, ("s", self.area), own, middle, 8 * s, (64, 32), box, paint,
+                           (x0 - 1, y0 - 1, x1 + 1, y1 + 1))
         else:
             c.clip(*box)
             at = paint(c, *middle)
@@ -1541,10 +1594,11 @@ class MapView:
                 continue
             if far < 22:
                 a, b = (px + (22 if dx > 0 else -22), b) if abs(dx) > abs(dy) else (a, py + (22 if dy > 0 else -22))
-            key = "in:%d" % n
+            key, start = "in:%d" % n, len(c.ops)
             self._tag(c, key, a - 10, b - 10, 20, 20)
             if self.app.sheet("icons"):
                 c.image("icons", icons.source("pit" if e in HOLES else "door", True), a - 8, b - 8, 16, 16)
+            c.pin(a, b, start)
             c.hit(key, a - 15, b - 15, 30, 30, lambda to=to, door=(world, wx, wy): self.go_way(
                 "in", to, door), near=True)
 
@@ -1579,7 +1633,9 @@ class MapView:
         x = max(4, self.box_x) + 52 if bar else self.box_x
         w = self.box_x + self.box_w - x
         fit = min((w - 8) / f["b"][2], (h - 8) / f["b"][3])
-        side = math.floor(64 * (max(6, fit * 1.6) if zoom else min(fit, 8)))
+        # a small place fills the box too, but for a rim that the buttons on its doors need
+        fill = max(min(fit, 8), min((w - 2 * RIM) / f["b"][2], (h - 2 * RIM) / f["b"][3]))
+        side = math.floor(64 * (max(6, fit * 1.6) if zoom else fill))
         size = next((n for n in reversed(mapmaker.SIZES) if n >= side), mapmaker.SIZES[0])
         return x, w, side, side / 64, size, where.cells(f) if "c" in f else None
 
@@ -1617,7 +1673,7 @@ class MapView:
             return at
         if self.zoom:
             at = self._map(c, ("in", self.inside, self.floor), own, middle, t, (bx + bw, by + bh),
-                           (x, top, w, h), paint)
+                           (x, top, w, h), paint, (bx, by, bx + bw, by + bh))
         else:
             c.clip(x, top, w, h)
             at = paint(c, *middle)

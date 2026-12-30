@@ -43,7 +43,7 @@ def beside(r, rooms):
             continue
         for a, b, back in rooms[n][2]:      # (its other side: the same way across, and near the wall between)
             if back == d ^ 1 and (abs(a - x) if d < 2 else abs(b - y)) < 3 and (
-                    (b > 50, b < 12, a > 50, a < 12)[d] if outer else abs(a - x) + abs(b - y) < 16):
+                    (b > 50, b < 12, a > 50, a < 12)[d] if outer else abs(a - x) + abs(b - y) < 20):   # (16 in the Magic Bat's cave)
                 out.append((x + 2., y + 1.5, n, a + 2., b + 1.5))
     return out
 

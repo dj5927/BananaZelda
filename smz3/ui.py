@@ -143,6 +143,8 @@ class Canvas:
     ("u",) unclip, ("g", x, y, w, h, top colour, bottom colour, notch),
     ("i", image, sx, sy, sw, sh, x, y, w, h, 1 to smooth it; 2: also between two pixels, where it drifts),
     ("v", x, y, w, h, across, down, pixels, whether they hide all) pixels made for this moment: blue green red alpha,
+    ("z", x, y, w, h, k, dx, dy, ground, pins) a sheet's map in a window while it is brought closer: a place at a, b on
+    the sheet is at a * k + dx, b * k + dy; the ground grows, the pins, (a, b, ops) each, only move
     ("s", x, y, w, h, x0, y0, ops) a sheet: ops for a box at x0, y0, drawn once and laid down at x, y
     hits: what a touch or the d-pad can reach"""
     def __init__(self, focus=None, pressed=None):
@@ -151,6 +153,8 @@ class Canvas:
         self.tops = []              # what moves on top of it all: (clip, theme, fn(canvas), whether it goes by shift)
         self.shift = 0, 0           # how far the sheet has slid
         self.short = False          # whether that is further than it reaches
+        self.grown = None           # while its map is brought closer: (how much, dx, dy), from where a place was on it
+        self.pins = None            # what keeps its size then: [(x, y, its ops)]; the first op is the ground
         self.clip_box = None
         self.th = BOTH
 
@@ -279,13 +283,15 @@ class Canvas:
 
     def sheet(self, x, y, w, h, more, draw):
         """a picture that slides behind a window. draw(canvas) makes it once, larger by more on each side; from then on
-        only self.shift changes, and what is touched or drawn on top of it goes along"""
+        only self.shift changes, and what is touched or drawn on top of it goes along. more: or the box itself"""
         c = Canvas(None, self.pressed)
         c.th, window = self.th, (x, y, w, h)
-        c.clip_box = box = x - more, y - more, w + 2 * more, h + 2 * more
+        c.clip_box = box = more if isinstance(more, tuple) else (x - more, y - more, w + 2 * more, h + 2 * more)
         draw(c)
         ops = tuple(c.ops)
+        pins = tuple(c.pins or ())
         self.tops.append((window, self.th, lambda o: o.ops.append(
+            ("z",) + window + self.grown + (ops[:1], pins) if self.grown else
             ("s", box[0] + self.shift[0], box[1] + self.shift[1]) + box[2:] + box[:2] + (ops,)), False))
         self.tops += [(window, th, fn, True) for _, th, fn, _ in c.tops]
         self.hits += [dict(h, clip=window, slides=True) for h in c.hits]
@@ -305,12 +311,32 @@ class Canvas:
                 part = Canvas()
                 part.th = c.th
                 fn(part)
-                c.ops += moved(part.ops, *self.shift)
+                c.ops += self._spread(part.ops) if self.grown else moved(part.ops, *self.shift)
             else:
                 fn(c)
             if clip:
                 c.unclip()
         return c.ops
+
+    def _spread(self, ops):
+        """what moves on a map that is brought closer: each picture keeps its size, and so do boxes, as one"""
+        k, dx, dy = self.grown
+        out, boxes = [], [op for op in ops if op[0] == "r"]
+        for op in ops:
+            if op[0] == "i":
+                x, y, w, h = op[6:10]
+                x, y = x + w / 2, y + h / 2
+                out += moved([op], round(x * k + dx - x), round(y * k + dy - y))
+        if boxes:
+            x = (min(o[1] for o in boxes) + max(o[1] + o[3] for o in boxes)) / 2
+            y = (min(o[2] for o in boxes) + max(o[2] + o[4] for o in boxes)) / 2
+            out += moved(boxes, round(x * k + dx - x), round(y * k + dy - y))
+        return out
+
+    def pin(self, x, y, start):
+        """the ops since start are one mark at that place"""
+        if self.pins is not None and len(self.ops) > start:
+            self.pins.append((x, y, tuple(self.ops[start:])))
 
     def unclip(self):
         self.clip_box = None

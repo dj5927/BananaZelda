@@ -19,6 +19,7 @@ _floors = {}                        # dungeon room -> [(place, floor, column, ro
 _caves = {}                         # cave room -> [(place, its cells)]
 _parts, _cells = {}, {}
 
+SCROLLS = 1, 2, 8, 0x10             # what the game does indoors as the picture moves on to the next part of a place
 CIRCLE, WIDE, STEP = (0x7E067C, 1), 126, 7   # it closes as Link goes through a door: from WIDE to 0, by STEP each picture
 ASKS = (0x7E0010, 0x92), (0x7E010C, 3), (0x7E0998, 2), (0x7E079B, 9), (0x7E0AF6, 6)        # all that read() reads
 MORE = (0x7EF3CA, 1), (0x7E0E18, 1), (0x7E078D, 2), bosses.ENEMY, bosses.BEATEN, bosses.SPRITES, \
@@ -106,7 +107,10 @@ def read(ram, in_z3):
             if not menu and on_way(b):      # (through a door, over stairs or down a hole)
                 return False
             door = ram(0x7E010C, 3)[2]
-            return {"g": "z", "room": room, "door": door, "x": (x & 511) / 8 + 1, "y": (y & 511) / 8 + 1.5}
+            at = {"g": "z", "room": room, "door": door, "x": (x & 511) / 8 + 1, "y": (y & 511) / 8 + 1.5}
+            if not menu and b[1] in SCROLLS:
+                at["moves"] = True          # (the game walks him through a door, or up a few steps)
+            return at
         if module in (0x09, 0x0B) and not b[0x0B]:
             area = b[0x7A]
             if area > 0x82:             # what lies over an area is being loaded, as the flute's bird comes down
@@ -223,6 +227,13 @@ def find(pos):
             return name, 0, x, y
     a = min(p) if p else (0, 0)
     return (r, a[0], a[1]), 0, x, y
+
+
+def between(pos):
+    """whether that is in no cave of its room: in the wall, on the way through a door from one to the next"""
+    if not _floors:
+        _index()
+    return pos["room"] not in _floors and not part(pos["room"], int(pos["x"]), int(pos["y"]))
 
 
 def ways(floor):
