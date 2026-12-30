@@ -43,18 +43,18 @@ with zipfile.ZipFile(os.path.join(OUT, asset), "w", zipfile.ZIP_DEFLATED) as z:
 
 entry = {
     "id": ID, "name": "BananaSMZ3", "tile": "BananaSMZ3", "kind": "app", "developer": a.name, "genre": "Randomizer",
-    "players": "1+", "releasedate": today.strftime("%Y%m%dT000000"), "accent": "#7a4bd0",
+    "players": "1-16", "releasedate": today.strftime("%Y%m%dT000000"), "accent": "#7a4bd0",
     "summary": "[Community] Two worlds. One quest. Super Metroid and A Link to the Past, shuffled into one adventure.",
     "description": (
-        "[Community] For single player and online multiplayer through samus.link.\n\n"
+        "[Community] Supports single player and online multiworld games for up to 16 players through samus.link.\n\n"
         "Two legends. One adventure. Zebes and Hyrule have collided, and everything you need is scattered across "
         "both. The Master Sword may lie deep in Norfair. The Morph Ball may wait in a chest in the Dark World. Step through a "
         "door on one world, come out on the other, and hunt down Ganon and Mother Brain.\n\n"
-        "Play solo, or online with friends in a samus.link multiworld: their fate is hidden in your world, and yours in theirs. Forge a "
+        "Play solo, or online with up to 15 friends in a samus.link multiworld: their fate is hidden in your world, and yours in theirs. Forge a "
         "seed with samus.link's options, or join one with a code. No computer needed: your handheld builds the game from "
         "your own two ROMs and launches you straight in.\n\n"
         "The game rules the top screen. Below lies your war room: living maps that follow your every step and show what you "
-        "can reach, an item tracker, hints, messages and finds as they happen, save states, rewind, fast forward, shaders, "
+        "can reach, a tutorial, an item tracker, hints, messages and finds as they happen, save states, rewind, fast forward, shaders, "
         "MSU-1 music packs and hotkeys you can change.\n\n"
         "Before you set out: no games are included. Put your own Super Metroid (Japan, USA) and Zelda no Densetsu: Kamigami "
         "no Triforce (Japan, 1.0) in roms/snes on the card. Making, joining and sharing seeds needs Wi-Fi. Games, saves and "

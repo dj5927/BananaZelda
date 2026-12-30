@@ -2,9 +2,9 @@
 
 **Super Metroid and A Link to the Past, shuffled into one adventure, on your Anbernic RG DS.**
 
-Play the [SMZ3](https://samus.link) randomizer in **single player** or **online multiplayer through samus.link**. The game
-runs on the top screen; maps, items, hints and chat are on the touch screen below. No computer is needed to make, join or
-play a game.
+Play the [SMZ3](https://samus.link) randomizer in **single player**, or in **online multiworld games for up to 16 players**
+through samus.link. The game runs on the top screen; maps, items, hints and chat are on the touch screen below. No computer
+is needed to make, join or play a game.
 
 ![The two worlds, joined by a ribbon of light](docs/images/title.png)
 
@@ -61,13 +61,14 @@ The Store keeps all of Banana OS's apps and gains BananaSMZ3, with its updates.
 1. Install **BananaSMZ3** from the Store and open it from the Apps shelf.
 2. The title screen looks for your two games. Both should say **Ready**.
 3. Choose one:
-   - **New game:** pick single player or multiworld and your options.
+   - **New game:** pick single player, or multiworld for 2 to 16 players, and your options.
    - **Join a game:** type the code from the end of a friend's samus.link address.
 4. Press **Play**. The app builds your game and starts it. The next time, it starts without Wi-Fi too.
 
 In a multiworld, friends scan the QR code on the top screen to join, with BananaSMZ3 or in a browser at samus.link.
 
-The first time, the maps take a few minutes to draw. You can play meanwhile.
+The first time, the maps take a few minutes to draw. You can play meanwhile. New to the app? Tap **Tutorial** on the touch
+screen while the game is at its title screen.
 
 ## Add MSU-1 music (optional)
 
@@ -84,10 +85,11 @@ You can use one pack for both games, or a different one for each. It needs a see
 ## Features
 
 **Play**
-- Single player, and online multiworld with others on samus.link, in the app or in a browser
+- Single player, and online multiworld for up to 16 players on samus.link, in the app or in a browser
 - Every samus.link seed option, on the handheld
 - Items sent and received while you play, safe with save states and rewind
 - Chat, a log of every find, and who is connected
+- Race seeds, by racetime.gg's rules
 - A history of your games, and a summary when you finish one
 
 **Maps**
@@ -98,6 +100,7 @@ You can use one pack for both games, or a different one for each. It needs a see
 - An eye that shows which item lies where, if you want to know
 
 **Help along the way**
+- A tutorial of the touch screen
 - Item trackers for both games, and counts by area
 - Hints that say who should look where next, without saying what is there
 - The full spoiler log, hidden until you ask for it (race seeds stay locked)
@@ -132,6 +135,7 @@ F is the function button. Change any of them under **Settings > Hotkeys**.
 | F + Down | Next page | | |
 
 Press F first, then the other button. Buttons already held for the game don't count, and only one hotkey works at a time.
+The FPS counter needs **Settings > Top screen messages** on.
 
 ## Help
 

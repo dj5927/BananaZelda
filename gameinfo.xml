@@ -3,7 +3,7 @@
 	<game>
 		<path>./BananaSMZ3.sh</path>
 		<name>BananaSMZ3</name>
-		<desc>SMZ3 multiworld through samus.link: make or join a seed, play it on the top screen, and keep the tracker, activity, spoiler log and controls on the bottom one.</desc>
+		<desc>Super Metroid and A Link to the Past, shuffled into one adventure. Supports single player and online multiworld games for up to 16 players through samus.link. The game runs on the top screen, with maps, items, hints and controls on the touch screen.</desc>
 		<image>./bananasmz3/icon.png</image>
 		<genre>Randomizer</genre>
 	</game>

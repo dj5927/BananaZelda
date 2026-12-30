@@ -6,7 +6,7 @@ Everything the app does, part by part. New here? Start with the [README](../READ
 
 - The little Link and Samus on the **title screen** look as in the game you played last, with your chosen sprites. Before
   your first game they are the originals.
-- **New game** has every option samus.link offers, and the players' names. **Join with a code** takes the 22
+- **New game** has every option samus.link offers, for one player or a multiworld of 2 to 16, and the players' names. **Join with a code** takes the 22
   characters at the end of a samus.link/multiworld address.
 - The top screen shows a QR code for the others. They can use BananaSMZ3 or the website.
 - **Play** fetches your patch, builds the ROM from your two games and starts it. Later starts work offline.
@@ -130,6 +130,7 @@ Hotkeys, all changeable under Hotkeys (F is the function button):
 | F + Down | Next page | | |
 
 Press F first, then the other button. Buttons already held for the game don't count, and only one hotkey works at a time.
+The FPS counter needs **Settings > Top screen messages** on.
 
 Save states and rewind are safe in a multiworld: BananaSMZ3 compares what the game says it received with what the
 session says it is owed, and delivers the difference. Don't play the same seat from the website at the same time.
