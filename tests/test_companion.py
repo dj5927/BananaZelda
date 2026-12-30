@@ -864,6 +864,75 @@ class TitleScreen(unittest.TestCase):
         a.have_little(rest)
         self.assertEqual((a.little, a.settled), ({"t.link", "t.samus"}, True))
 
+    def test_every_start_looks_for_the_games_itself(self):
+        class Sums:                                     # two files that pass for the games
+            sm, z3 = b"s" * rom.SM_SIZE, b"z" * rom.Z3_SIZE
+        real = rom.SM_MD5, rom.Z3_MD5
+        rom.SM_MD5, rom.Z3_MD5 = (hashlib.md5(d).hexdigest() for d in (Sums.sm, Sums.z3))
+        roms, keep = tempfile.mkdtemp(), tempfile.mkdtemp()
+        put = lambda name, d: open(os.path.join(roms, name), "wb").write(d)
+
+        def start():
+            a = app.App(store.Store(keep), Null(), emu.Emulator(), [roms])
+            a.atlas.start = lambda: None
+            self.assertEqual((len(a.missing()), a.lacking()), (2, []))  # nothing is taken for granted
+            a.draw()
+            self.assertFalse({"new", "join"} & {h["key"] for h in a.canvas.hits})
+            self.assertIn("Active Games", words(a))                     # (and nothing said to be gone yet)
+            return a
+
+        def wait(a):
+            end = time.monotonic() + 20
+            while (a.finding or not a.settled) and time.monotonic() < end:
+                a.tick(.01)
+            a.draw()
+            return {h["key"] for h in a.canvas.hits}
+        try:
+            put("a.sfc", Sums.sm), put("b.smc", Sums.z3)
+            a = start()
+            self.assertLessEqual({"new", "join", "home:0"}, wait(a))
+            self.assertEqual(sorted(store.Store(keep).known), ["sm", "z3"])
+            os.remove(os.path.join(roms, "b.smc"))                      # gone before the next start
+            a = start()
+            keys = wait(a)
+            self.assertEqual(a.lacking(), ["A Link to the Past"])
+            self.assertFalse({"new", "join", "home:0", "home:1"} & keys)
+            self.assertLessEqual({"again", "settings", "credits", "exit"}, keys)
+            self.assertIn("Zelda no Densetsu: Kamigami no Triforce", words(a))
+            self.assertIn("roms/snes", " ".join(words(a)))
+            a.title.checks[1].since = a.title.checks[1].over = None
+            for t in (0, 9):
+                a.title.checks[1].step(100 + t, a.missing(), a.finding)
+            self.assertFalse(a.title.checks[1].good)
+            put("c.sfc", Sums.z3)                                       # and there again
+            tap(a, "again")
+            self.assertLessEqual({"new", "join", "home:0"}, wait(a))
+            os.remove(os.path.join(roms, "c.sfc"))                      # taken away while the app runs: a build notices
+            a.store.games["f" * 32] = {}
+            room = sync.Room(a.store, "f" * 32)
+            room.seed, room.patch = {"version": "11.3.2", "number": 1, "hash": "x"}, lambda: b"p"
+            with self.assertRaisesRegex(rom.RomError, "moved or changed"):
+                a.build(room, lambda text: None)
+            wait(a)
+            a.tick(0)
+            wait(a)
+            self.assertEqual(a.lacking(), ["A Link to the Past"])
+        finally:
+            rom.SM_MD5, rom.Z3_MD5 = real
+
+    def test_no_dot_in_a_world_without_its_game(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        for at, p in enumerate(title.TOUR):
+            c = ui.Canvas()
+            a.title.traveller(c, (at + .1) / 30, (0, lambda y: 0, 0), p[2] == 1)
+            if p[2] != 1:
+                self.assertEqual(c.ops, [])
+        a.title.out, a.title.last = 0, a.title.born + 3                 # his picture comes while he'd be under way
+        a.title.came({"t.samus"})
+        self.assertEqual(a.title.out, 0)
+        a.title.came({"t.link"})
+        self.assertIsNone(a.title.out)                                  # he comes out of the house
+
     def test_a_little_link_and_samus(self):
         self.assertEqual(players.little(None, None), {})
         self.assertEqual(players.little(bytes(0x300000), bytes(0x8000)), {})    # (not what it should be)
@@ -3737,7 +3806,7 @@ class Soak(unittest.TestCase):
             setattr(net, k, flaky(f))
         blank = {"sm": bytes(rom.SM_SIZE), "z3": bytes(rom.Z3_SIZE)}
         old = rom.find_games, rom.read_game
-        rom.find_games = lambda *a: {"sm": ["sm"], "z3": ["z3"]}
+        rom.find_games = lambda *a, **_: {"sm": ["sm"], "z3": ["z3"]}
         rom.read_game = lambda k: (k, blank[k])
         emu.shaders = lambda: [("None", ""), ("LCD", "/lcd"), ("CRT", "/crt")]
         d = tempfile.mkdtemp()

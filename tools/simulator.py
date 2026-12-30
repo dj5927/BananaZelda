@@ -134,7 +134,7 @@ def main():
     p.add_argument("--blank", action="store_true")
     a = p.parse_args()
     if a.blank:         # stand-ins for the two games: nothing in them, enough for the toy game
-        rom.find_games = lambda *_: {"sm": ["", None], "z3": ["", None]}
+        rom.find_games = lambda *_, **__: {"sm": ["", None], "z3": ["", None]}
         blank = {"sm": bytes(rom.SM_SIZE), "z3": bytes(rom.Z3_SIZE)}
         order = []
 

@@ -328,7 +328,7 @@ class Canvas:
 
     def button(self, key, x, y, w, h, label, fn=None, hold=None, kind="plain", sub="", on=False, off=False, size=17,
                menu=False, emblem=None):
-        """menu: in the menu's letters; emblem: a picture at its left; kind: plain, main (the one
+        """menu: in the menu's letters; emblem: a picture at its left, a dark one while it is off; kind: plain, main (the one
         thing to do here, in gold), second (in the game's own color), danger; on: a switch that is on; off: can't be used now"""
         fill, ink = {"plain": (None, INK), "main": (("#FFE48A", "#DB9A22"), BLACK), "second": ((self.th.lit, self.th.edge), BLACK), "danger": (None, RED)}[kind]
         edge, main = None, kind in ("main", "second") and not off and not on and self.pressed != key
@@ -345,7 +345,8 @@ class Canvas:
                 self.rect(x + i, y + i, w - 2 * i, h - 2 * i, color, max(1, 6 - i))
         mid, room = x + w / 2, w - 12
         if emblem:
-            self.image(emblem, (0, 0, 22, 20), x + 14, y + (h - 40) // 2, 44, 40)
+            pic = ("t.em", (22 * (emblem == "em.z"), 0, 22, 20)) if off else (emblem, (0, 0, 22, 20))
+            self.image(*pic, x + 14, y + (h - 40) // 2, 44, 40)
             mid, room = mid + 26, room - 56
         tall = 18 if menu else size * LINE_H
         top = y + (h - tall - (14 * LINE_H + 3 if sub else 0)) / 2
@@ -354,7 +355,7 @@ class Canvas:
         else:
             self.text(mid, top, label, size, ink, 1, "c", room)
         if sub:
-            self.text(mid, top + tall + 3, sub, 14, ink if ink == BLACK else DIM, 0, "c", room)
+            self.text(mid, top + tall + 3, sub, 14, ink if ink == BLACK or off else DIM, 0, "c", room)
         if not off:
             self.hit(key, x, y, w, h, fn, hold)
             if not main:

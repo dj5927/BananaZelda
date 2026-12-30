@@ -8,6 +8,8 @@ import struct
 import threading
 import time
 import traceback
+import zipfile
+import zlib
 
 from . import emu as emu_mod
 from . import (
@@ -96,6 +98,7 @@ class App:
         self.sketching = False              # they are being made: all else is slower meanwhile
         self.little = set()                 # the title's little Link and Samus, out of the games that are there
         self.settled = False                # whether no more of them are to come
+        self.looked = False                 # whether a look for the two games has ended since the start
         self.stack = [Home(self)]
         self.title = title.Title(self)
         self.above, self.above_due, self.above_cost = None, None, 0.02      # the top screen, when it moves again
@@ -729,23 +732,30 @@ class App:
     def find_roms(self, again=False):
         if self.finding:
             return
-        self.finding = True
+        self.finding, was = True, self.store.roms
+
+        def some(found):
+            self.store.roms = dict(self.store.roms, **found)
 
         def done(found):
-            self.finding = False
-            if found != self.store.roms:
-                self.store.roms = found
+            self.finding, self.looked, self.store.roms = False, True, found
+            if found != was:
                 self.sheets.discard("icons")    # (drawn again with Super Metroid's own)
+            if found != self.store.known:
+                self.store.known = found
                 self.store.save()
+            self.little -= {t for k, t in (("sm", "t.samus"), ("z3", "t.link")) if k not in found}
             self.atlas.start()
             self.work(self.draw_little, self.have_little, lambda text: self.have_little({}))    # (else a dot will do)
             if again and len(found) == 2:
                 self.toast("Both games found", GREEN)
+            elif again:
+                self.alert("Still not found: " + " and ".join(self.missing()))
 
         def fail(text):
-            self.finding, self.settled = False, True
+            self.finding, self.looked, self.settled = False, True, True
             self.alert(text)
-        self.work(lambda: rom.find_games(self.folders, self.store.roms), done, fail)
+        self.work(lambda: rom.find_games(self.folders, self.store.known, tell=lambda f: self.post(lambda: some(f))), done, fail)
 
     def draw_little(self):
         self.sketching = True
@@ -762,10 +772,16 @@ class App:
     def show_little(self, d):
         for name, p in d.items():
             self.backend.image(name, *p)
+        self.title.came(set(d) - self.little)
         self.little |= set(d)
 
     def missing(self):
+        """the games that nobody has seen since the start: also those that are still looked for"""
         return [n for k, n in (("sm", "Super Metroid"), ("z3", "A Link to the Past")) if k not in self.store.roms]
+
+    def lacking(self):
+        """those that aren't there, as far as a finished look can say"""
+        return self.missing() if self.looked else []
 
     # -- samus.link's sprites --------------------------------------------
 
@@ -916,9 +932,13 @@ class App:
         say("Reading your games")
         games = {}
         for k in ("sm", "z3"):
-            which, games[k] = rom.read_game(*self.store.roms[k])
+            try:
+                which, games[k] = rom.read_game(*self.store.roms[k])
+            except (OSError, KeyError, zipfile.BadZipFile, zlib.error):
+                which = None                    # (taken away since)
+                self.post(self.find_roms)
             if which != k:
-                raise rom.RomError("Your copy of %s has moved or changed: look for it again in Settings" %
+                raise rom.RomError("Your copy of %s has moved or changed" %
                                    {"sm": "Super Metroid", "z3": "A Link to the Past"}[k])
         say("Building the game")
         with open(os.path.join(ui.HERE, "data", base), "rb") as f:
@@ -1205,13 +1225,53 @@ class Home(Screen):
                     "Missing a source game" if miss else "Both games found", ORANGE if miss else GREEN)
         left = lambda *b, **k: self.half(c, METROID, 12, *b, **k)
         right = lambda *b, **k: self.half(c, ZELDA, 323, *b, **k)
-        left("new", 60, 76, "New game", lambda: a.enter(METROID, NewGame(a)), sub="Make a seed", emblem="em.s")
-        right("join", 60, 76, "Join a game", self.join, sub="With a friend's code", emblem="em.z")
+        needs = "Needs both games" if a.lacking() else "One moment"
+        left("new", 60, 76, "New game", lambda: a.enter(METROID, NewGame(a)), sub=needs if miss else "Make a seed",
+             emblem="em.s", off=bool(miss))
+        right("join", 60, 76, "Join a game", self.join, sub=needs if miss else "With a friend's code", emblem="em.z",
+              off=bool(miss))
+        c.frame(12, 144, W - 24, 268)
+        if a.lacking():
+            self.draw_needed(c, a.lacking())
+        else:
+            self.draw_games(c)
+        for theme, x, k, name, fn in ((METROID, 12, "settings", "Settings", lambda: a.enter(METROID, Settings(a))),
+                                      (BOTH, 220, "credits", "Credits", lambda: a.enter(BOTH, Credits(a))),
+                                      (ZELDA, 428, "exit", "Exit", self.leave)):
+            self.half(c, theme, x, k, 420, 52, name, fn, w=200)
+
+    def draw_needed(self, c, miss):
+        """what to do about the source games that aren't there, in place of the list of games"""
+        a = self.app
+        for i, (name, full, which) in enumerate((("Super Metroid", "Super Metroid", "Japan, USA version"),
+                                                 ("A Link to the Past", "Zelda no Densetsu: Kamigami no Triforce",
+                                                  "Japanese version 1.0, not the USA one"))):
+            here, x = name not in miss, 24 + i * 299
+            c.th = (METROID, ZELDA)[i]
+            c.plate(x, 156, 293, 92, None if here else c.th.back_low, c.th.lit if here else RED)
+            c.image(*(("em." + "sz"[i], (0, 0, 22, 20)) if here else ("t.em", (22 * i, 0, 22, 20))), x + 10, 164, 44, 40)
+            c.menu(x + 64, 166, name[2:] if i else name, c.th.tint, "l", 224)
+            c.text(x + 64, 187, "Found" if here else "Not found", 15, GREEN if here else RED, 1)
+            c.text(x + 10, 209, full, 13, INK, 1, "l", 275)
+            c.text(x + 10, 227, which, 13, DIM, 0, "l", 275)
+        c.th = BOTH
+        y = 257
+        for n, text in enumerate(("Get your own copy of %s. Only the version above works." % (
+                                      "each game" if len(miss) == 2 else "the missing game"),
+                                  "Put it in the roms/snes folder on the SD card, as .sfc, .smc or .zip. Any file name "
+                                  "works.",
+                                  "Tap Look again, or start BananaSMZ3 again.")):
+            c.text(28, y, "%d." % (n + 1), 15, GOLD, 1)
+            y = c.para(48, y, W - 84, text, 15, INK, gap=1.25) + 3
+        c.button("again", 24, 356, W - 48, 46, "Looking for your games" if a.finding else "Look again",
+                 lambda: a.find_roms(True), kind="main", off=a.finding, size=17)
+
+    def draw_games(self, c):
+        a = self.app
         every = sorted(a.store.games.items(), key=lambda g: -max(g[1].get("opened", 0), g[1].get("played", 0)))
         every = [g for g in every if g[1].get("seed")]
         games = [g for g in every if not g[1].get("gone")]
         past = [g for g in every if g[1].get("played") or g[1].get("gone")]
-        c.frame(12, 144, W - 24, 268)
         for i, name in enumerate(("Active Games", "History")):
             k, x = "home:%d" % i, 22 + i * 299
             c.chip(k, x, 152, 296, 34, name, self.history == bool(i), 15, False)
@@ -1222,16 +1282,9 @@ class Home(Screen):
         elif not games and past:
             c.para(36, 206, W - 72, "No games here. The ones you deleted are in History, with their saves.", 18)
         elif not games:
-            if miss and not a.finding:
-                y = c.para(36, 200, W - 72, "%s not found" % " and ".join(miss), 19, INK, 1)
-                c.para(36, y + 4, W - 72, "Copy your own ROMs to the card's roms/snes folder: Super Metroid "
-                       "(Japan, USA) and Zelda no Densetsu: Kamigami no Triforce (Japan, 1.0). Any file name works, "
-                       "zipped or not.", 17)
-                c.button("again", 36, 344, 200, 52, "Look again", lambda: a.find_roms(True))
-            else:
-                y = c.para(36, 200, W - 72, "No games yet", 19, INK, 1)
-                c.para(36, y + 4, W - 72, "Make a new one and share its code, or join a friend's with the code at the "
-                       "end of their samus.link address.", 17)
+            y = c.para(36, 200, W - 72, "No games yet", 19, INK, 1)
+            c.para(36, y + 4, W - 72, "Make a new one and share its code, or join a friend's with the code at the "
+                   "end of their samus.link address.", 17)
         else:
             def draw(i, x, y, w):
                 guid, g = games[i]
@@ -1243,10 +1296,6 @@ class Home(Screen):
                       s.get("hash", "") or str(s["number"]), mark=GREEN if g.get("client") or s["mode"] != "multiworld"
                       else GOLD)
             self.list(c, "home", 192, 212, len(games), 58, draw, 20, W - 40)
-        for theme, x, k, name, fn in ((METROID, 12, "settings", "Settings", lambda: a.enter(METROID, Settings(a))),
-                                      (BOTH, 220, "credits", "Credits", lambda: a.enter(BOTH, Credits(a))),
-                                      (ZELDA, 428, "exit", "Exit", self.leave)):
-            self.half(c, theme, x, k, 420, 52, name, fn, w=200)
 
     def turn(self, history):
         self.history = history
@@ -1885,8 +1934,10 @@ class RoomScreen(Screen):
             wide = W - 200 if r.g.get("end") else W - 80
             c.text(36, 72, r.seed["hash"], 20, INK, 1, "l", wide)
             c.text(36, 102, a.news_text or text, 16, color, 0, "l", wide)
-            miss = a.missing()
-            if miss:
+            miss = a.lacking()
+            if a.missing() and not miss:
+                c.button("play", 12, 148, W - 24, 100, "Looking for your games", kind="main", off=True, size=20)
+            elif miss:
                 c.frame(12, 148, W - 24, 100)
                 c.para(32, 160, W - 260, "%s not found. Copy your ROM to roms/snes." % " and ".join(miss), 17, ORANGE)
                 c.button("again", W - 212, 168, 180, 56, "Looking" if a.finding else "Look again",
@@ -2895,14 +2946,14 @@ class Settings(Rows):
 
     def rows(self):
         a = self.app
-        miss = a.missing()
+        miss = a.lacking()
         return [
             ("Your name", a.settings["name"] or "Not set", lambda: a.push(
                 Keyboard(a, "Your name", a.settings["name"], self.name)), "Filled in when you make a game"),
             ("Look and sound", "", lambda: a.push(Look(a)), "Sprites, hearts, beeps, quick swap"),
             ("Emulator", "", lambda: a.push(Emu(a)), "Shader, fast forward, rewind"),
             ("Hotkeys", "", lambda: a.push(Keys(a)), "Button combinations for states, rewind and speed"),
-            ("Source games", "Looking" if a.finding else "%d of 2" % (2 - len(miss)), lambda: a.find_roms(True),
+            ("Source games", "Looking" if a.finding else "%d of 2" % (2 - len(a.missing())), lambda: a.find_roms(True),
              "Not found: " + " and ".join(miss) if miss else "Tap to look again"),
             ("Top screen messages", "On" if a.settings["top_messages"] else "Off", lambda: self.switch("top_messages"),
              "RetroArch's own, chat and FPS over the game. From the next start"),

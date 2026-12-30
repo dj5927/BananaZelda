@@ -282,6 +282,13 @@ class Title:
         if away:
             self.traveller(c, t - self.out, (up, sway, low), False)
 
+    def came(self, names):
+        """new pictures: whoever would be in the middle of a world by now sets out again, and comes out of the door"""
+        if self.out is not None:
+            where = TOUR[int((self.last - self.born - self.out) * 30) % len(TOUR)][2]
+            if ("t.link", "", "t.samus")[where] in names:
+                self.out = None
+
     def traveller(self, c, t, moved, behind):
         """one goes from world to world, and about in each. behind: draws it if it is on the ribbon, else if it isn't"""
         at, k = divmod(t * 30, 1)
@@ -309,7 +316,7 @@ class Title:
             if until < CHANGE:                          # (as they go in: the same backwards)
                 return self.change(c, name, where, row, n, x, y, until)
             c.image(name, (n * w, row * h, w, h), x - w / 2, round((y - feet) * 4) / 4, w, h, 2)
-        else:                                           # (and in a world whose game isn't there)
+        elif where == 1:                                # (a world whose game isn't there stays empty)
             for i in range(4, -1, -1):
                 x3, y3, where3 = TOUR[int(t * 30 - i * 1.6) % len(TOUR)][:3] if i else (x, 0, where)
                 y3 = y3 - MIDDLE[where3] + by(y3, where3) if i else y - MIDDLE[where]
@@ -317,8 +324,6 @@ class Title:
                     glow(c, x3, y3, PURPLE if where == 2 or where and y3 > 215 else GOLD, 1 if not i else .75 * (1 - i / 5), i > 0)
                     if not i:
                         c.rect(round(x) - 2, round(y3) - 2, 4, 4, "#FFFFFF")
-        if where != 1 and since < .33:                  # a flash where it comes out
-            glow(c, x, y - MIDDLE[where], CYAN if where else GOLD, 1 - since * 3)
 
     @staticmethod
     def change(c, name, where, row, n, x, y, since):

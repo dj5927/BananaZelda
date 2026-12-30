@@ -48,9 +48,10 @@ def read_game(path, member=None):
         return _identify(f.read())
 
 
-def find_games(folders, known=None, progress=None):
+def find_games(folders, known=None, progress=None, tell=None):
     """Looks through folders (and theirs) for the two games by checksum.
-    -> {'sm': [path, member or None], 'z3': [...]}. known: a previous answer, tried first."""
+    -> {'sm': [path, member or None], 'z3': [...]}. known: a previous answer, tried first; tell: called with what is
+    found of it, before the long look for the rest"""
     found = {}
     for which, where in (known or {}).items():
         try:
@@ -60,6 +61,8 @@ def find_games(folders, known=None, progress=None):
             pass
     if len(found) == 2:
         return found
+    if tell and found:
+        tell(dict(found))
     names = []
     seen = set()
     for folder in folders:

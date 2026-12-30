@@ -32,12 +32,13 @@ class Store:
         self.settings.update({k: v for k, v in d.get("settings", {}).items() if k in DEFAULTS})
         self.hotkeys = {a: list(c) for a, c in hotkeys.DEFAULTS.items()}
         self.hotkeys.update({a: c for a, c in d.get("hotkeys", {}).items() if a in hotkeys.DEFAULTS})
-        self.roms = d.get("roms", {})
+        self.roms = {}                      # the two source games, once this run has seen them itself
+        self.known = d.get("roms", {})      # and where they were last: only the first place to look
         self.games = d.get("games", {})     # seed id -> what is known of it
 
     def save(self):
         with self.lock:
-            data = json.dumps({"settings": self.settings, "hotkeys": self.hotkeys, "roms": self.roms,
+            data = json.dumps({"settings": self.settings, "hotkeys": self.hotkeys, "roms": self.known,
                                "games": self.games}, indent=1)
             tmp = self.path + ".new"
             with open(tmp, "w", encoding="utf-8") as f:
