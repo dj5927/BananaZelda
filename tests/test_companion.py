@@ -1830,6 +1830,9 @@ class Play(unittest.TestCase):
         self.assertFalse(red())
         game_is[0] = b"\xff\xff"
         self.assertTrue(red())
+        game_is[0] = b"\xff\0"                             # Super Metroid again, but the game was started there
+        room.alarm = None
+        self.assertTrue(red())
         room.alarm -= 2                                     # no word from the game any more
         self.assertFalse(room.waking)
         put(0xF92, 0xB9C8)                                  # it walks

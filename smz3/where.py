@@ -18,6 +18,9 @@ ASKS = (0x7E0010, 0x92), (0x7E010C, 3), (0x7E0998, 2), (0x7E079B, 9), (0x7E0AF6,
 MORE = (0x7EF3CA, 1), (0x7E0E18, 1), (0x7E078D, 2), bosses.ENEMY, bosses.BEATEN, bosses.SPRITES      # and tell():
 # the Dark World's flag, what an elevator does, the door they go through, the bosses
 
+# what the save RAM says of the game that runs: Zelda; Super Metroid, reached from Zelda; and started right there
+PLAYED = b"\0\0", b"\xff\xff", b"\xff\0"
+
 
 def ask(emu, flag, tell=None):
     """read() with one question to the emulator; flag: where the save RAM says which game it is.
@@ -27,7 +30,7 @@ def ask(emu, flag, tell=None):
     parts = list(emu.sram_parts(flag, 2))
     got = emu.read_all(parts + list(ASKS + MORE))
     game = b"".join(got[p] for p in parts)
-    if tell and game in (b"\0\0", b"\xff\xff"):
+    if tell and game in PLAYED:
         b, dark, lift = got[ASKS[0]], got[MORE[0]][0], got[MORE[1]][0]
         area = got[ASKS[3]][4]
         if game[0]:
