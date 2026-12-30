@@ -133,6 +133,7 @@ def _soft(px, w, h, k):
 # the little ones of the title screen, out of the two games. Link: his head and his bodies in a step's four pictures, a 1
 # where one is turned round; Samus: her pose and its pictures. In their sheets a row for each of these, then the same turned
 LITTLE, BIT, BITS = (.75, .62), ((14, 20), (32, 32)), (4, 10)       # (how much smaller; a cell; cells in a row)
+KEPT = "title-1.pack"                                               # both, on the card: another number when they change
 _WALKS = ((1, 0), ((3, 1, 0), (4, 1, 0), (3, 1, 0), (4, 1, 1))), ((2, 0), ((1, 2, 0), (0, 2, 0), (1, 2, 0), (0, 2, 1))), \
     ((0, 0), ((0, 1, 0), (1, 1, 0), (0, 1, 0), (2, 1, 0)))          # down, up, to the right
 _MOVES = (1, (0,)), (9, range(10)), (0x19, range(1, 9))             # stands, runs, spins

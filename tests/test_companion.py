@@ -878,7 +878,8 @@ class TitleScreen(unittest.TestCase):
             self.assertEqual((len(a.missing()), a.lacking()), (2, []))  # nothing is taken for granted
             a.draw()
             self.assertFalse({"new", "join"} & {h["key"] for h in a.canvas.hits})
-            self.assertIn("Active Games", words(a))                     # (and nothing said to be gone yet)
+            self.assertIn("Waiting for the game scan", words(a))        # (and nothing said to be gone yet)
+            self.assertFalse([h for h in a.canvas.hits if 144 <= h["box"][1] < 412])
             return a
 
         def wait(a):
@@ -919,6 +920,47 @@ class TitleScreen(unittest.TestCase):
             self.assertEqual(a.lacking(), ["A Link to the Past"])
         finally:
             rom.SM_MD5, rom.Z3_MD5 = real
+
+    def test_the_little_ones_are_kept(self):
+        keep = tempfile.mkdtemp()
+        a = app.App(store.Store(keep), Null(), emu.Emulator(), [])
+        self.assertEqual(a.little, set())
+        a.show_little({"t.link": (1, 1, b"abcd")})
+        a.have_little({"t.samus": (1, 1, b"efgh")})
+        a = app.App(store.Store(keep), Null(), emu.Emulator(), [])      # no game is there any more
+        self.assertEqual((a.little, a.pictures["t.link"]), ({"t.link", "t.samus"}, (1, 1, b"abcd")))
+        end = time.monotonic() + 9
+        while not a.settled and time.monotonic() < end:
+            a.tick(.01)
+        self.assertEqual((a.little, len(a.lacking())), ({"t.link", "t.samus"}, 2))
+        with open(os.path.join(keep, players.KEPT), "wb") as f:
+            f.write(b"broken")
+        self.assertEqual(app.App(store.Store(keep), Null(), emu.Emulator(), []).little, set())
+
+    def test_the_bars_fill_once_and_wait(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        k, far = title.Check(0), []
+        for n in range(400):                                            # twenty seconds of looking
+            c = ui.Canvas()
+            k.step(100 + n / 20, ["Super Metroid"], True)
+            a.title.check(c, k, 100 + n / 20, n / 20)
+            clips = [o[3] for o in c.ops if o[0] == "c"]
+            far.append(max(clips, default=0))
+        self.assertIsNone(k.over)
+        self.assertEqual(far, sorted(far))                              # never back, never from the start again
+        self.assertEqual(far[-1], 296)
+        k.step(121, [], True)
+        self.assertTrue(k.good)
+
+    def test_the_scan_says_how_far_it_is(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.finding, a.scanned = True, (40, 312)
+        a.draw()
+        self.assertIn("40 of 312 ROM files checked", words(a))
+        a.finding = False
+        a.looked = True
+        a.draw()
+        self.assertNotIn("Waiting for the game scan", words(a))
 
     def test_no_dot_in_a_world_without_its_game(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])

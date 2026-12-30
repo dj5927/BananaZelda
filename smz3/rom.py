@@ -50,8 +50,8 @@ def read_game(path, member=None):
 
 def find_games(folders, known=None, progress=None, tell=None):
     """Looks through folders (and theirs) for the two games by checksum.
-    -> {'sm': [path, member or None], 'z3': [...]}. known: a previous answer, tried first; tell: called with what is
-    found of it, before the long look for the rest"""
+    -> {'sm': [path, member or None], 'z3': [...]}. known: a previous answer, tried first; tell: called with
+    what is found so far, each time"""
     found = {}
     for which, where in (known or {}).items():
         try:
@@ -87,12 +87,16 @@ def find_games(folders, known=None, progress=None, tell=None):
                     for info in z.infolist():
                         if _plausible(info.file_size):
                             which, _ = _identify(z.read(info))
-                            if which:
-                                found.setdefault(which, [path, info.filename])
+                            if which and which not in found:
+                                found[which] = [path, info.filename]
+                                if tell:
+                                    tell(dict(found))
             elif _plausible(os.path.getsize(path)):
                 which, _ = read_game(path)
-                if which:
-                    found.setdefault(which, [path, None])
+                if which and which not in found:
+                    found[which] = [path, None]
+                    if tell:
+                        tell(dict(found))
         except (OSError, zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError):
             continue
         if len(found) == 2:

@@ -404,8 +404,7 @@ class Title:
             box(c)
         if u is None:
             scan = (now - k.since - .5 - .35 * i) / SCAN
-            if scan > 1:                                # (still looking: over it again and again)
-                scan = 1 - abs((scan - 1) % 2 - 1) if (scan - 1) % 2 > 1 else 1 - (scan - 1) % 2
+            waits = scan > 1                            # still looking: it stays at the end, and the last blocks blink
             scan = max(0, min(1, scan))
             bar = round(scan * w)
             c.image("t.em", (i * 22, 0, 22, 20), x + 8, y + 8, 44, 40)
@@ -416,8 +415,9 @@ class Title:
                 c.menu(tx, y + 8, name, tint)
                 c.unclip()
             for n in range(22):
-                c.rect(mid - 109 + n * 10, y + 34, 8, 10, th.lit if n / 22 < scan else BLACK)
-            if bar > 0:
+                c.rect(mid - 109 + n * 10, y + 34, 8, 10, BLACK if n / 22 >= scan or waits and n > 18 and int(t * 5) % 5 <= n - 19
+                       else th.lit)
+            if bar > 0 and not waits:
                 glow(c, x + bar, y + 18, LIME if i else PURPLE, .9)
                 glow(c, x + bar, y + 38, LIME if i else PURPLE, .9)
                 c.rect(x + bar - 1, y + 2, 2, h - 4, "#FFFFFF")
