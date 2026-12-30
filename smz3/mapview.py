@@ -677,17 +677,18 @@ class MapView:
         c.rect(a + 2, b + 2, w - 4, 20, BLACK, 3)
         c.mid(a + w / 2, b, 24, name, 14, INK, 1, "c")
 
-    def _corners(self, c, x, y, r):
-        """four that close in and out about a place"""
+    def _corners(self, c, x, y, r, high=None):
+        """four that close in and out about a place; r: how far aside, and up and down where high doesn't say"""
         x, y = round(x), round(y)
 
         def draw(c):
-            far = round(r + 1.5 + 1.5 * math.sin(self.app.now * 7))
+            more = 1.5 + 1.5 * math.sin(self.app.now * 7)
+            far, up = round(r + more), round((high or r) + more)
             for grow, color in ((1, BLACK), (0, GOLD)):
                 for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
                     for w, hh in ((10, 3), (3, 10)):
                         a = x + sx * far - (w if sx > 0 else 0)
-                        b = y + sy * far - (hh if sy > 0 else 0)
+                        b = y + sy * up - (hh if sy > 0 else 0)
                         c.rect(a - grow, b - grow, w + grow * 2, hh + grow * 2, color)
             self.app.animate(0.05)
         c.on_top(draw)
@@ -933,9 +934,12 @@ class MapView:
             c.hit("m:" + name, x - r, y - 15, r * 2, 30,
                   lambda n=name, i=ids, p=place: self.spot(n, i, p, sm), near=True)
             if self.chosen == tuple(ids):
-                at = x, y
+                at = x, y, 11
+                if len(secret) > 1:     # about both of them, and what is around those they can get
+                    lit = 3 if show == CAN else 0
+                    at = x, y, (29 if big else 21) + lit, (16 if big else 12) + lit
         if at:
-            self._corners(c, *at, 11)
+            self._corners(c, *at)
 
     def told_of(self, ids):
         """those of a mark's treasures the open eye tells of: the ones the map is set to show"""

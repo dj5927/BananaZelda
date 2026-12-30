@@ -2568,6 +2568,11 @@ class Play(unittest.TestCase):
         i, j = two[4]                                                   # only what the map is set to show
         lamp, key = at("lamp", True), at("bigkey", True)
 
+        def mark_canvas():
+            c = ui.Canvas()
+            c.clip(0, 0, ui.W, ui.H)
+            return c
+
         def tells(show, done=(), now=()):
             a.settings["map_show"], m.done, room.reach = show, set(done), (set(now), set())
             room.items = dict(room.items, done=set(done))
@@ -2583,6 +2588,19 @@ class Play(unittest.TestCase):
         self.assertEqual(tells(0, [j]), (True, False, True, False))
         self.assertEqual(tells(mapview.OPEN, [j]), (False, False, False, True))     # (gray)
         self.assertEqual(tells(1), (True,) * 4)
+        m.chosen, frames, corners = tuple(two[4]), [], m._corners                                # the frame goes about both, not between them
+        m._corners = lambda c, x, y, r, high=None: frames.append((r, high or r))
+        for zoom, size in ((True, 24), (False, 16)):
+            m._marks(mark_canvas(), [(300, 200, two[3], two[4], None)], True, zoom)
+            m._marks(mark_canvas(), [(300, 200, q[3], q[4], None)], True, zoom)     # (not the one chosen: no frame)
+            wide, high = frames.pop()
+            self.assertFalse(frames)
+            self.assertGreaterEqual(wide - 3, size + 1)
+            self.assertGreaterEqual(high - 3, size // 2)
+        m.chosen = tuple(q[4])
+        m._marks(mark_canvas(), [(300, 200, q[3], q[4], None)], True, True)
+        self.assertEqual(frames.pop(), (11, 11))                        # one alone: a square, as ever
+        m._corners = corners
         m.set_show(mapview.CAN)                                         # what was told goes with it
         self.assertNotIn("Lamp", a.note_text)
         def canvas():

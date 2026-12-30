@@ -46,10 +46,11 @@ entry = {
     "players": "1+", "releasedate": today.strftime("%Y%m%dT000000"), "accent": "#7a4bd0",
     "summary": "[Community] Two worlds. One quest. Super Metroid and A Link to the Past, shuffled into one adventure.",
     "description": (
-        "[Community] Two legends. One adventure. Zebes and Hyrule have collided, and everything you need is scattered across "
+        "[Community] For single player and online multiplayer through samus.link.\n\n"
+        "Two legends. One adventure. Zebes and Hyrule have collided, and everything you need is scattered across "
         "both. The Master Sword may lie deep in Norfair. The Morph Ball may wait in a chest in the Dark World. Step through a "
         "door on one world, come out on the other, and hunt down Ganon and Mother Brain.\n\n"
-        "Go alone, or bring your friends: in a multiworld, their fate is hidden in your world, and yours in theirs. Forge a "
+        "Play solo, or online with friends in a samus.link multiworld: their fate is hidden in your world, and yours in theirs. Forge a "
         "seed with samus.link's options, or join one with a code. No computer needed: your handheld builds the game from "
         "your own two ROMs and launches you straight in.\n\n"
         "The game rules the top screen. Below lies your war room: living maps that follow your every step and show what you "
@@ -60,7 +61,7 @@ entry = {
         "settings stay in the card's smz3 folder if the app is removed. An unofficial fan project, not made by samus.link or "
         "Nintendo. Made by %s for the RG DS (free software, MIT)." % a.name),
     "icon": "apps/%s/icon.png" % ID,
-    "screenshots": ["apps/%s/screen-%s.png" % (ID, n) for n in ("collage", "summary", "activity-2")],
+    "screenshots": ["apps/%s/screen-%s.png" % (ID, n) for n in ("title", "summary", "activity-2")],
     "devices": ["rgds"], "requires": {"bananaos": "0.8.1"},
     "release": {"github": a.github, "tag_prefix": "v", "asset": "BananaSMZ3-{version}.zip"},
     "package": {"root": ID, "dest": "/storage/.config/rocknixds/" + ID, "check": "smz3/__main__.py",
