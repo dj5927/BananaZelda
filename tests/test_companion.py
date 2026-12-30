@@ -114,6 +114,10 @@ class Tracker(unittest.TestCase):
         ram[0x998] = 8
         h = game.read_items(mem, checks)["have"]
         self.assertTrue(h["lamp"] and h["varia"] and h["gravity"] and h["kraid"] and h["ridley"])
+        self.assertEqual(h["off"], ["gravity", "varia"])        # they have them, and wear neither
+        struct.pack_into("<4H", ram, 0x09A2, 0x20, 0x21, 0x1002, 0x1003)
+        h = game.read_items(mem, checks)["have"]
+        self.assertEqual((h["off"], h["varia"], h["wave"]), (["varia", "wave"], 1, 1))
         self.assertFalse(h.get("morph") or h["sword"])
 
 
@@ -1882,7 +1886,7 @@ class Play(unittest.TestCase):
         for zoom in (False, True):
             for n, ends in enumerate(zebes.LIFTS + zebes.HALLS):
                 for end, (area, x, y, _, _) in enumerate(ends):
-                    for part in ("", "-"):                      # its arrow, its name
+                    for part in ("", "-") if ends[1 - end][3] else ("",):       # its arrow, its name
                         r.map.set_zoom(zoom)
                         r.map.ride(n, end)
                         key = "lift:%d.%d%s" % (n, end, part)
@@ -1938,6 +1942,47 @@ class Play(unittest.TestCase):
             while not said and time.monotonic() < end:
                 a.tick(.01)
         self.assertIn("No space left", said[0])
+
+    def test_a_games_page_comes_and_goes_in_a_circle(self):
+        said = []
+
+        class Panels(Null):
+            hold, pictures = False, [1, 1]
+
+            def present(self, *q):
+                said.append("held" if self.hold else "shown")
+
+            def keep(self, n=1):
+                return n
+
+            def wipe(self, old, seconds, away):
+                said.append(("wipe", old, away))
+
+            def iris(self, seconds, closes, stop, unlit=()):
+                said.append(("iris", closes, unlit))
+        a, r, room = screen()
+        a.backend = Panels()
+
+        def then(do):
+            said.clear()
+            do()
+            a.dirty = True
+            a.tick(0)
+            return list(said)
+        a.game_up, page = False, a.stack.pop()
+        then(lambda: None)
+        self.assertEqual(then(lambda: a.push(page)), ["held", ("wipe", [0, 1], False)])
+        self.assertEqual(then(lambda: a.push(app.Settings(a))), ["shown"])      # what lies over it is no way out
+        self.assertEqual(then(a.stack.pop), ["shown"])
+        self.assertEqual(then(a.stack.pop)[:2], ["held", ("wipe", [0, 1], True)])
+        then(lambda: a.push(page))
+        self.assertEqual(then(lambda: setattr(a, "game_up", True)), ["shown"])
+        a.make_little, a.backend.unlease, a.unmute = lambda: None, lambda: None, lambda: None
+        a.emu.proc, a.leaving = None, True
+        self.assertEqual(then(a._game_ended), [("iris", True, (0,)), "held", ("iris", False, ())])
+        self.assertEqual(then(lambda: None), ["shown"])
+        a.game_up, a.anew, page.play = True, True, lambda: None                 # it starts again at once: nothing closes
+        self.assertEqual(then(a._game_ended), ["shown"])
 
     def test_the_row_slides_between_two_pictures(self):
         said = []
@@ -2202,7 +2247,7 @@ class Play(unittest.TestCase):
         room.online = False
         now = time.monotonic()
         seen = []
-        for t in (0, 1, 4.3, 4.5, 8, 8.95, 9.1):          # (each as long as its banner)
+        for t in (0, 1, 4.3, 4.5, 8, 9.05, 9.1):          # (each as long as its banner)
             a._clock(now + t)
             a.draw()
             seen.append(a.news_text)
@@ -2594,6 +2639,17 @@ class Play(unittest.TestCase):
         room.news.append(news(0x0B))
         a._clock(time.monotonic())
         self.assertEqual((a.news_text, a.party), ("You found Bow", None))
+        # its clock starts once the page is there, and no page is drawn while the banner opens or closes
+        a.settings["fanfare"], a.news_text, drawn, real = True, "", [], a.draw
+        a.draw = lambda: (drawn.append(1), real())[1]
+        room.news.append(news(0x0A))
+        a.tick(0)
+        self.assertEqual((len(drawn), a.partying), (1, a.party[0]))
+        for at, page in ((.1, 0), (1, 1), (fanfare.LASTS - .1, 0), (fanfare.LASTS + .1, 1)):
+            a.party, a.dirty = (a.party[0], time.monotonic() - at), True
+            drawn.clear()
+            a.tick(0)
+            self.assertEqual(len(drawn), page, at)
 
     def test_the_dark_worlds_colours(self):
         a, r, room = screen()
@@ -4814,6 +4870,20 @@ class Play(unittest.TestCase):
                         self.assertLessEqual(len(line), 19)
                         self.assertFalse(set(line.upper()) - set(menus.BIG) - {" "}, line)
 
+    def test_what_is_switched_off_is_gray(self):
+        w, h, px = menus.gray((2, 2, bytes((9, 9, 9, 9) * 2 + (255, 181, 0, 255, 24, 12, 0, 0))))
+        self.assertEqual((w, h, px), (2, 1, bytes((115, 115, 115, 255, 9, 9, 9, 0))))
+        have, said = {"varia": 1, "ice": 1, "off": ["ice"]}, []
+        for metroid in (True, False):
+            c = ui.Canvas()
+            menus.draw(c, 52, metroid, have, lambda *q: said.append(q), ("", ""))
+            drawn = [tuple(o[2:6]) for o in c.ops if o[0] == "i" and o[1] == "menu.off"]
+            self.assertEqual(drawn, [menus.SM["ice"]] if metroid else [])
+            for hit in c.hits:
+                if hit["key"] in ("i:ice", "i:varia"):
+                    hit["fn"]()
+        self.assertEqual([t for _, t in said], ["Varia Suit", "Ice Beam: Turned off"])
+
     def test_the_menus_letters(self):
         for th in (ui.ZELDA, ui.METROID, ui.BOTH):
             self.assertIn(th.tint, ui._L["tints"])
@@ -5385,7 +5455,7 @@ class Route(unittest.TestCase):
                 self.assertTrue(x == p or abs(x - p) + abs(y - q) <= 3)     # (or it is an elevator)
         legs, lack = way(53, Morph=1)
         self.assertEqual((lack, [g.free for g in legs]), ("Power Bombs", [True, True, False, False, False]))
-        self.assertTrue(legs[0].stop is None and legs[1].stop < legs[1].mark < len(legs[1].cells))
+        self.assertTrue(legs[0].stop is None and legs[1].stop <= legs[1].mark < len(legs[1].cells))
         self.assertEqual(way(26)[1], None)                              # the ball: nothing needed
 
     def test_every_treasure_has_a_way(self):
@@ -5396,6 +5466,39 @@ class Route(unittest.TestCase):
                 at, x = route.spot(room, point), route.ROOMS[room]
                 self.assertEqual((x["a"], x["x"] + at[0], x["y"] + at[1]), tuple(q[:3]), q[3])
                 self.assertTrue(r.find({self.SHIP: 0}, (room, point)), q[3])
+
+    def test_no_detour_from_the_ship_to_the_gauntlet(self):
+        """from the ship up through the open sky, neither by the door at the bottom left nor along beneath the ledge"""
+        for have in ({"Morph": 1, "Bombs": 1}, {"ScrewAttack": 1}):
+            r = route.Route(self.state(**have))
+            for square in ((4, 4), (6, 4), (2, 4)):
+                way = r.find(r.start(self.SHIP[0], square), route.home(5))
+                (leg,), _ = route.legs(r, way, self.SHIP[0], square)
+                x, y = 23 + square[0], 1 + square[1]
+                up = [(x, y), (x, y - 1), (x, y - 2)]
+                self.assertEqual(leg.cells[:x - 23 + 3], up + [(n, 3) for n in range(x - 1, 22, -1)])
+                self.assertEqual(len(leg.cells), len(set(leg.cells)))
+
+    def test_solid_right_up_to_what_is_in_the_way(self):
+        from smz3 import halts
+        for (room, p, q), (_, high, blocks) in halts.HALTS.items():
+            x = route.ROOMS[room]
+            self.assertIn((p, q), route._links[room])
+            self.assertLess(high, 1 << x["w"] * x["h"])
+            self.assertTrue(all(0 <= i < x["w"] * 16 and 0 <= j < x["h"] * 16 for _, i, j in blocks))
+        r = route.Route(self.state(SpaceJump=1))                # up to the Gauntlet, but not through the wall before it
+        spots = set()
+        for square in ((4, 4), (6, 4), (2, 4), (2, 2), (2, 1)):
+            (leg,), lack = route.legs(r, r.find(r.start(self.SHIP[0], square, True), route.home(5)), self.SHIP[0], square)
+            self.assertTrue(lack)
+            spots.add((round(leg.at[0], 2), round(leg.at[1], 2), leg.cells[leg.stop]))
+        self.assertEqual(len(spots), 1, spots)                  # the same from everywhere
+        x, y, last = spots.pop()
+        self.assertEqual((last, y), ((25, 3), 3))
+        self.assertTrue(24.8 < x <= 25, x)
+        r = route.Route(self.state())                           # who can't even get up there: from the ground on
+        (leg,), _ = route.legs(r, r.find(r.start(self.SHIP[0], (4, 4)), route.home(5)), self.SHIP[0], (4, 4))
+        self.assertEqual((leg.stop, leg.at), (0, (27, 5)))
 
     def test_no_way_leaves_the_rooms(self):
         """square by square, from several rooms to all treasures, with nothing and with everything"""
@@ -5481,6 +5584,118 @@ class Route(unittest.TestCase):
         m.going, m.done, room.where = (53,), {53}, ship                 # once they have it, it is over
         m.update()
         self.assertIsNone(m.going)
+
+    def test_the_moat_is_not_crossed_by_swimming(self):
+        """right of the pillar is still in the water: only the far ledge is across"""
+        a, r, room = screen()
+        have = {k: 1 for k in ("morph", "ice", "wave", "plasma", "gravity", "screw", "charge", "pearl", "flippers", "hammer")}
+        m, moat, x = r.map, 0x95FF, route.ROOMS[0x95FF]
+        m.going, room.g["flags"] = (1,), bytes(0xA8).hex()
+        def way(px, py, **more):
+            room.items = {"have": dict(have, missile=50, super=20, pb=20, etank=3, **more), "done": set()}
+            room.player = logic.now(logic.Seed(), room.items)
+            room.player.key = tuple(more)
+            room.where = {"g": "s", "a": 0, "id": moat, "x": x["x"] + px / 256 - .5, "y": x["y"] + py / 256 - .5}
+            m.trip()
+            return next(p[0] for p, _ in m.paths[3] if p[0] != moat)
+        left = way(80, 140)
+        self.assertEqual({way(px, py) for px in (120, 200, 250, 262, 330, 400) for py in (120, 170, 300, 400)} |
+                         {way(440, 300)}, {left})
+        self.assertNotEqual(left, 0x93FE)
+        self.assertEqual({way(440, 139), way(470, 100)}, {0x93FE})                      # on the ledge by the door
+        self.assertEqual({way(px, 300, hijump=1) for px in (120, 300)}, {0x93FE})       # and who can get up there
+
+    def test_what_is_chosen_stays_in_the_status_line(self):
+        a, r, room = screen()
+        q = next(q for q in mapview.PLACES["s"] if len(q[4]) == 1)
+        room.where = {"g": "s", "a": q[0], "id": 0x91F8, "x": q[1], "y": q[2]}
+        room.items = {"have": {"morph": 1}, "done": set()}
+        room.player = logic.now(logic.Seed(), room.items)
+        room.player.key = 1
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), " ".join(words(a)))[2]
+        look()
+        m = r.map
+        m.spot(q[3], q[4], None, True)
+        a.note_text = ""                                        # (its time is over)
+        self.assertIn(q[3], look())
+        m.turn_route()
+        look()
+        m.turn_route()
+        self.assertEqual((m.going, m.chosen, a.note_text), (None, tuple(q[4]), ""))
+        self.assertIn(q[3] + ": not found", look())
+        def blank():                                            # a tap on the map where nothing is
+            box = a.canvas.pans[0][0]
+            at = next((x, y) for y in range(int(box[1]) + 20, int(box[1] + box[3]) - 20, 6)
+                      for x in range(int(box[0]) + 20, int(box[0] + box[2]) - 20, 6) if not a._under(x, y))
+            a.on_touch("down", *at)
+            a.on_touch("up", *at)
+            return look()
+        self.assertIn("route", [h["key"] for h in a.canvas.hits])
+        self.assertNotIn(q[3], blank())
+        self.assertIsNone(m.chosen)
+        self.assertNotIn("route", [h["key"] for h in a.canvas.hits])
+        m.spot(q[3], q[4], None, True)                          # a way that shows goes on, and so does its button
+        m.turn_route()
+        look()
+        blank()
+        self.assertEqual((m.chosen, m.going), (None, tuple(q[4])))
+        self.assertIn("route", [h["key"] for h in a.canvas.hits])
+
+    def test_the_way_is_planned_anew_from_every_square(self):
+        a, r, room = screen()
+        m, room.g["flags"], turns = r.map, bytes(0xA8).hex(), 0
+        room.items = {"have": {"morph": 1, "bombs": 1, "missile": 10, "super": 10}, "done": set()}
+        room.player = logic.now(logic.Seed(), room.items)
+        room.player.key = 1
+        for name, goal in (("Bowling Alley", 147), ("Dachora Room", 4), ("Ice Beam Snake Room", 135),
+                           ("Botwoon Energy Tank Room", 48)):
+            id = next(k for k, n in names.ROOMS.items() if n == name)
+            x, m.going, ways_, parts = route.ROOMS[id], (goal,), [], []
+            for sq in [(i, j) for i in range(x["w"]) for j in range(x["h"])]:
+                room.where = {"g": "s", "a": x["a"], "id": id, "x": x["x"] + sq[0], "y": x["y"] + sq[1]}
+                m.trip()
+                go = route.Route(room.player, bytes(0xA8))
+                fresh = go.plan(go.start(id, sq), route.home(goal))
+                self.assertEqual(m.paths[3], fresh, (name, sq))         # just as if one had only now asked for it
+                ways_.append(str(fresh and [p for p, _ in fresh][1:]))
+                parts.append(set(go.start(id, sq)))
+            turns += any(p == q and v != w for p, v in zip(parts, ways_) for q, w in zip(parts, ways_))
+        self.assertTrue(turns)                                          # (and it does make a difference)
+
+    def test_the_ship_has_no_power_before_phantoon(self):
+        a, r, room = screen()
+        have = {k: 1 for k in ("morph", "bombs", "varia", "gravity", "space", "hijump", "speed", "grapple", "charge")}
+        room.items = {"have": dict(have, missile=50, super=20, pb=20, etank=5), "done": set()}
+        room.player = logic.now(logic.Seed(), room.items)
+        room.player.key = 1
+        alive, dead = bytes(0xA8), bytes(3) + b"\1" + bytes(0xA4)
+        spots = [(0x91F8, (4, 4)), (0xCAF6, (4, 3)), (0xCA08, (1, 0)), (0xCD13, (0, 0)), (0x93FE, (2, 4))]
+        for flags in (alive, dead):
+            for at, square in spots:
+                for i in list(range(128, 136)) + [1, 2, 3, 4]:
+                    go = route.Route(room.player, flags)
+                    way = go.plan(go.start(at, square), route.home(i))
+                    legs, lack = route.legs(go, way, at, square)
+                    self.assertIsNone(lack, (at, i))
+                    self.assertEqual(way[-1][0], route.home(i))
+                    first = flags is alive and i not in (128, 1, 4)
+                    self.assertEqual(go.first, "Phantoon" if first else "", (at, i))
+                    if first:                                       # and no shut door before it
+                        rooms = [p[0] for p, _ in way]
+                        cut = rooms.index(0xCD13)
+                        self.assertFalse(set(rooms[:cut]) & {0xCA52, 0xCD5C, 0xCDA8, 0xC98E}, (at, i))
+        go = route.Route(room.player)                               # (nothing known of the game's flags: the plain way)
+        go.plan(go.start(0x91F8, (4, 4)), route.home(131))
+        self.assertEqual(go.first, "")
+        m, room.where = r.map, {"g": "s", "a": 0, "id": 0x91F8, "x": 27, "y": 5}
+        m.going, room.g["flags"] = (131,), alive.hex()
+        self.assertEqual(m.directions(), "1 of 2: on to Wrecked Ship\nBeat Phantoon first")
+        room.where = {"g": "s", "a": 3, "id": 0xCAF6, "x": 16, "y": 15}
+        name = m.named((131,))
+        self.assertTrue(name)
+        self.assertEqual(m.directions(), "Beat Phantoon first, then: " + name)
+        room.g["flags"] = dead.hex()
+        self.assertEqual(m.directions(), name)                      # on this map: just what it is
 
     def test_every_room(self):
         """a real place in each room, where the game says it is, to somewhere far off"""

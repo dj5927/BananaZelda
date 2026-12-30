@@ -50,6 +50,7 @@ def clock(stamp):
 # the parts of the zoom's slider: the picture's size, and what is on it
 KNOBS = (("close.more", 24, 24, [(4, 10, 16, 4, 1), (10, 4, 4, 16, 1)]), ("close.less", 24, 12, [(4, 4, 16, 4, 1)]),
          ("close.track", 12, 116, [(4, 4, 4, 108, 1.5)]), ("close.knob", 26, 26, [(4, 4, 18, 18, 9)]))
+TURN = .4                               # and until a game's page is there, or gone
 OPENING = .6                            # seconds until the app is out of the dark, or back in it
 
 
@@ -73,6 +74,7 @@ class App:
         self.note_text, self.note_until = "", 0     # an answer to a button, on the Play tab's status line
         self.news_text, self.news_until = "", 0     # and the items found, one after the other
         self.party = None                           # the one the fanfare is for, and since when
+        self.partying = None                        # the one whose fanfare is on the panel
         self.dark = False                   # the player is in the Dark World, as far as the panel shows it
         self.starting = None                # set once the emulator has been started, or couldn't be
         self.launch = None                  # launch.Launch: into the world, until their place is known; launch.Quick
@@ -96,6 +98,8 @@ class App:
         self.sheets = set()
         self.quit = False
         self.shader_on = bool(store.settings["shader"])
+        self.inside = False                 # whether a game's page was open when last drawn
+        self.closing = False                # its game has just ended
         self.menu = ZELDA                   # the colours of the menus, by the button that led there
         self.game_up = False
         self.sample = 0                     # until when the boss warning is shown for a look at it
@@ -165,10 +169,10 @@ class App:
         drawing (one takes 21 ms on the RG DS, and what is on top 2 ms)"""
         return min(0.12, max(1 / 30, self.cost * 1.5))
 
-    def animate(self, seconds=0.0, rush=False):
+    def animate(self, seconds=0.0, rush=False, best=1 / 30):
         """draw what is on top again after this long. On the beat of a clock, so that the steps are even: 30 a second,
-        fewer where that would take more than a third of the time; rush: more than four fifths, for a few seconds"""
-        beat = 1 / 30
+        fewer where that would take more than a third of the time; rush: more than four fifths, for a few seconds. best: the most often it may be"""
+        beat = best
         while beat < min(0.12, self.over_cost * (1.25 if rush else 3)):
             beat += 1 / 60 if rush else 1 / 30
         t = max(self.now + seconds, (self.now // beat + 1) * beat)
@@ -419,7 +423,8 @@ class App:
                     self.glass and self.worn and self.glass.moves(now) and isinstance(self.screen, RoomScreen) or
                     self.voyage and self.worn and self.voyage.opens(now) or
                     self.launch and self.worn and (self.launch.opens(now) or self.launch.ends is None and
-                                                   self.launch.covers(now)))
+                                                   self.launch.covers(now)) or
+                    self.party and self.partying is self.party[0] and fanfare.moves(now - self.party[1]))
 
     def shows(self, map_):
         """whether that map is on the panel"""
@@ -492,7 +497,7 @@ class App:
                 self.draw_over()
         elif self.dirty or self.theme() is not self.worn:     # (the player went over to the other game)
             self.dirty, self.due = False, None
-            self.draw()
+            self.turn()
         elif self.over_due is not None and time.monotonic() >= self.over_due:
             self.draw_over()
         if self.above_due is not None and time.monotonic() >= self.above_due:
@@ -574,6 +579,9 @@ class App:
         self.over = c.over()
         self.above = t
         waited = self.backend.present(t.ops if t else None, c.ops, self.over, t.over() if t else ()) or 0
+        if self.party and self.partying is not self.party[0]:   # (it begins now that the page is there: that took its time)
+            self.partying, begins = self.party[0], self.party[1] + time.monotonic() - start
+            self.party, self.news_until = (self.partying, begins), begins + fanfare.LASTS
         self._next_above()
         self.cost += (time.monotonic() - start - waited - self.cost) / 8
 
@@ -601,6 +609,31 @@ class App:
         pages.append(self.canvas)
         rests = next((h["box"] for h in pages[away].hits if h["key"] == "other"), None)     # (the sun, and the slider)
         b.sweep(old, SLIDE, away, (92, 356, 428, 608), rests and (rests[0] + 8, 98, 36, 230))
+
+    def turn(self):
+        """draws the page. From the title to a game's page it comes up in a circle, and goes in one on the way back; as a game
+        ends, its page closes into the dark, and the one with Play opens out of it"""
+        b = self.backend
+        was, self.inside = self.inside, any(isinstance(s, RoomScreen) for s in self.stack)
+        ended, self.closing = self.closing, False
+        if self.inside == was and not ended or self.game_up or self.launch or self.voyage or not hasattr(b, "wipe") or \
+                not all(b.pictures):
+            return self.draw()
+        if ended:
+            b.iris(TURN * .75, True, lambda: self.quit, (0,))       # (the game had the other panel)
+        else:
+            old = [b.keep(n) for n in (0, 1)]
+        self.title.last = max(self.title.last, time.monotonic())
+        b.hold = True
+        try:
+            self.draw()
+        finally:
+            b.hold = False
+        if ended:
+            b.iris(TURN, False, lambda: self.quit)
+        else:
+            b.wipe(old, TURN, was)
+        self.title.last = time.monotonic()                          # (it goes on from the picture that was there)
 
     def _iris(self, closes):
         """the app opens out of the dark in a circle, as the maps do, on both panels at once, or closes the same way.
@@ -651,7 +684,7 @@ class App:
 
     def _party(self, c):
         if self.party and fanfare.draw(c, self.party[0], self.now - self.party[1], self.atlas.world):
-            self.animate()
+            self.animate(rush=True, best=1 / 60)
         else:
             self.party = None
 
@@ -754,6 +787,8 @@ class App:
                 bx, by, bw, bh = self.canvas.box(h)
                 if bx - 16 <= x < bx + bw + 16 and by - 16 <= y < by + bh + 16:
                     h["fn"]()
+            elif not h and t["pan"] and not t["moved"] and isinstance(self.screen, RoomScreen):
+                self.screen.map.let_go()
             self._settle()
 
     def on_key(self, code, down):
@@ -1487,6 +1522,7 @@ class App:
         self.leaving = False
         if not self.anew:
             self.make_little()              # (the title shows them as they were in this one)
+            self.closing = True
         if self.anew:
             while len(self.stack) > 1 and not isinstance(self.stack[-1], RoomScreen):
                 self.pop()
@@ -2504,6 +2540,8 @@ class RoomScreen(Screen):
             room = 424 - x - 34
             if m.going and not say and not news and started:
                 say = m.directions()
+        if started and not say and not news and not r.resting and self.page == 0:
+            say = m.words()                         # (what is chosen stays there as long as it is)
         if started and not say and not news:
             here = (r.resting, "") if r.resting else self.page == 0 and m.looked_at() or (
                 names.here(r.where) if r.where else None)
@@ -2929,8 +2967,10 @@ class RoomScreen(Screen):
             if t[3] is None and v:
                 for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1), (0, 0)):         # an outline, then the number
                     c.text(x + tw - 4 + dx, y + 20 + dy, str(v), 14, BLACK if dx else INK, 1, "r")
-            c.mid(x + tw / 2, y + 36, 13, t[1], 10, INK if v else FAINT, 0, "c", tw + 3)
-            c.hit(k, x, y, tw, th, lambda t=t, v=v: self.tell(t[0], game.tile_name(t, v)))
+            off = t[0] in have.get("off", ())
+            c.mid(x + tw / 2, y + 36, 13, t[1], 10, INK if v and not off else FAINT, 0, "c", tw + 3)
+            c.hit(k, x, y, tw, th, lambda t=t, v=v, off=off: self.tell(
+                t[0], game.tile_name(t, v) + (": Turned off" if off else "")))
             c.ring(k, x, y, tw, th)
 
     def draw_items(self, c):

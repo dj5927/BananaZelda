@@ -27,7 +27,8 @@ Everything the app does, part by part. New here? Start with the [README](../READ
 - What each boss still has to give **flashes** on both maps as in the games: pendants, crystals with their numbers and
   boss tokens. Tap one for its name; it goes once you have it. With keysanity it shows once you have found that
   dungeon's map.
-- Each elevator to another area says where it goes, and so do the tunnels into Maridia; tap its arrow or the name to see the map there.
+- Each elevator to another area says where it goes, and so do the tunnels into Maridia and the doors
+  of the Wrecked Ship; tap its arrow or the name to see the map there.
 - **Red stripes** and a **!** mark a Metroid room you could get stuck in with the items you have; tap the sign for what
   it takes to get out. It knows the rooms that lock or drop you, not every jump (Settings, Trap warnings).
 - **Yellow stripes** mark where you would be stuck for good without Power Bombs: only one of them opens the way out for
@@ -44,6 +45,7 @@ Everything the app does, part by part. New here? Start with the [README](../READ
 - When the **flute's bird** takes you somewhere, it swoops across the touch screen too, and the map turns to where you land
   behind it (Settings, World effect).
 - There are a few **easter eggs** to find. Keep an eye on the touch screen as you play.
+- On **Items**, what you have switched off in Super Metroid's own menu is gray, as it is there.
 - In the **Dark World** the app's colors turn to a dark teal, too.
 - The arrow at the right end of the **row of buttons** slides it out of the way, and the maps get larger; it brings the
   row back too. The hotkeys go on working.
@@ -77,6 +79,8 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   from where you are, over elevators and warps too, and the line above it the next step. The line is solid as far as you
   get with what you have and dotted from there on, with a red sign about where you are stopped and what it takes in
   words. Where it can't be sure it is dotted. It stays until you press Route again or have the item.
+  It is worked out anew as you move, so it always starts from where you are. Where the Wrecked Ship still has no power, the way goes to Phantoon first.
+- The item you tapped stays in the line above the map until you tap another, or an empty spot of the map.
 - The numbered rings on the maps are the four **warps** between the games: purple leads to Super Metroid, green to A
   Link to the Past, and the two ends of a warp have the same number. Tap one to see its other end on the other
   game's map, and tap that to come back; the arrow button returns to you.

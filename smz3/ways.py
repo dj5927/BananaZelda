@@ -193,6 +193,12 @@ KRAID = "Get(48)", (1, 1), "Kraid"
 PHANTOON = "Enter('WreckedShip') and Ship", (3, 1), "Phantoon"
 DRAYGON = "Get(154)", (4, 1), "Draygon"
 AFTER = {0xA471: KRAID, 0xCA52: PHANTOON, 0xCAF6: PHANTOON, 0xD340: DRAYGON, 0xD5EC: DRAYGON, 0xD913: DRAYGON}
+# Phantoon's room, the rooms whose treasures aren't there while it lives, and the one treasure that is all the same
+LAIR, THERE = (0xCD13, "0"), (0xCAF6, "i128")
+DEAD = {0xC98E, 0xCAAE, 0xCAF6, 0xCC27, 0xCDA8, 0xCDF1, 0xCE40}
+# rooms where one can be near a door and still not have got to it, over the water or past the wall of blocks: room ->
+# (that door, the point one is still by, and where one has got there: from x, y to x, y, in squares, the first's middle at 0)
+SHORT = {0x95FF: ("1", "0", 1.1, -1, 2, .15), 0x91F8: ("2", "0", -1, 1.5, 1.5, 2.6)}
 SHUT = {(0xC98E, 1), (0x93FE, 5), (0x9AD9, 6), (0x96BA, 1), (0x96BA, 4)}       # doors that never open from this side
 # where enemies that drop Power Bombs (2 in 100 or more), and come back, can be shot without running out of anything:
 # room -> its parts, as in WAYS -> what that takes, and what it takes for those that come out of a pipe without end.

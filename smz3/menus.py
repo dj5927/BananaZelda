@@ -304,6 +304,17 @@ def make(z3, sm):
             "s": (W, H * 2, bytes(s.page(False).px + s.page(True).px)), "bits": (bits.w, bits.h, bytes(bits.px))}
 
 
+def gray(page):
+    """Super Metroid's pictures as make() has them -> the full one without its colours, for what is switched off there"""
+    w, h, px = page
+    px = px[w * h * 2:]
+    out = bytearray(px)
+    v = bytes((r * 19 + g * 37 + b * 7) // 100 for r, g, b in zip(px[::4], px[1::4], px[2::4]))
+    for k in range(3):
+        out[k::4] = v
+    return w, h // 2, bytes(out)
+
+
 # ---- showing them ----------------------------------------------------------------
 
 _TILES = {t[0]: t for t in game.TRACKER}
@@ -349,11 +360,12 @@ def draw(c, top, metroid, have, tell, told):
             if ch in _LETTERS:
                 put("menu.bits", (_LETTERS[ch] * 7, 25 if gray else 16, 7, 9), x + i * 6 - 1, y - 1)
 
+    off = have.get("off", ()) if metroid else ()
     put(page, (0, 0, W, H), 0, 0)
     for k, (x, y, w, h) in spots.items():
         v = have.get(k, 0)
         if v:
-            put(page, (x, H + y, w, h), x, y)
+            put(*(("menu.off", (x, y, w, h)) if k in off else (page, (x, H + y, w, h))), x, y)
             if (k, 1) in LEVELS:
                 n = min(v, max(n for q, n in LEVELS if q == k))
                 put("menu.bits", (LEVELS.index((k, n)) * 16, 0, 16, 16), x + w // 2 - 8, y)
@@ -364,7 +376,7 @@ def draw(c, top, metroid, have, tell, told):
         if metroid and w == 16:
             box = box[:3] + (h * 2 + 28,)
         key = "i:" + k
-        c.hit(key, *box, lambda k=k, v=v: tell(k, name(k, v)), near=True)
+        c.hit(key, *box, lambda k=k, v=v: tell(k, name(k, v) + (": Turned off" if k in off else "")), near=True)
         c.ring(key, *box)
         if told[1] and told[0] == k and not metroid:
             a, b, r, d = box

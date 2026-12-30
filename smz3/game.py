@@ -155,6 +155,7 @@ def read_items(mem, checks=None, saved=False):
     word = lambda at: struct.unpack_from("<H", sm, at)[0]
     have.update(_bits(word(2), _SM_ITEMS))
     have.update(_bits(word(6), _BEAMS))
+    have["off"] = sorted({**_bits(word(2) & ~word(0), _SM_ITEMS), **_bits(word(6) & ~word(4), _BEAMS)})    # (not worn)
     have.update(_bits(tokens, _BOSSES))
     have.update(etank=max(0, word(0x22) - 99) // 100, missile=word(0x26), super=word(0x2A), pb=word(0x2E),
                 reserve=word(0x32) // 100, cards=cards, markers=[b for bit, b in _BOSSES if markers & bit])

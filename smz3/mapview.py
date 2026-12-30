@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from . import ending, game, icons, mapmaker, names, players, prizes, route, ui, where, zebes
+from . import ending, game, icons, mapmaker, menus, names, players, prizes, route, ui, where, zebes
 from .mapmaker import MARKS, PLACES
 from .ui import BG, BLACK, DIM, GOLD, INK, PANEL, RAISED
 
@@ -165,6 +165,7 @@ class Atlas:
                     continue
                 if job == "menus":
                     d = mapmaker.unpack(self._read(os.path.join(self.folder, mapmaker.MENUS)))
+                    d["off"] = menus.gray(d["s"])
                     self.app.post(lambda d=d: self._menus(d))
                     continue
                 if job == "ending":
@@ -205,6 +206,7 @@ class Atlas:
     def _menus(self, d):
         for n in ("z", "s", "bits"):
             self.app.backend.image("menu." + n, *d[n], bottom=True)
+        self.app.backend.image("menu.off", *d["off"], bottom=True)
         self.menus = True
 
     def _ending(self, d):
@@ -377,6 +379,7 @@ class MapView:
         self.lows = None, []                        # the same, and the places that hold who has no Power Bomb left
         self.paths = None, None, None, None         # the state and doors, the route.Route for them; from where, the way
         self.legs_done = 0
+        self.limits = 0, 0                          # how far the map goes, once it was drawn
         self.shown_of = None                        # a treasure the spoiler log led to: its ids, whose world
         self.told = None                            # what that was, for spot's words: (name, ids, sm)
         self.trail = collections.deque(maxlen=16)   # where the player was seen: [time, me()]
@@ -686,7 +689,8 @@ class MapView:
         if not p or not state or self.room.resting:
             return self.way[1:]                     # (as it was: between two rooms, say)
         room, here = (p["id"], (round(p["x"]), round(p["y"]))) if p["g"] == "s" else (0, None)     # (its square)
-        for_ = room, here, state.key, flags, self.going
+        falls = room in route.ROOMS and route.falls_short(room, p["x"] - route.ROOMS[room]["x"], p["y"] - route.ROOMS[room]["y"])
+        for_ = room, here, falls, state.key, flags, self.going
         if for_ == self.way[0]:
             return self.way[1:]
         if self.paths[0] != (state.key, flags):
@@ -697,10 +701,10 @@ class MapView:
             if room not in route.ROOMS:
                 return self.way[1:]
             square = here[0] - route.ROOMS[room]["x"], here[1] - route.ROOMS[room]["y"]
-            starts = r.start(room, square)
-        if start != (self.going, set(starts)):      # (not for each step they take)
+            starts = r.start(room, square, falls)
+        if start != (self.going, starts):           # (anew from each square: another way may be better from there)
             to = next((i for i in self.going if i not in self.done), self.going[0])
-            start, way = (self.going, set(starts)), r.find(starts, route.home(to))
+            start, way = (self.going, starts), r.plan(starts, route.home(to))
             self.paths = key, r, start, way
         legs, lack = route.legs(r, way, room, square) if way else ([], None)
         before = self.way[1]
@@ -721,7 +725,8 @@ class MapView:
         if leg.stop is not None:
             return needs
         if len(legs) == 1:
-            return "On this map: " + self.named(self.going)
+            first = self.paths[1].first if self.paths[1] else ""
+            return ("Beat %s first, then: " % first if first else "") + self.named(self.going)
         if not leg.to:
             step = "warp %d to Zelda's worlds" % (WARP_ROOMS.index(leg.room) + 1)
         elif leg.area is None:
@@ -731,6 +736,8 @@ class MapView:
             step = ("%s to %s" % ("down" if leg.area < legs[1].area else "up", lift[3]) if lift else
                     "on to " + AREAS[legs[1].area])
         n = self.legs_done
+        if lack is None and self.paths[1].first:
+            step += "\nBeat %s first" % self.paths[1].first
         return "%d of %d: %s" % (n + 1, n + len(legs), step) + ("\n%s later on" % needs if lack is not None else "")
 
     def named(self, ids):
@@ -750,7 +757,8 @@ class MapView:
                 continue
             points = [tuple(map(round, at(*q))) for q in leg.cells]
             cut = len(points) - 1 if leg.stop is None else leg.stop
-            free, rest = (points[:cut + 1], points[cut:]) if leg.free else ([], points)
+            there = [tuple(map(round, at(*leg.at)))] if leg.at else points[cut:cut + 1]      # (solid right up to it)
+            free, rest = (points[:cut + 1] + there, there + points[cut + 1:]) if leg.free else ([], points)
             for grow, color in ((6, BLACK), (4, GOLD)):
                 for x, y in _dots(rest):
                     c.rect(x - grow, y - grow, grow * 2, grow * 2, color, grow)
@@ -766,7 +774,7 @@ class MapView:
             if leg.area != self.area or not leg.cells:
                 continue
             if leg.stop is not None:
-                x, y = map(round, at(*leg.cells[leg.mark]))
+                x, y = map(round, at(*(leg.at or leg.cells[leg.mark])))
                 c.rect(x - 8, y - 8, 16, 16, BLACK, 8)
                 c.rect(x - 6, y - 6, 12, 12, "#F03020", 6)
                 c.rect(x - 4, y - 1, 8, 3, INK)
@@ -832,16 +840,34 @@ class MapView:
         if not self.say() and not place:
             self.app.note(self.count(name, ids, sm))
 
+    def let_go(self):
+        """a tap beside everything: nothing is chosen any more"""
+        if self.chosen is not None:
+            self.chosen = self.target = self.told = self.shown_of = None
+            self.app.note_text, self.app.dirty = "", True
+
     def tell(self, text, seconds=4):
         """what a mark that is no treasure is; the treasure tapped before it is let go"""
         self.chosen = self.target = self.told = self.shown_of = None
         self.app.note(text, seconds)
 
-    def say(self):
-        """tells what the treasure tapped last is, where the player wants to know -> whether it did"""
+    def secret(self):
+        """what the treasure tapped last is, where the player wants to know, or nothing"""
         name, ids, _ = self.told or ("", (), 0)
         tell = self.told_of(ids) if ids and self.chosen == tuple(ids) else ()
-        what = self.treasure(tell, name if len(tell) == len(ids) else game.LOCATIONS[tell[0]][0]) if tell else ""
+        return self.treasure(tell, name if len(tell) == len(ids) else game.LOCATIONS[tell[0]][0]) if tell else ""
+
+    def words(self):
+        """the treasure that is chosen, for the status line as long as it is"""
+        if self.told and self.chosen == tuple(self.told[1]):
+            return self.secret() or self.count(*self.told)
+        if self.shown_of and self.shown_of == (self.chosen, self.room.world or 0):      # (a hint or the log led there)
+            return self.named(self.chosen) or game.LOCATIONS[self.chosen[0]][0]
+        return ""
+
+    def say(self):
+        """tells what the treasure tapped last is, where the player wants to know -> whether it did"""
+        what = self.secret()
         if what:
             self.app.note(what, 5)
         return bool(what)
@@ -1468,8 +1494,8 @@ class MapView:
                 x, y = map(round, at(x, y))
                 name = ends[1 - end][3].upper()
                 w, high = len(name) * 8 * k + 7 * k, 12 * k
-                left = x - r - w if side == 2 else x + r if side > 0 else x + r - w if side == 0 else x - r
-                top = y - high // 2 + (0, 0, r + high // 2 + 1, -r - high // 2 - 1)[2 - side]
+                left = x - r - w if side == 2 else x + r if side == 1 else x + r - w if side == 0 else x - r
+                top = y - high // 2 + {0: r + high // 2 + 1, 3: r + high // 2 + 1, -1: -r - high // 2 - 1}.get(side, 0)
                 if not self._seen(c, x, y, w + r):
                     continue
                 go = lambda n=n, end=end: self.ride(n, 1 - end)
@@ -1478,12 +1504,16 @@ class MapView:
                     big = 24 if self.zoom else 11
                     c.image("map.s1", (26 * 8, 8 * 8, 8, 8), x - big // 2, y - big // 2, big, big)
                 if hall:                            # which way it leads
-                    right = (end == 0) != (n == len(zebes.LIFTS) + 1)       # (the middle one is on the far side)
-                    for grow, color in ((1, BLACK), (0, "#F01818")):
+                    right = (end == 0) != (n - len(zebes.LIFTS) in zebes.LEFT)
+                    shut = (n - len(zebes.LIFTS), end) in zebes.ONE_WAY
+                    for grow, color in ((1, BLACK), (0, "#8C8894" if shut else "#F01818")):
                         for i in range(4 * k):
                             tall = (4 * k - i) * 2 + 2 * grow
                             c.rect(x + (i * k if right else -i * k) - grow,
                                    y - tall // 2, k + 2 * grow, tall, color)
+                c.hit("lift:%d.%d" % (n, end), x - 14, y - 14, 28, 28, go, near=True)
+                if not name:
+                    continue
                 c.rect(left - 1, top - 1, w + 2, high + 2, BLACK)       # (as the game's own maps name them)
                 c.rect(left, top, w, high, GOLD if lit else "#A5FFFF")
                 c.rect(left + k, top + k, w - 2 * k, high - 2 * k, "#3A2654")
@@ -1491,7 +1521,6 @@ class MapView:
                     if ch != " ":
                         c.image("map.letters", ((ord(ch) - 65) * 8, 0, 8, 8), left + (4 + i * 8) * k, top + 3 * k,
                                 8 * k, 8 * k)
-                c.hit("lift:%d.%d" % (n, end), x - 14, y - 14, 28, 28, go, near=True)
                 c.hit("lift:%d.%d-" % (n, end), left, top + high // 2 - 14, w, 28, go, near=True)
 
     def _metroid(self, c, top, h):
@@ -1538,8 +1567,9 @@ class MapView:
                 self._warning(c, at, room, box, "Bring " + words)
             return at
         if self.zoom:
+            side = 7 if self.area == 3 else 1               # (the ship has the names of its doors at its sides)
             at = self._map(c, ("s", self.area), own, middle, 8 * s, (64, 32), box, paint,
-                           (x0 - 1, y0 - 1, x1 + 1, y1 + 1))
+                           (x0 - side, y0 - 1, x1 + side, y1 + 1))
         else:
             c.clip(*box)
             at = paint(c, *middle)

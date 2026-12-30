@@ -1242,10 +1242,10 @@ class Backend:
             if was:
                 gc.enable()
 
-    def keep(self):
-        """-> a copy of the bottom panel's picture, as it is now"""
-        pixels, pitch = self.pictures[1]
-        return C.create_string_buffer(C.string_at(pixels, pitch * self.painters[1].h), pitch * self.painters[1].h)
+    def keep(self, n=1):
+        """-> a copy of a panel's picture, as it is now; the bottom one's"""
+        pixels, pitch = self.pictures[n]
+        return C.create_string_buffer(C.string_at(pixels, pitch * self.painters[n].h), pitch * self.painters[n].h)
 
     def photo(self):
         """-> (w, h, blue green red and a fourth byte for each pixel) of the bottom panel's picture"""
@@ -1289,9 +1289,31 @@ class Backend:
             self.display.show(1, *((pixels, pitch) if k == 1 else (without, pitch, lay)))
         self._steps(seconds, step)
 
-    def iris(self, seconds, closes, stop):
+    def wipe(self, old, seconds, away):
+        """from old, a copy of each panel's picture, to their last ones: these come up in a circle that grows, or away: the
+        old ones go in one that shrinks"""
+        def step(k):
+            for n, p in enumerate(self.display.panels):
+                new, pitch = self.pictures[n]
+                if k == 1:
+                    self.display.show(n, new, pitch)
+                    continue
+                was, mx, my = C.addressof(old[n]), p.w // 2, p.h // 2
+                around_, within = (new, was) if away else (was, new)
+                r = (1 - k if away else k) * math.hypot(mx, my) * 1.01
+
+                def lay(at, size):
+                    for d in range(min(my, math.ceil(r))):
+                        half = min(mx, int(math.sqrt(r * r - d * d)))
+                        x, wide = (mx - half) * 4, half * 8
+                        for y in (my - d - 1, my + d):
+                            C.memmove(at + y * size + x, within + y * pitch + x, wide)
+                self.display.show(n, around_, pitch, lay)
+        self._steps(seconds, step)
+
+    def iris(self, seconds, closes, stop, unlit=()):
         """both panels' last pictures come out of the dark in a circle, or go: each step copies them, and fills in the
-        dark, which is quick enough for each of the panels' own beats"""
+        dark, which is quick enough for each of the panels' own beats. unlit: the panels that show nothing meanwhile"""
         views = {}
 
         def dark(p, r):
@@ -1309,9 +1331,10 @@ class Backend:
             fills = {}
             for n, p in enumerate(self.display.panels):
                 if self.pictures[n]:
-                    if (p.w, p.h) not in fills:
-                        fills[p.w, p.h] = dark(p, (1 - k if closes else k) * math.hypot(p.w / 2, p.h / 2) * 1.01)
-                    self.display.show(n, *self.pictures[n], fills[p.w, p.h])
+                    key = p.w, p.h, n in unlit
+                    if key not in fills:
+                        fills[key] = dark(p, 0 if key[2] else (1 - k if closes else k) * math.hypot(p.w / 2, p.h / 2) * 1.01)
+                    self.display.show(n, *self.pictures[n], fills[key])
         try:
             self._steps(seconds, step, stop)
         finally:

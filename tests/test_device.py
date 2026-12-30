@@ -373,8 +373,37 @@ for away in (True, False):
     assert red == sorted(red, reverse=away) and max(red) > 300, red
 pw, ph, px = b.photo()                                          # a screenshot is what the panel shows
 assert (pw, ph, px) == (bottom.w, bottom.h, pic(bottom))
+# from one page to another: the new one within a circle that grows, or the old one within one that shrinks
+def flat(color):
+    b.last = [None, None]
+    b.present([("r", 0, 0, 640, 480, color, 0)], [("r", 0, 0, 640, 480, color, 0)])
+for away in (False, True):
+    flat("#FF0000")
+    olds, b.hold = [b.keep(0), b.keep(1)], True
+    flat("#0000FF")
+    b.hold = False
+    steps, show = [[], []], b.display.show
+
+    def watch(n, *q):
+        show(n, *q)
+        steps[n].append(pic(b.display.panels[n]))
+    b.display.show = watch
+    b.wipe(olds, 1, away)
+    b.display.show = show
+    for n, p in enumerate(b.display.panels):
+        px, pitch = b.pictures[n]
+        new = b"".join(ctypes.string_at(px + y * pitch, p.w * 4) for y in range(p.h))
+        assert steps[n][-1] == new
+        assert len(steps[n]) >= 4, len(steps[n])
+        cell = lambda s, x, y: s[(y * p.w + x) * 4:][:4]
+        blue, red = cell(new, p.w // 2, p.h // 2), b"\0\0\xff\xff"
+        share = [sum(cell(s, x, y) == blue for y in range(1, p.h, 7) for x in range(1, p.w, 7)) for s in steps[n]]
+        assert blue != red and share == sorted(share) and share[0] < share[-1] / 9, share[:9]
+        middle = steps[n][len(steps[n]) // 2]
+        assert (cell(middle, p.w // 2, p.h // 2) == red) == away and (cell(middle, 1, 1) == red) != away
 # the app opens out of the dark and closes into it: each step has the finished picture within a circle, and nothing around it
 a.game_up, a.stack = False, a.stack[:1]
+sys.modules["smz3.app"].OPENING = 1.8                            # (a busy computer takes its time over each picture)
 for closes in (False, True):
     steps, show = [[], []], b.display.show
 

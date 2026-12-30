@@ -5,6 +5,7 @@ from . import game, icons, mapmaker, ui
 from .ui import BLACK, GOLD, INK, METROID, W, ZELDA
 
 LASTS, MIDDLE, HALF = 4.4, 224, 62      # seconds; the banner's middle and half its height
+OPENS = .3                              # and until the banner is open, or closed
 MANY = 3                                # with more than these still to tell, the status line alone does
 _SPARKS = [(i * 2.39996, 150 + i * 53 % 230, 6 + i * 7 % 9, i % 3) for i in range(42)]     # angle, reach, size, colour
 
@@ -12,6 +13,17 @@ _SPARKS = [(i * 2.39996, 150 + i * 53 % 230, 6 + i * 7 % 9, i % 3) for i in rang
 def _out(t):
     """0 to 1, fast at first"""
     return 1 - (1 - min(1, max(0, t))) ** 3
+
+
+def _ease(t):
+    """0 to 1, slow at both ends"""
+    t = min(1, max(0, t))
+    return t * t * (3 - 2 * t)
+
+
+def moves(t):
+    """whether all of the banner is on its way: nothing else is to hold it up then"""
+    return t < OPENS + .25 or LASTS - OPENS - .05 < t < LASTS
 
 
 def _size(name, room):
@@ -34,7 +46,7 @@ def draw(c, news, t, marks):
             x, y = W / 2 + math.cos(angle) * far * 1.5, MIDDLE + math.sin(angle) * far
             if 0 < x < W and 0 < y < ui.H:
                 c.rect(round(x - left / 2), round(y - left / 2), round(left), round(left), (GOLD, lit, INK)[k])
-    half = round(HALF * min(_out(t / 0.22), _out((LASTS - t) / 0.22)))
+    half = round(HALF * min(_ease(t / OPENS), _ease((LASTS - t) / OPENS)))
     c.rect(0, MIDDLE - half - 7, W, 2 * half + 14, BLACK)
     c.rect(0, MIDDLE - half - 4, W, 2 * half + 8, GOLD)
     c.rect(0, MIDDLE - half, W, 2 * half, c.th.panel)
@@ -45,8 +57,8 @@ def draw(c, news, t, marks):
             c.rect(round(a), y, round(b - a), 4, INK)
     if half < HALF - 8:
         return True
-    icon, late = game.item_icon(news.item), 1 - _out((t - 0.12) / 0.3)
-    big = round(80 * (1 + 0.35 * max(0, 1 - t / 0.45)) + 4 * math.sin(t * 9))
+    icon, late = game.item_icon(news.item), 1 - _out((t - OPENS * .8) / 0.4)
+    big = 2 * round(40 * (1 + 0.35 * (1 - _ease((t - OPENS * .8) / 0.4))))      # (even, so that its middle stays put)
     y = MIDDLE - big // 2
     if icon:
         c.image("icons", icons.source(icon, True), 78 - big // 2, y, big, big)

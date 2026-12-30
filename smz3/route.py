@@ -4,7 +4,7 @@ import heapq
 import json
 import os
 
-from . import game, logic, ways
+from . import game, halts, logic, ways
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "rooms.json"), encoding="utf-8") as _f:
     ROOMS = {int(k, 16): v for k, v in json.load(_f).items()}
@@ -43,9 +43,16 @@ def spot(room, point):
     return tuple(at) if at[0] >= 0 else None
 
 
+def falls_short(room, x, y):
+    """whether who is just there, in squares from the room's corner, hasn't got to the door that ways.SHORT tells of"""
+    _, _, x0, y0, x1, y1 = ways.SHORT.get(room, (0, 0, -9, -9, 99, 99))
+    return not (x0 <= x <= x1 and y0 <= y <= y1)
+
+
 def squares(room, a, b):
     """from one square of a room to another, by the squares a body can pass between; where something is in between (an
-    elevator's platform, blocks to break), through it, but never out of the room"""
+    elevator's platform, blocks to break), through it, but never out of the room. Of ways as short, the one that goes across as high up as it can: up at once,
+    and down late, not along the ground below a ledge"""
     r = ROOMS[room]
     w, h, links = r["w"], r["h"], r["l"]
     a, b = ((min(max(x, 0), w - 1), min(max(y, 0), h - 1)) for x, y in (a, b))
@@ -61,7 +68,7 @@ def squares(room, a, b):
         for q, on in (((x + 1, y), right(x, y)), ((x - 1, y), x and right(x - 1, y)),
                       ((x, y + 1), down(x, y)), ((x, y - 1), y and down(x, y - 1))):
             if 0 <= q[0] < w and 0 <= q[1] < h and q not in back:
-                far = cost + (1 if on else 50 if used(*q) else 200)
+                far = cost + (1 if on else 50 if used(*q) else 200) + (y / 4096 if q[1] == y else 0)
                 if far < best.get(q, 1e9):
                     best[q], n = far, n + 1         # (n: of two as good the first, as they were found)
                     heapq.heappush(todo, (far, n, q, at))
@@ -78,6 +85,7 @@ class Route:
         if not _links:
             _index()
         self.state, self.flags, self.known = state, flags, {}
+        self.first = ""             # who has to be beaten on the way plan() found
 
     def ok(self, rule):
         if rule == "True":
@@ -226,13 +234,59 @@ class Route:
             out.append(back[out[-1][0]])
         return out[::-1]
 
+    def plan(self, starts, target):
+        """find(), but by way of Phantoon where the ship is still without power: until it is beaten most of its doors stay
+        shut, and what lies in its rooms isn't there"""
+        way, self.first = self.find(starts, target), ""
+        (area, flag), name = ways.PHANTOON[1:]
+        if not way or len(self.flags) <= area or self.flags[area] & flag:
+            return way
+        if not (target[0] in ways.DEAD and target != ways.THERE or any(
+                rule == "Ship" or "Ship and" in str(rule) or rule == ways.PHANTOON[0] for _, rules in way for rule in rules)):
+            return way
+        flags = bytearray(self.flags)
+        flags[area] |= flag
+        there = self.find(starts, ways.LAIR)
+        on = Route(self.state, bytes(flags)).find({ways.LAIR: 0}, target)
+        if not there or not on:
+            return way
+        self.first = name
+        return there[:-1] + on
+
+    def halt(self, a, b, here, to):
+        """from one point of a room on to the next, with something in the way that one can't do yet -> (the squares from here
+        to there, (the last of them before it, exactly where it is), or None where that isn't known)"""
+        room = a[0]
+        climb, high, blocks = halts.HALTS.get((room, _parts[a], _parts[b]), ("", 0, ()))
+        path, stop = squares(room, here, to), None
+        for rule, x, y in blocks:
+            if not self.ok(rule):
+                at, sq = (x / 16 - .47, y / 16 - .47), (x // 16, y // 16)
+                path = squares(room, here, sq)
+                k = len(path) - 1
+                path += squares(room, sq, to)[1:]
+                stop = k, sq
+                for j in (k, k - 1):                        # (in that square: on the way out of it, or into it)
+                    if 0 <= j < len(path) - 1:
+                        (x0, y0), (x1, y1) = path[j:j + 2]
+                        far = (at[0] - x0) * (x1 - x0) + (at[1] - y0) * (y1 - y0)
+                        if (j == k and far > 0) or (j < k and far < 1):
+                            stop = j, (x0 + (x1 - x0) * far, y0 + (y1 - y0) * far)
+                            break
+                break
+        if climb and not self.ok(climb):
+            n = next((n for n, (x, y) in enumerate(path) if not high >> y * ROOMS[room]["w"] + x & 1), len(path))
+            if n < len(path) and (not stop or n <= stop[0]):
+                stop = max(0, n - 1), path[max(0, n - 1)]
+        return path, stop
+
     def _price(self, rules):
         if rules not in self.known:
             self.known[rules] = max(1, sum(map(_weight, self.missing(rules))))
         return self.known[rules]
 
-    def start(self, room, square):
-        """for find(): the points nearest to a square of a room, and those one can walk to from there"""
+    def start(self, room, square, falls=False):
+        """for find(): the points nearest to a square of a room, and those one can walk to from there. falls: falls_short()"""
         found = {}
         for (r, point), part in _parts.items():
             if r == room:
@@ -240,6 +294,8 @@ class Route:
                 if at:
                     found[r, point] = abs(at[0] - square[0]) + abs(at[1] - square[1])
         near = _parts[min(found, key=lambda k: (found[k], k[1]))] if found else None
+        if falls and near == _parts[room, ways.SHORT[room][0]]:
+            near = _parts[room, ways.SHORT[room][1]]
         return {k: far for k, far in found.items() if _parts[k] == near}
 
 
@@ -365,16 +421,19 @@ class Leg:
     def __init__(self, area, free):
         self.area, self.free, self.cells = area, free, []
         self.stop = self.mark = self.room = self.to = None
+        self.at = None              # exactly where that is, between this square and the next, where it is known
 
 
 def legs(route, way, room=0, square=None):
     """-> (the Legs of a way that find() found, what is missing where it stops, in words, or None).
     room, square: where the player is, in Super Metroid"""
     out, lack = [], None
-    here = room and tuple(square)
+    here, there = room and tuple(square), False
     if here and way[1:] and way[0][0][0] == way[1][0][0] == room and not \
             [x for x in way[0][1] if not route.ok(x)]:
         way = way[1:]                               # (straight to the first way out)
+    elif here and way[1:]:
+        there = way[0][0][0] == way[1][0][0] == room    # (something is in the way to it, but no other point is on it)
     for k, (at, rules) in enumerate(way):
         last = way[k - 1][0] if k else None
         area = None if at == ZELDA else ROOMS[at[0]]["a"]
@@ -390,9 +449,18 @@ def legs(route, way, room=0, square=None):
             if last not in (None, ZELDA) and last[0] != at[0]:      # through a door, to where it lets one out
                 x, y = ROOMS[last[0]]["d"][int(last[1])][3:5]
                 here, room = (min(max(x, 0), r["w"] - 1), min(max(y, 0), r["h"] - 1)), at[0]
-            if here and at[0] == room:              # from where they stand, or the last point in this room
+            start = here
+            if there and not k:
+                path = [here]
+            elif here and at[0] == room:            # from where they stand, or the last point in this room
                 path = squares(room, here, to) if to else [here]
             here, room = path[-1] if path else None, at[0]
+            halt = None
+            if here and to and leg.stop is not None and leg.mark is None and last != ZELDA and last[0] == at[0]:
+                path, halt = route.halt(last, at, start, to)
+            if halt:
+                leg.stop, leg.at = len(leg.cells) - 1 + halt[0], (r["x"] + halt[1][0], r["y"] + halt[1][1])
+                leg.mark = leg.stop
             if leg.stop is not None and leg.mark is None:       # (what is in the way there is somewhere between)
                 leg.mark = leg.stop + (len(path) if last != ZELDA and last[0] == at[0] else 0) // 2
             leg.cells += [q for q in ((r["x"] + x, r["y"] + y) for x, y in path) if q != (leg.cells or [None])[-1]]
