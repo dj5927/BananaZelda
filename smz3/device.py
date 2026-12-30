@@ -1,9 +1,11 @@
 """The RG DS and RG DS Plus: both panels through DRM, drawing with SDL2 in memory, buttons and
 touch from evdev. The companion holds the display; the top panel is lent to RetroArch while a game
 runs, the way Banana OS's own menu does it (banana-ui's kms.cpp, banana-leaseshim.c)."""
+import array
 import collections
 import ctypes as C
 import fcntl
+import gc
 import glob
 import math
 import mmap
@@ -220,8 +222,8 @@ class Display:
         return self.drm.drmModeSetCrtc(self.fd, p.crtc, p.buffers[p.front]["fb"], 0, 0, C.byref(con), 1,
                                        C.byref(p.mode)) == 0
 
-    def show(self, n, pixels, pitch):
-        """pixels: the address of a finished picture"""
+    def show(self, n, pixels, pitch, finish=None):
+        """pixels: the address of a finished picture; finish(the panel's own memory, its pitch): what comes on top"""
         p = self.panels[n]
         if n == 0 and self.leased:
             return
@@ -233,6 +235,8 @@ class Display:
         else:
             for y in range(p.h):
                 C.memmove(back["at"] + y * back["pitch"], pixels + y * pitch, row)
+        if finish:
+            finish(back["at"], back["pitch"])
         p.front ^= 1
         p.sent = time.monotonic()
         for _ in range(4):
@@ -354,7 +358,8 @@ class Painter:
         for lib, name, res, args in (
                 (s, "SDL_CreateRGBSurfaceWithFormat", S, [u32, C.c_int, C.c_int, C.c_int, u32]),
                 (s, "SDL_CreateRGBSurfaceWithFormatFrom", S, [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int, u32]),
-                (s, "SDL_FillRect", C.c_int, [S, P(Rect), u32]), (s, "SDL_FreeSurface", None, [S]),
+                (s, "SDL_FillRect", C.c_int, [S, P(Rect), u32]),
+                (s, "SDL_FillRects", C.c_int, [S, C.c_void_p, C.c_int, u32]), (s, "SDL_FreeSurface", None, [S]),
                 (s, "SDL_UpperBlit", C.c_int, [S, P(Rect), S, P(Rect)]),
                 (s, "SDL_UpperBlitScaled", C.c_int, [S, P(Rect), S, P(Rect)]),
                 (s, "SDL_SetClipRect", C.c_int, [S, P(Rect)]), (s, "SDL_SetSurfaceBlendMode", C.c_int, [S, C.c_int]),
@@ -1143,6 +1148,17 @@ class Input:
         return out
 
 
+def around(w, h, r, step):
+    """-> (array of x, y, w, h; how many): the boxes that leave a circle in the middle of a panel, in steps that high"""
+    out, mx, my = array.array("i"), w // 2, h // 2
+    for d in range(0, my, step):                    # rows this far from the middle, above it and below
+        half = int(math.sqrt(max(0, r * r - d * d)))
+        if half < mx:
+            for y in (my - d - step, my + d):
+                out.extend((0, y, mx - half, step, mx + half, y, w - mx - half, step))
+    return out, len(out) // 4
+
+
 class Backend:
     def __init__(self):
         self.display = Display()
@@ -1154,6 +1170,8 @@ class Backend:
         os.set_blocking(self.wake_r, False)
         os.set_blocking(self.wake_w, False)
         self.last = [None, None]
+        self.pictures = [None, None]        # where the last one of each panel is, and its pitch
+        self.hold = False                   # they are drawn, but not shown
         self.rush = False                   # what lies on top of the bottom panel's picture covers all of it and never rests
         self.names = set()
         self.lease_fd = None
@@ -1204,8 +1222,95 @@ class Backend:
         for n, ops, more in ((0, top, above), (1, bottom, over)):
             if ops is not None and (ops, more) != self.last[n]:
                 self.last[n] = ops, more
-                self.display.show(n, *self.painters[n].paint(ops, more, n == 0 or self.rush))
+                self.pictures[n] = self.painters[n].paint(ops, more, n == 0 or self.rush)
+                if not self.hold:
+                    self.display.show(n, *self.pictures[n])
         return self.display.waited - waited
+
+    def _steps(self, seconds, step, stop=lambda: False):
+        """step(from 0 to 1) shows a picture, as often as the panels take one; nothing else goes on"""
+        was, began, k = gc.isenabled(), time.monotonic(), 0
+        gc.disable()                                # (it would hold up one or another)
+        try:
+            while k < 1 and not stop():
+                start = time.monotonic()
+                k = min(1, (start - began) / seconds)
+                step(k)
+                if not self.display.tells:          # (nothing to wait for)
+                    time.sleep(max(0, start + 1 / 60 - time.monotonic()))
+        finally:
+            if was:
+                gc.enable()
+
+    def keep(self):
+        """-> a copy of the bottom panel's picture, as it is now"""
+        pixels, pitch = self.pictures[1]
+        return C.create_string_buffer(C.string_at(pixels, pitch * self.painters[1].h), pitch * self.painters[1].h)
+
+    def sweep(self, old, seconds, away, lines, rests=None):
+        """from old to the bottom panel's last picture: a row of buttons slides out to the right, or in from there. lines:
+        where the map begins, the row, and what is below it; where the row ends. rests: a box that doesn't go with the map"""
+        p, (pixels, pitch) = self.painters[1], self.pictures[1]
+        top, row, low, _ = (round(v * p.k) + p.dy for v in lines)
+        edge = min(p.w, round(lines[3] * p.k) + p.dx)
+        left = p.dx
+        new, was = pixels, C.addressof(old)
+        with_, without = (was, new) if away else (new, was)
+        # the map has another height without the row, and so its middle is elsewhere: it moves there with it
+        at = [top + (row - top) * i // 9 for i in range(1, 9)]
+        a, b = left + round(60 * p.k), round(480 * p.k) * 4
+        box = p._box(*rests) if rests else None
+        line = lambda base, y: C.string_at(base + y * pitch + a * 4, b)
+        far = max(range(0, low - row), default=0, key=lambda d: (sum(line(with_, y) == line(without, y + d) for y in at), -d))
+        if sum(line(with_, y) == line(without, y + far) for y in at) < 4:
+            far = 0
+
+        def step(k):
+            q = k * k * (3 - 2 * k)
+            q = q if away else 1 - q                        # how far the row is gone
+            off, d = round(q * (edge - left)), round(far * (1 - q))
+
+            def lay(at, size):
+                if d:
+                    for y in range(top, low - d):
+                        C.memmove(at + y * size, without + (y + d) * pitch, p.w * 4)
+                    for y in range(box.y, box.y + box.h) if box else ():
+                        C.memmove(at + y * size + box.x * 4, without + y * pitch + box.x * 4, box.w * 4)
+                n = (edge - left - off) * 4
+                if n > 0:
+                    for y in range(row, low):
+                        C.memmove(at + y * size + (left + off) * 4, with_ + y * pitch + left * 4, n)
+            self.display.show(1, *((pixels, pitch) if k == 1 else (without, pitch, lay)))
+        self._steps(seconds, step)
+
+    def iris(self, seconds, closes, stop):
+        """both panels' last pictures come out of the dark in a circle, or go: each step copies them, and fills in the
+        dark, which is quick enough for each of the panels' own beats"""
+        views = {}
+
+        def dark(p, r):
+            s, step = self.painters[0].sdl, max(1, round(3 * min(p.w / ui.W, p.h / ui.H)))
+            boxes, n = around(p.w, p.h, r, step)
+
+            def fill(at, pitch):
+                view = views.get(at)
+                if not view:
+                    view = views[at] = s.SDL_CreateRGBSurfaceWithFormatFrom(at, p.w, p.h, 32, pitch, ARGB8888)
+                if n:
+                    s.SDL_FillRects(view, boxes.buffer_info()[0], n, 0xFF000000)
+            return fill
+        def step(k):
+            fills = {}
+            for n, p in enumerate(self.display.panels):
+                if self.pictures[n]:
+                    if (p.w, p.h) not in fills:
+                        fills[p.w, p.h] = dark(p, (1 - k if closes else k) * math.hypot(p.w / 2, p.h / 2) * 1.01)
+                    self.display.show(n, *self.pictures[n], fills[p.w, p.h])
+        try:
+            self._steps(seconds, step, stop)
+        finally:
+            for view in views.values():
+                self.painters[0].sdl.SDL_FreeSurface(view)
 
     def beat(self):
         """-> (when the top panel shows, or will show, its last picture; the seconds between two of its pictures)"""

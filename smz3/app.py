@@ -47,11 +47,14 @@ def clock(stamp):
     return time.strftime("%H:%M" if l[:3] == n[:3] else "%b %d, %H:%M", l)
 
 
-OPENING = .7                            # seconds until the app is out of the dark, once its first picture is there
+# the parts of the zoom's slider: the picture's size, and what is on it
+KNOBS = (("close.more", 24, 24, [(4, 10, 16, 4, 1), (10, 4, 4, 16, 1)]), ("close.less", 24, 12, [(4, 4, 16, 4, 1)]),
+         ("close.track", 12, 116, [(4, 4, 4, 108, 1.5)]), ("close.knob", 26, 26, [(4, 4, 18, 18, 9)]))
+OPENING = .6                            # seconds until the app is out of the dark, or back in it
 
 
 class App:
-    def __init__(self, store, backend, emulator, folders):
+    def __init__(self, store, backend, emulator, folders, opens=False):
         self.store, self.backend, self.emu, self.folders = store, backend, emulator, folders
         self.jobs = queue.Queue()
         self.dirty = True
@@ -74,8 +77,6 @@ class App:
         self.starting = None                # set once the emulator has been started, or couldn't be
         self.launch = None                  # launch.Launch: into the world, until their place is known; launch.Quick
         self.border = None                  # what surrounds a pixel-perfect picture
-        self.opening = None                 # as the app starts: [how long both panels have been opening, when last looked]
-        self.closing, self.gone = None, set()       # since when it closes; which panels are dark by then
         self.wait = None                    # launch.Wait: the game is at its title screen or its menu
         self.glass = None                   # glass.Glass: that of the Glass Tunnel, while they are in it
         self.voyage = None                  # voyage.Voyage: the player is on the way to another world
@@ -105,7 +106,8 @@ class App:
         self.atlas = mapview.Atlas(self)
         backend.image("glyphs", *ui.glyph_sheet(), bottom=True)
         backend.image("veil", 1, 1, bytes((12, 15, 18, 205)), bottom=True)
-        backend.image("clear", 40, 320, b"".join(bytes.fromhex(c[1:]) * (40 * 160) for c in (ui.SHADE, ui.GHOST)))
+        for name, w, h, shapes in KNOBS:
+            backend.image(name, w, h, ui.soft(w, h, shapes))
         backend.image("alarm", 160, 120 * SHADES, b"".join(bytes((255, 16, 24, 26 + 9 * i)) * (160 * 120) for i in range(SHADES)),
                       bottom=True)
         backend.image("alarm.edge", W, 10 * SHADES, b"".join(bytes((255, 16, 24, 60 + 21 * i)) * (W * 10) for i in range(SHADES)),
@@ -141,7 +143,11 @@ class App:
         self.above_calm = 0
         self.above_at, self.above_beats = 0, 2      # when its next picture is seen, and how many of the panel's that is
         emulator.on_exit = lambda: self.post(self._game_ended)
-        self.find_roms()
+        self.opening = opens                # it comes out of the dark first, and looks for the games then
+        if opens:
+            self.finding = True
+        else:
+            self.find_roms()
 
     # -- plumbing --------------------------------------------------------
 
@@ -449,16 +455,25 @@ class App:
     # -- one turn of the main loop ---------------------------------------
 
     def tick(self, wait=0.25):
+        if self.opening:
+            self.opening = False
+            self.title.born = time.monotonic()
+            try:
+                self._iris(False)
+            finally:
+                self.title.born = self.title.last = time.monotonic()    # (it goes on from the picture that was there)
+                self.finding, self.dirty = False, True
+                self.find_roms()
         now = time.monotonic()
         if self.sound:
             self.sound.want(self.settings["menu_music"])
         if self.toast_text and now > self.toast_until:
             self.toast_text, self.dirty = "", True
-        if self.closing and now - self.closing > 3:         # (whatever holds it up)
-            self.quit = True
         wait = min(wait, self._clock(now))
         for ev in self.backend.poll(0 if self.dirty and not self.held(now) else wait):
             self.input(*ev)
+        if self.quit:                       # (it stays dark)
+            return
         while True:
             try:
                 self.jobs.get_nowait()()
@@ -555,10 +570,6 @@ class App:
         if not self.game_up:
             t = ui.Canvas()
             self.screen.top(t)
-        if self.opening:
-            c.on_top(lambda c: self._open(c, "below"))
-            if t:
-                t.on_top(lambda c: self._open(c, "above"))
         self.over_due = None
         self.over = c.over()
         self.above = t
@@ -568,29 +579,42 @@ class App:
 
     def leave(self):
         """the app closes, into the dark"""
-        self.closing = self.closing or time.monotonic()
-        self.opening, self.dirty = [0, None], True
+        self.atlas.stop()
+        self._iris(True)
+        self.quit = True
 
-    def _open(self, c, panel):
-        """the app opens out of the dark in a circle, as the maps do, on both panels at once, and closes the same way.
-        What holds a picture up doesn't count, or one would miss it"""
-        if not self.opening:
+    def sweep(self, turn, away):
+        """turn() puts the row of buttons away, or has it back: the page before it and the one after are drawn once, and
+        the row slides between them"""
+        b = self.backend
+        self.pressed = None
+        if not hasattr(b, "sweep") or self.launch or self.voyage or self.party or self.toast_text or \
+                self.held(time.monotonic()):
+            return turn()
+        old, pages = b.keep(), [self.canvas]
+        turn()
+        self.dirty, b.hold = False, True
+        try:
+            self.draw()
+        finally:
+            b.hold = False
+        pages.append(self.canvas)
+        rests = next((h["box"] for h in pages[away].hits if h["key"] == "other"), None)     # (the sun, and the slider)
+        b.sweep(old, SLIDE, away, (92, 356, 428, 608), rests and (rests[0] + 8, 98, 36, 230))
+
+    def _iris(self, closes):
+        """the app opens out of the dark in a circle, as the maps do, on both panels at once, or closes the same way.
+        Nothing else goes on meanwhile: the two pictures are drawn once, and rest until it is over"""
+        b = self.backend
+        if not hasattr(b, "iris"):
             return
-        been, last = self.opening
-        if last is not None:
-            been += min(.05, max(0, self.now - last))
-        elif not self.closing:
-            self.title.born = self.title.last = self.now    # (what the title does as it begins is there to be seen)
-        if been >= OPENING and not self.closing:
-            self.opening = None
-            return
-        self.opening = [been, self.now if last is None else max(last, self.now)]
-        k = min(1, been / OPENING)
-        mapview.night(c, 0, 0, W, H, W / 2, H / 2, (1 - k if self.closing else k) * math.hypot(W / 2, H / 2))
-        if self.closing and k == 1:
-            self.gone.add(panel)                # (both are dark before it ends)
-            self.quit = self.quit or self.gone >= ({"below"} if self.game_up else {"below", "above"})
-        self.animate(rush=True)
+        self.title.last = max(self.title.last, time.monotonic())
+        b.hold = True
+        try:
+            self.draw()
+        finally:
+            b.hold = False
+        b.iris(OPENING, closes, lambda: self.quit)
 
     def _alarm(self, c):
         """red that comes and goes over the page, stronger along its edge, for as long as a boss keeps them waiting"""
@@ -644,8 +668,6 @@ class App:
     # -- input -----------------------------------------------------------
 
     def input(self, kind, *a):
-        if self.closing:
-            return
         if kind == "touch":
             self.on_touch(*a)
         elif kind == "key":
@@ -2132,7 +2154,6 @@ class RoomScreen(Screen):
         self.gear = False
         self.tour = None            # the tutorial: which step it is at, from 0
         self.toured = None          # and what was open before it
-        self.slid = 0               # since when the row of buttons slides
         self.ended = None           # the credits whose summary was shown
 
     def show_end(self):
@@ -2493,10 +2514,8 @@ class RoomScreen(Screen):
             return self.draw_wait(c, waits)
         self.draw_map(c)
         if self.map.picking:
-            if not self.slid and self.tools:
+            if self.tools:
                 self.draw_tools(c, 0)
-        elif self.slid:
-            c.on_top(self._slide)
         elif self.tools:
             self.draw_tools(c, 0)
             self.draw_tab(c, False)
@@ -2532,22 +2551,9 @@ class RoomScreen(Screen):
     def turn_tools(self):
         """the row of the emulator's buttons slides out of the way, and the map gets its place; or back"""
         a = self.app
-        a.set("tools", not a.settings["tools"])
-        self.slid = time.monotonic()
+        a.sweep(lambda: a.set("tools", not a.settings["tools"]), a.settings["tools"])
 
-    def _slide(self, c):
-        a = self.app
-        k = min(1, (a.now - self.slid) / SLIDE)
-        k = k * k * (3 - 2 * k)
-        away = not a.settings["tools"]
-        self.draw_tools(c, round((k if away else 1 - k) * 628))
-        self.draw_tab(c, False, away)
-        if k < 1:
-            a.animate()
-        else:
-            self.slid, a.dirty = 0, True
-
-    def draw_tab(self, c, big, away=False):
+    def draw_tab(self, c, big):
         """what the row goes away with, at the edge of the screen. big: the map is behind it"""
         a = self.app
         c.th = a.theme()
@@ -2555,7 +2561,7 @@ class RoomScreen(Screen):
         c.plate(x, y, 44, h, INK if a.pressed == "tools" else c.th.raised, None)
         for k in range(9):                                  # an arrow's head
             n = min(k, 8 - k)
-            c.rect(x + (15 - n * 2 if big or away else 11 + n * 2) - 4 * big, y + h // 2 - 9 + k * 2, 5, 3,
+            c.rect(x + (15 - n * 2 if big else 11 + n * 2) - 4 * big, y + h // 2 - 9 + k * 2, 5, 3,
                    BLACK if a.pressed == "tools" else INK, 1)
         if not big:
             self.hit_tab(c)
@@ -2632,7 +2638,7 @@ class RoomScreen(Screen):
         rests = a.game_up and self.tour is None and self.room.resting
         self.lifted = self.lifted if rests == self.lifted else None
         had = [len(z) for z in (c.hits, c.pans)]
-        wide = not self.tools and not self.slid      # (the map has the row's place too)
+        wide = not self.tools        # (the map has the row's place too)
         box = (0, 92, W, 336) if wide else (12, 92, 616, 264)
         m.draw(c, 92, box[3], wide)
         if m.view == "z" and m.zoom and m.inside is None and not m.picking and a.atlas.world:
@@ -2686,13 +2692,14 @@ class RoomScreen(Screen):
 
         def draw(c):
             on = round(track[0] + (high - m.close) / (high - low) * track[1])
-            parts = ((18, 14, 16, 4), (24, 8, 4, 6), (24, 18, 4, 6), (18, 158, 16, 4),      # (none lies over another:
-                     (24, 34, 4, on - 10 - track[0]), (24, on + 10 - y, 4, track[0] + track[1] - on - 10),  # one sees
-                     (14, on - 5 - y, 24, 10))                                              # through them)
-            for dx, dy, top in ((-2, 0, 0), (2, 0, 0), (0, -2, 0), (0, 2, 0), (0, 0, 160)):     # (as draw_other does)
-                for a, b, w, h in parts:
-                    if h > 0:
-                        c.image("clear", (0, top, w, h), x + a + dx, y + b + dy, w, h)
+            c.image("close.more", (0, 0, 24, 24), x + 14, y + 4, 24, 24)
+            c.image("close.less", (0, 0, 24, 12), x + 14, y + 154, 24, 12)
+            for top, end in ((track[0], on - 12), (on + 12, track[0] + track[1])):          # (none lies over another:
+                if end - top >= 4:                                                          # one sees through them)
+                    n = end - top - 4
+                    c.image("close.track", (0, 0, 12, 4 + n), x + 20, top - 4, 12, 4 + n)
+                    c.image("close.track", (0, 108, 12, 8), x + 20, end - 4, 12, 8)
+            c.image("close.knob", (0, 0, 26, 26), x + 13, on - 13, 26, 26)
         c.on_top(draw)
         c.hit("closer", x, y, 52, 30, lambda: m.set_close(m.close + .5))
         c.hit("close", x, y + 30, 52, 116, lambda: m.set_close(

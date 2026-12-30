@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import zipfile
 import zlib
 
@@ -841,57 +842,36 @@ class TitleScreen(unittest.TestCase):
                         self.assertAlmostEqual(at, about, delta=1)
 
     def test_the_app_opens_out_of_the_dark(self):
-        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
-        a.title.born -= 5
-        shown = {"below": [], "above": []}
-        old = a.backend.present
+        said = []
 
-        def dark(ops):
-            return sum(o[3] * o[4] for o in ops if o[0] == "r" and o[5] == mapview.NIGHT)
+        class Panels(Null):
+            hold = False
 
-        def present(top, bottom, over, above=()):
-            if bottom is not None or not top:
-                shown["below"].append(dark(over))
-            if top:
-                shown["above"].append(dark(above))
-            return old(top, bottom, over, above)
-        a.backend.present = present
-        a.opening = [0, None]
-        a.tick(0)
-        self.assertEqual((shown["below"][0], shown["above"][0]), (640 * 480,) * 2)      # nothing but the dark at first
-        self.assertLess(time.monotonic() - a.title.born, 1)             # what the title starts with is still to come
-        time.sleep(.3)                                                  # (held up: it doesn't jump on)
-        a.tick(0)
-        self.assertLess(a.opening[0], .11)
-        end = time.monotonic() + 4
-        while a.opening and time.monotonic() < end:
-            a.tick(.005)
-        self.assertIsNone(a.opening)
-        self.assertTrue(shown["below"][-1] == 0 or a.over_due is not None)      # what is left of it goes by itself
-        end = time.monotonic() + 1
-        while (shown["below"][-1] or shown["above"][-1]) and time.monotonic() < end:
-            a.tick(.005)
-        for name, seen in shown.items():
-            self.assertGreater(len(seen), 5, name)
-            self.assertEqual(seen, sorted(seen, reverse=True), name)    # it only ever opens
-            self.assertEqual(seen[-1], 0, name)
+            def present(self, top, bottom, over=(), above=()):
+                said.append(("held" if self.hold else "shown", bool(top), bool(bottom)))
 
-        a.screen.back()                                                 # and it closes the same way
-        a.tick(0)
-        self.assertIsInstance(a.screen, app.Ask)
-        for seen in shown.values():
-            seen.clear()
-        tap(a, "yes")
-        end = time.monotonic() + 4
-        while not a.quit and time.monotonic() < end:
-            a.tick(.005)
-            a.input("key", 1, True)                                     # (no more to press)
-        self.assertLess(time.monotonic(), a.closing + 3)
-        for name, seen in shown.items():
-            self.assertGreater(len(seen), 5, name)
-            self.assertEqual(seen, sorted(seen), name)
-            self.assertEqual(seen[-1], 640 * 480, name)
-        self.assertEqual(len(a.stack), 1)
+            def iris(self, seconds, closes, stop):
+                said.append(("closes" if closes else "opens", stop()))
+        with unittest.mock.patch.object(app.App, "find_roms", lambda s, again=False: said.append("looks")):
+            a = app.App(store.Store(tempfile.mkdtemp()), Panels(), emu.Emulator(), [], True)
+            self.assertEqual(said, [])                                  # nothing else is begun before it is open
+            a.tick(0)
+            self.assertEqual(said[:3], [("held", True, True), ("opens", False), "looks"])
+            self.assertEqual(said[3], ("shown", True, True))
+            self.assertLess(time.monotonic() - a.title.born, 1)
+            a.tick(0)
+            self.assertEqual(said.count("looks"), 1)
+            a.screen.back()
+            a.tick(0)
+            self.assertIsInstance(a.screen, app.Ask)
+            said.clear()
+            tap(a, "yes")
+            self.assertEqual(said, [("held", True, True), ("closes", False)])
+            self.assertTrue(a.quit and len(a.stack) == 1)
+            a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [], True)
+            a.tick(0)                                                   # (a panel that can't)
+            a.leave()
+            self.assertTrue(a.quit)
 
     def test_nothing_else_in_the_warp(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
@@ -1922,6 +1902,43 @@ class Play(unittest.TestCase):
                         there = ends[1 - end]
                         self.assertEqual((r.map.view, r.map.area, r.map.cam), ("s", there[0], list(there[1:3])))
 
+    def test_the_row_slides_between_two_pictures(self):
+        said = []
+
+        class Panels(Null):
+            hold = False
+
+            def present(self, *q):
+                said.append("held" if self.hold else "shown")
+
+            def keep(self):
+                said.append("kept")
+                return "old"
+
+            def sweep(self, *q):
+                said.append(q)
+        a, r, room = screen(map_zoom=True)
+        a.backend = Panels()
+        room.where = room.outdoors = {"g": "z", "w": 0, "x": 100, "y": 100}
+        for away in (True, False):
+            a.dirty = True
+            a.tick(0)
+            x, y, w, h = next(q["box"] for q in a.canvas.hits if q["key"] == "tools")
+            a.on_touch("down", x + 8, y + h // 2)                           # with a finger: the page is to be drawn then
+            a.tick(0)
+            said.clear()
+            a.on_touch("up", x + 8, y + h // 2)
+            self.assertFalse(a.dirty)
+            self.assertEqual(said[:2], ["kept", "held"])
+            self.assertEqual(said[2][0::2][:2], ("old", away))
+            self.assertEqual(said[2][4], (590, 98, 36, 230))                # the sun as it is without the row
+            self.assertEqual((len(said), a.settings["tools"]), (3, not away))
+        a.toast("Something", ui.GREEN)                                      # there is more on the page: no slide
+        a.tick(0)
+        said.clear()
+        tap(a, "tools")
+        self.assertEqual((set(said), a.settings["tools"]), ({"shown"}, False))
+
     def test_the_buttons_slide_away(self):
         a, r, room = screen(map_zoom=False)
         look = lambda: (setattr(a, "dirty", True), a.tick(0), {h["key"]: h for h in a.canvas.hits})[2]
@@ -1934,15 +1951,7 @@ class Play(unittest.TestCase):
         self.assertLessEqual(row | {"tools"}, set(look()))
         tap(a, "tools")
         self.assertFalse(a.settings["tools"])
-        self.assertFalse(row & set(look()))                     # on their way nothing is to be touched
-        self.assertTrue(a.over)
-        for k in (0.1, 0.2):
-            r.slid = time.monotonic() - k
-            look()
-        r.slid -= 1
-        a.tick(0)
-        look()
-        self.assertEqual(r.slid, 0)
+        self.assertFalse(row & set(look()))
         for spot in spots:
             room.where = spot
             for zoom in (False, True):
@@ -1960,7 +1969,6 @@ class Play(unittest.TestCase):
         look()
         tap(a, "tools")
         self.assertTrue(a.settings["tools"])
-        r.slid -= 1
         look()
         self.assertLessEqual(row | {"tools"}, set(look()))
         self.assertTrue(all(h == 264 for _, _, _, h in boxes()))
@@ -2787,11 +2795,20 @@ class Play(unittest.TestCase):
             a.dirty = True
             a.tick(0)
             ops = a.canvas.ops + a.over
-            tops = [o[3] for o in ops if o[0] == "i" and o[1] == "clear"]
-            self.assertEqual(tops, sorted(tops))                            # all of the shade first
-            self.assertEqual(tops.count(0), 4 * tops.count(160))
-            self.assertGreaterEqual(tops.count(160), 6)
+            parts = [o for o in ops if o[0] == "i" and o[1].startswith("close.")]
+            self.assertEqual({o[1] for o in parts}, {k[0] for k in app.KNOBS})
+            knob = next(o for o in parts if o[1] == "close.knob")
+            for o in parts:                                                 # (one lies on another by its shade at most)
+                if o[1] == "close.track":
+                    self.assertTrue(o[7] + o[9] <= knob[7] + 5 or o[7] >= knob[7] + knob[9] - 5, (o, knob))
             self.assertFalse([o for o in ops if o[0] == "r" and len(o[5]) > 7])
+        px = ui.soft(*app.KNOBS[3][1:])                                     # as clear as the sun, with edges as soft
+        at = lambda x, y: tuple(px[(y * 26 + x) * 4:][:4])
+        sheet, (x0, y0, w0, h0) = ui.glyph_sheet(), ui.glyph("sun", ui.GHOST)
+        self.assertEqual(at(0, 0)[3], 0)
+        self.assertGreater(at(13, 13)[3], 250)                              # (its own shade lies under it, as under the sun)
+        self.assertAlmostEqual(at(13, 13)[0], sheet[2][((y0 + 12) * sheet[0] + x0 + 12) * 4 + 3], delta=6)
+        self.assertGreater(len({at(x, 13) for x in range(13)}), 4)
 
     def test_the_worlds_keep_their_zoom(self):
         """whatever it is in a place, and whichever way one comes back out"""
@@ -2952,6 +2969,25 @@ class Play(unittest.TestCase):
         between = min(y + h, y2 + h2) + 2
         self.assertTrue(any(b[0] <= x + 9 < b[0] + b[2] and b[1] <= between < b[1] + b[3] for b in dark))
         r.end_tour()
+        room.seed = dict(room.seed, mode="multiworld")
+        for title, seen in (("Activity", ["tab:2"]), ("Players", ["tab:4", "share"]), ("The settings", ["reset", "quit"])):
+            r.start_tour()
+            r.step_tour([q.title for q in tour.steps(r)].index(title))
+            step = tour.steps(r)[r.tour]
+            hits, light = {}, tour.light
+            tour.light = lambda h, at: hits.update({q["key"]: q["box"] for q in h}) or light(h, at)
+            try:
+                look()
+            finally:
+                tour.light = light
+            high = 112 + 23 * len(ui.wrap(step.text, 17, 0, 640 - 72))
+            for k in seen:                                              # in the light, and clear of the words
+                x, y, w, h = hits[k]
+                self.assertTrue(y >= step.low or y + h <= step.low - high, (title, k))
+                self.assertTrue(any(b[0] <= x and b[1] <= y and x + w <= b[0] + b[2] and y + h <= b[1] + b[3]
+                                    for b in light([{"key": q, "box": b} for q, b in hits.items()], step.at)), (title, k))
+            self.assertTrue([o for o in a.over if o[0] == "i" and o[1] == "dusk" and o[3] == 120 * tour.GLASS])
+            r.end_tour()
         r.page, r.view = 0, 1
         look()
         tap(a, "tour")
@@ -5575,9 +5611,7 @@ class Soak(unittest.TestCase):
                     c = rnd.choice(list(hotkeys.BUTTONS))
                     n.next += [("key", c, True), ("key", c, False)]
                 a.tick(0.01)
-                if a.quit:                                      # (closed: as if started anew)
-                    a.quit, a.closing, a.opening = False, None, None
-                    a.gone.clear()
+                a.quit = False
                 played += a.game_up
                 steps += 1
                 time.sleep(0.001)

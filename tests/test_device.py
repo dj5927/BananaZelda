@@ -345,6 +345,58 @@ none.want(2)
 until(lambda: none.dead)
 assert none.hold()
 assert "ran out" not in open(tmp + "/log").read()
+pic = lambda p: b"".join(bytes(p.buffers[p.front]["map"])[y * p.buffers[p.front]["pitch"]:][:p.w * 4] for y in range(p.h))
+# a row slides out of one picture into another, whose map lies lower; it ends with just the new one
+rows = lambda shift, tray: [("r", 0, 0, 640, 480, "#101010", 0)] + [
+    ("r", 0, 92 + i * 6 - shift, 640, 6, "#%02X40%02X" % (i * 4, 255 - i * 4), 0) for i in range(62) if 92 <= 92 + i * 6 - shift < 428] + (
+    [("r", 0, 356, 640, 72, "#FF0000", 0), ("r", 40, 370, 100, 40, "#00FF00", 0)] if tray else [])
+last, show = [], b.display.show
+for away in (True, False):
+    b.present(None, rows(36 if away else 0, away))
+    old, b.hold = b.keep(), True
+    before = pic(bottom)
+    b.present(None, rows(0 if away else 36, not away))
+    b.hold = False
+    assert pic(bottom) == before                                # nothing of it shows yet
+    last.clear()
+
+    def watch(n, *q):
+        show(n, *q)
+        last.append(pic(bottom))
+    b.display.show = watch
+    b.sweep(old, .2, away, (92, 356, 428, 608))
+    b.display.show = show
+    px, pitch = b.pictures[1]
+    assert last[-1] == ctypes.string_at(px, pitch * bottom.h), away
+    y = round(390 * b.painters[1].k) + b.painters[1].dy
+    red = [s[y * bottom.w * 4:(y + 1) * bottom.w * 4].count(b"\x00\x00\xff\xff") for s in last]
+    assert red == sorted(red, reverse=away) and max(red) > 300, red
+# the app opens out of the dark and closes into it: each step has the finished picture within a circle, and nothing around it
+a.game_up, a.stack = False, a.stack[:1]
+for closes in (False, True):
+    steps, show = [[], []], b.display.show
+
+    def watch(n, *q):
+        show(n, *q)
+        steps[n].append(pic(b.display.panels[n]))
+    b.display.show = watch
+    a.dirty = True
+    (a.leave if closes else lambda: a._iris(False))()
+    b.display.show = show
+    for p, seen in zip(b.display.panels, steps):
+        full, black, was = seen[0 if closes else -1], b"\0\0\0\xff" * (p.w * p.h), None
+        assert len(seen) >= 4 and seen[-1 if closes else 0] == black != full, (closes, len(seen))
+        for s in seen[1:-1:3]:
+            row = lambda y, of: of[y * p.w * 4:(y + 1) * p.w * 4]
+            wide = []
+            for y in range(p.h):
+                r = row(y, s)
+                l = next((x for x in range(0, p.w, 1) if r[x * 4:x * 4 + 4] != black[:4]), p.w) if r != row(y, black) else p.w
+                assert r[l * 4:(p.w - l) * 4] == row(y, full)[l * 4:(p.w - l) * 4] if l * 2 < p.w else 1, (closes, y, l)
+                wide.append(max(0, p.w - 2 * l))
+            assert was is None or (sum(wide) <= was + p.w * 9 if closes else sum(wide) + p.w * 9 >= was), (closes, sum(wide), was)
+            was = sum(wide)
+assert a.quit
 b.close()
 log = open(tmp + "/log").read()
 assert "lease 202 %d" % top.crtc in log and "LEASED" not in log and "unknown" not in log, log

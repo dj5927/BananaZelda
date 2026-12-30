@@ -103,6 +103,7 @@ int SDL_FillRect(S *d, const R *r, uint32_t c) {
   for (int y = a.y; y < a.y + a.h; y++) for (int x = a.x; x < a.x + a.w; x++) if (in(d, x, y)) *at(d, x, y) = c;
   return 0;
 }
+int SDL_FillRects(S *d, const R *r, int n, uint32_t c) { for (int i = 0; i < n; i++) SDL_FillRect(d, r + i, c); return 0; }
 int SDL_UpperBlitScaled(S *s, const R *sr, S *d, R *dr) {
   R from = {0, 0, s->w, s->h}, to = {0, 0, d->w, d->h}; if (!sr) sr = &from; if (!dr) dr = &to;
   for (int y = 0; y < dr->h; y++) for (int x = 0; x < dr->w; x++) {

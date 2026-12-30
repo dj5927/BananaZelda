@@ -1,6 +1,7 @@
 """The drawing list and the widgets. Screens draw on a 640x480 canvas; a backend turns the list
 into pixels (SDL on the device, a web page on a computer)."""
 import json
+import math
 import os
 import struct
 import zlib
@@ -511,6 +512,28 @@ def glyph(name, color=INK):
     """where it is on the sheet, in this colour"""
     x, y, w, h = _G["icons"][name]
     return x, y + _G["tint"] * (_TINTS.index(color) if y < _G["tint"] else len(_TINTS) - 1), w, h
+
+
+def soft(w, h, shapes):
+    """shapes: (x, y, w, h, how round) -> RGBA of them all as one, to see through as the sun is on the map: GHOST with a
+    shade of SHADE around it, and edges as soft as a glyph's"""
+    def cover(x, y):
+        best = 0.0
+        for a, b, k, m, r in shapes:
+            dx, dy = max(abs(x + .5 - a - k / 2) - k / 2 + r, 0), max(abs(y + .5 - b - m / 2) - m / 2 + r, 0)
+            best = max(best, min(1, max(0, .5 - (math.hypot(dx, dy) - r) / 1.6)))
+        return best
+    has = [[cover(x, y) for x in range(-2, w + 2)] for y in range(-2, h + 2)]
+    ghost, shade, out = int(GHOST[7:], 16) / 255, int(SHADE[7:], 16) / 255, bytearray()
+    for y in range(2, h + 2):
+        for x in range(2, w + 2):
+            left = 1.0
+            for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2)):
+                left *= 1 - shade * has[y + dy][x + dx]
+            g = has[y][x] * ghost
+            a = g + (1 - g) * (1 - left)
+            out += bytes([round(255 * g / a) if a else 0] * 3 + [round(255 * a)])
+    return bytes(out)
 
 
 def glyph_sheet():

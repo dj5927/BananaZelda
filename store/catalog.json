@@ -28,10 +28,10 @@
     "bananaos": "0.8.1"
    },
    "release": {
-    "url": "https://github.com/studleylemon/BananaSMZ3/releases/download/v2.0.21/BananaSMZ3-2.0.21.zip",
-    "version": "2.0.21",
-    "sha256": "7c2eda6bfa2a569c52b8af1c04cabb458df6a5f2074817f9d4d8e3e26181c746",
-    "size": 4631909
+    "url": "https://github.com/studleylemon/BananaSMZ3/releases/download/v2.0.22/BananaSMZ3-2.0.22.zip",
+    "version": "2.0.22",
+    "sha256": "b50ac4bb00cfc4efe0062869ff4021d55dde41bc4950c7eb92b0a0bd86462624",
+    "size": 4633957
    },
    "package": {
     "root": "bananasmz3",
@@ -1582,10 +1582,10 @@
     "rgds-plus"
    ],
    "release": {
-    "url": "https://github.com/jesussaves-dev/balatro-bananaos/releases/download/v1.0.2/balatro-banana-1.0.2-bananaos-aarch64.tar.gz",
-    "version": "1.0.2",
-    "sha256": "875982fe73cd4ddd29aa8fb6dcdc5790d53186a8610d386af0f154325d8f0090",
-    "size": 2302801
+    "url": "https://github.com/jesussaves-dev/balatro-bananaos/releases/download/v1.0.3/balatro-banana-1.0.3-bananaos-aarch64.tar.gz",
+    "version": "1.0.3",
+    "sha256": "6aa6ab5f43b03119de97b2d149ce495189e9fdb42346fb32a198392b4c59cc4f",
+    "size": 2302933
    },
    "package": {
     "root": "balatrobanana",

@@ -6,10 +6,11 @@ import collections
 from . import ui
 from .ui import GOLD, INK, H, W
 
-Step = collections.namedtuple("Step", "title text at page view gear")     # at: a box, or the keys of what is in the light
+Step = collections.namedtuple("Step", "title text at page view gear low")    # at: boxes, and keys, of what is in the light;
+# low: where the words end, which one sees through then
 PAGE = 0, 50, W, 376            # what is between a page's top and the tabs
 MAP = 12, 92, 616, 264
-SHADE = 8                       # of the "dusk" pictures
+SHADE, GLASS = 8, 6             # of the "dusk" pictures: over all else, and behind words to see through
 
 
 def steps(s):
@@ -19,8 +20,8 @@ def steps(s):
     names = [s.PAGES[i] for i in s.tabs]
     out = []
 
-    def add(title, text, *at, page=0, view=None, gear=False):
-        out.append(Step(title, text, at[0] if isinstance(at[0], tuple) else at, page, view, gear))
+    def add(title, text, *at, page=0, view=None, gear=False, low=None):
+        out.append(Step(title, text, at, page, view, gear, low))
     add("The tabs", "The lower screen has %d pages: %s and %s. Tap one to go there. Play is the one to keep open while you "
         "play." % (len(names), ", ".join(names[:-1]), names[-1]), "tab:")
     add("Where you are", "This line names the place you are in, and tells what you just found." + (
@@ -51,27 +52,28 @@ def steps(s):
         "Checks lists every spot by area." + (" Keys has the keys of each dungeon." if s.keysanity else ""),
         "view:", page=1, view=0)
     add("Activity", "Lists every item as it is found, yours and your friends'. Send a message writes to everyone." if multi else
-        "Lists every item as you find it.", PAGE, page=2)
+        "Lists every item as you find it.", PAGE, "tab:2", page=2, low=420)
     if not race:
         add("Hints", "Get a hint tells %s, without saying what is there. Show the spoiler lists where every item is." % (
             "who should look where next" if multi else "you where to look next"), "hint", "show", page=3)
     if multi:
         add("Players", "Shows who is connected, and how many items went back and forth. Its button shows the code "
-            "others join with.", PAGE, page=4)
+            "others join with.", PAGE, "tab:4", page=4, low=356)
     add("The gear", "Opens the settings: " + (
         "the shader, sprites and sound. Race seed lists what is turned off." if race else
         "the shader, hotkeys, sprites and sound.") + " Reset and Close the game are here too." + (
             " Save in the game before you close it." if not a.resumes else ""), "gear")
-    add("The settings", "Tap the gear again to go back to the map. That is all: have fun!", (0, 50, W, 370), gear=True)
+    add("The settings", "Tap the gear again to go back to the map. That is all: have fun!", (0, 50, W, 376), gear=True, low=232)
     return out
 
 
 def light(hits, at):
     """-> the boxes around what a step is about, one for each of its keys; none if it isn't there"""
-    if isinstance(at[0], int):
-        return [at]
     out = []
     for k in at:
+        if isinstance(k, tuple):
+            out.append(k)
+            continue
         boxes = [h["box"] for h in hits if (h["key"].startswith(k) if k.endswith(":") else h["key"] == k)]
         if boxes:
             out.append(around(boxes))
@@ -104,7 +106,8 @@ def draw(c, step, n, many, go, close):
     high = 112 + 23 * len(lines)
     x, y, w, h = around(boxes) if boxes else (0, 0, 0, 0)
     top = y + h + 12 if y + h + 12 + high <= H - 6 else y - 12 - high if y - 12 - high >= 6 else H - 6 - high
-    glass = step.page == 2                          # (the list of finds goes on behind the words)
+    if step.low:
+        top = step.low - high
     last, at = n + 1 == many, top + high - 58
     buttons = [("tour:next", 452, 160, "Done" if last else "Next", close if last else lambda: go(1), "main")]
     if n:
@@ -120,8 +123,8 @@ def draw(c, step, n, many, go, close):
             for a, b, k, m in ((x, y, w, 3), (x, y + h - 3, w, 3), (x, y, 3, h), (x + w - 3, y, 3, h)):
                 c.rect(a, b, k, m, GOLD)
         c.th = ui.BOTH
-        if glass:
-            c.image("dusk", (0, 120 * SHADE, 160, 120), 12, top, W - 24, high)
+        if step.low:
+            c.image("dusk", (0, 120 * GLASS, 160, 120), 12, top, W - 24, high)
             for a, b, k, m in ((12, top, W - 24, 2), (12, top + high - 2, W - 24, 2), (12, top, 2, high), (W - 14, top, 2, high)):
                 c.rect(a, b, k, m, c.th.edge)
         else:
