@@ -40,21 +40,27 @@ There are two ways to copy them:
 
 No games come with this app, and it can't tell you where to get them.
 
-### 2. Add BananaSMZ3 to the Store
+### 2. Install BananaSMZ3
 
-BananaSMZ3 isn't in Banana OS's own Store yet. Make a text file named `systems.conf` in the card's `banana` folder with
-these two lines (or add them to the one you have), then restart the handheld:
+For now, BananaSMZ3 installs by hand, as a port. It will hopefully be in Banana OS's Store soon.
+
+1. Download **BananaSMZ3-(version).zip** from the
+   [latest release](https://github.com/studleylemon/BananaSMZ3/releases/latest) and unpack it on your computer. You get a
+   folder named `bananasmz3`.
+2. Open [BananaSMZ3.sh](BananaSMZ3.sh) and press **Download raw file**, the arrow at the top right of the file.
+3. Copy both into the `roms/ports` folder on the card, the same way as the games. They belong side by side:
 
 ```
-[rocknixdsstore]
-run = env RNDS_STORE_CATALOG=https://raw.githubusercontent.com/studleylemon/BananaSMZ3/main/store/catalog.json /usr/libexec/banana/run-store %ROM%
+roms/ports/BananaSMZ3.sh
+roms/ports/bananasmz3/
 ```
 
-The Store keeps all of Banana OS's apps and gains BananaSMZ3, with its updates.
+**To update,** replace the `bananasmz3` folder with the one from the newest release. Your games, saves and settings are
+kept elsewhere, in the card's `smz3` folder.
 
-### 3. Install and play
+### 3. Play
 
-1. Install **BananaSMZ3** from the Store and open it from the Apps shelf.
+1. Open **BananaSMZ3** from the Ports shelf. If it isn't there yet, restart the handheld.
 2. The title screen looks for your two games. Both should say **Ready**.
 3. Choose one:
    - **New game:** pick single player, or multiworld for 2 to 16 players, and your options.
@@ -160,7 +166,8 @@ The FPS counter needs **Settings > Top screen messages** on.
 
 - **A game says Not found:** check that it is the version in the table above and in `roms/snes`, then tap
   **Settings > Source games** to look again.
-- **BananaSMZ3 isn't in the Store:** check the two lines in `banana/systems.conf`, restart, and make sure Wi-Fi is on.
+- **BananaSMZ3 isn't on the Ports shelf, or closes at once:** check that `BananaSMZ3.sh` and the `bananasmz3` folder are both
+  directly in `roms/ports`, then restart.
 - **Playing in a multiworld:** don't play the same player on the website at the same time.
 - **Something else:** [open an issue](https://github.com/studleylemon/BananaSMZ3/issues). `smz3/companion.log` on the card says
   what went wrong; look through it before you post it.
