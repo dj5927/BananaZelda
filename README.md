@@ -17,7 +17,7 @@ play a game.
 |---|---|
 | ![Main menu](docs/images/home.png)<br>Make a game or join a friend's | ![New game](docs/images/new.png)<br>Every option samus.link offers |
 | ![Item summary](docs/images/summary.png)<br>What is found and what is left | ![Activity](docs/images/activity.png)<br>Every find, and chat with the others |
-| ![Hints](docs/images/hints.png)<br>A nudge when you are stuck | ![Game menu](docs/images/gear.png)<br>Everything else, while you play |
+| ![Hints](docs/images/hints.png)<br>Who should look where next | ![Game menu](docs/images/gear.png)<br>Everything else, while you play |
 
 The maps and item menus are drawn on your handheld from your own games, so they aren't pictured here.
 
@@ -113,7 +113,7 @@ You can use one pack for both games, or a different one for each. It needs a see
 - Link and Samus sprites from samus.link
 - MSU-1 music packs
 - Colors that change with the game you are in
-- Effects for traveling between worlds, and banners for items
+- Effects for traveling between worlds and by flute, and banners for items
 
 The [full guide](docs/GUIDE.md) explains each of these.
 

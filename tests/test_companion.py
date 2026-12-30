@@ -20,7 +20,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, border, credits, device, emu, ending, fanfare, game, hotkeys, hints, icons, launch, levels, logic, mapmaker, mapview, menus, music, names, net,
+    app, battery, bird, border, credits, device, emu, ending, fanfare, game, hotkeys, hints, icons, launch, levels, logic, mapmaker, mapview, menus, music, names, net,
     players, prizes, rom, route, store, sync, title, ui, voyage, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
@@ -909,17 +909,19 @@ class TitleScreen(unittest.TestCase):
         a.draw = lambda: drawn.append(1) or real()
         now = time.monotonic()
         a.launch = launch.Launch(now)
-        a.dirty = True
-        a.tick(0)
-        self.assertEqual(len(drawn), 1)                                 # it opens over the page
+        a.spread(now, a._launch)
+        for _ in range(3):
+            a.tick(0)
+        self.assertEqual(len(drawn), 0)                                 # it opens over the page as it was last seen
+        self.assertTrue(a.backend.rush and any(o[0] == "v" for o in a.over))
         a.launch.began = now - 1                                        # all is covered
         for _ in range(5):
             a.dirty = True
             a.tick(0)
-        self.assertEqual((len(drawn), a.dirty, a.backend.rush), (1, True, True))
+        self.assertEqual((len(drawn), a.dirty, a.backend.rush), (0, True, True))
         a.launch.ends = time.monotonic()                                # it will open: the page is there by then
         a.tick(0)
-        self.assertEqual(len(drawn), 2)
+        self.assertEqual(len(drawn), 1)
 
     def test_the_menus_music_leaves_the_speaker_to_the_game(self):
         said = []
@@ -1015,10 +1017,10 @@ class TitleScreen(unittest.TestCase):
         a = app.App(store.Store(keep), Null(), emu.Emulator(), [])
         self.assertEqual(a.little, set())
         a.show_little({"t.link": (1, 1, b"abcd")})
-        a.show_little({"t.samus": (1, 1, b"efgh")}, True)
+        a.show_little({"t.samus": (1, 1, b"efgh")}, "abc")
         a = app.App(store.Store(keep), Null(), emu.Emulator(), [])      # no game is there any more
         self.assertEqual((a.little, a.pictures["t.link"]), ({"t.link", "t.samus"}, (1, 1, b"abcd")))
-        self.assertEqual(a.borrowed, {"t.samus"})                       # (made again out of her own game when it is there)
+        self.assertEqual(a.source, {"t.link": "own", "t.samus": "abc"})     # (made again out of what was played since)
         end = time.monotonic() + 9
         while not a.settled and time.monotonic() < end:
             a.tick(.01)
@@ -1048,7 +1050,49 @@ class TitleScreen(unittest.TestCase):
         finally:
             players.little = real
         self.assertEqual(asked, [(b"both", "t.link"), (b"both", "t.samus")])     # once each, not again and again
-        self.assertEqual((a.little, a.borrowed), ({"t.link", "t.samus"},) * 2)
+        self.assertEqual((a.little, set(a.source)), ({"t.link", "t.samus"},) * 2)
+
+    def test_the_little_ones_are_those_of_the_seed_played_last(self):
+        keep, real, read, asked = tempfile.mkdtemp(), players.little, app.rom.read_game, []
+
+        def little(sm, z3, built=None, only=None):
+            asked.append(built.read().decode() if built else "own")
+            return {} if asked[-1] == "bad" else {only or ("t.link" if z3 else "t.samus"): (1, 1, asked[-1].ljust(4).encode())}
+        s = store.Store(keep)
+        for n, (name, played) in enumerate((("old", 5), ("new", 9), ("bad", 0))):
+            with open(os.path.join(keep, name), "wb") as f:
+                f.write(name.encode())
+            s.games["%x" % n * 32] = {"rom": os.path.join(keep, name), "rom_key": "k", "played": played}
+        players.little, app.rom.read_game = little, lambda k, _: ("", k)
+        try:
+            a = app.App(s, Null(), emu.Emulator(), [])
+            a.finding, a.store.roms = False, {"sm": ("sm", None), "z3": ("z3", None)}
+            a.work = lambda fn, done=None, fail=None: done(fn())
+
+            def shows():
+                asked.clear()
+                a.sketching, a.store.roms = False, {"sm": ("sm", None), "z3": ("z3", None)}
+                a.make_little()
+                while not a.jobs.empty():
+                    a.jobs.get()()
+                return {p[2].decode().strip() for p in a.pictures.values()}, len(asked)
+            self.assertEqual(shows(), ({"new"}, 2))
+            self.assertEqual(shows(), ({"new"}, 0))                     # nothing changed: not made again
+            again = app.App(s, Null(), emu.Emulator(), [])
+            self.assertEqual(again.source, a.source)                    # nor after the next start of the app
+            s.games["0" * 32]["played"] = 10
+            self.assertEqual(shows(), ({"old"}, 2))                     # another seed is played
+            s.games["1" * 32]["played"] = 11
+            self.assertEqual(shows(), ({"new"}, 2))                     # and the first again
+            s.games["1" * 32]["rom_key"] = "other sprites"
+            self.assertEqual(shows(), ({"new"}, 2))
+            s.games["2" * 32]["played"] = 12
+            self.assertEqual(shows(), ({"new"}, 4))                     # one that can't be read: the one before
+            for g in s.games.values():
+                g.pop("rom")
+            self.assertEqual(shows(), ({"own"}, 2))                     # none is left: the games themselves
+        finally:
+            players.little, app.rom.read_game = real, read
 
     def test_the_bars_fill_once_and_wait(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
@@ -2355,6 +2399,72 @@ class Play(unittest.TestCase):
         room.g["side"] = room._side = "s"                               # in Metroid there is none
         a.tick(0)
         self.assertIs(a.hyrule, ui.ZELDA)
+
+    def test_the_flutes_bird(self):
+        a, r, room = screen()
+        emu_ = type("E", (), {"loads": 0, "held": set(), "quiet_until": 0})()
+        room.where, room.g["side"], room._side = {"g": "z", "w": 0, "x": 70, "y": 180}, "z", "z"
+        a.tick(0)
+        room._cross(emu_, "f", None, True)
+        self.assertEqual((room.crossing, room.flown), ("bird", room.where))
+        a.tick(0)
+        self.assertIsNone(a.voyage)                                     # without its picture none comes
+        a.backend.image("bird", 1, 1, bytes(4))
+        room._cross(emu_, "f", None, True)
+        self.assertIsNone(room.crossing)                                # once a flight
+        for held, quiet in (({"REWIND"}, 0), (set(), time.monotonic() + 9)):
+            emu_.held, emu_.quiet_until = held, quiet                   # back into one, or by a state
+            room._cross(emu_, "f", None, False)
+            room._cross(emu_, "f", None, True)
+            self.assertIsNone(room.crossing)
+        emu_.quiet_until = 0
+        room._cross(emu_, "f", None, False)
+        room._cross(emu_, "f", None, True)
+        a.tick(0)
+        page, birds = a.canvas, lambda: [o for o in a.over if o[0] == "i" and o[1] == "bird"]
+        self.assertEqual(len(birds()), 1)
+        room.where = {"g": "z", "w": 0, "x": 204, "y": 88}              # they land before it is in front
+        room.moved()
+        a.voyage.began, a.over_due = time.monotonic() - .4, 0
+        a.tick(0)
+        self.assertIs(a.canvas, page)
+        a.voyage.began = a.voyage.ends = time.monotonic() - bird.COMES
+        a.voyage.ends += bird.COMES
+        a.tick(0)
+        self.assertIsNot(a.canvas, page)                                # and now it is
+        x, y, w, h = birds()[0][6:10]
+        self.assertTrue(x < 0 and x + w > ui.W and y < 0 and y + h > ui.H)
+        a.voyage.ends, a.over_due = time.monotonic() - bird.STAYS - bird.GOES, 0
+        a.tick(0)
+        self.assertEqual((a.voyage, birds()), (None, []))
+        # its way: always onward, half a circle, in one go
+        b = bird.Swoop(0, None)
+        b.arrive(.3)
+        way = [b.way(t / 100) for t in range(int(100 * (bird.COMES + bird.STAYS + bird.GOES)) + 1)]
+        self.assertTrue(all(0 <= p <= q and q - p < .06 for p, q in zip(way, way[1:])) and way[-1] > .97, way)
+        b = bird.Swoop(0, {"g": "z", "w": 0, "x": 70, "y": 180})        # where they already are: it waits, but not for ever
+        self.assertFalse(b.there({"g": "z", "w": 0, "x": 71, "y": 180}))
+        self.assertTrue(b.opens(1) and not b.opens(bird.COMES + bird.LONGEST))
+        self.assertTrue(b.draw(ui.Canvas(), 1.2) and not b.draw(ui.Canvas(), 3))
+        self.assertEqual([len(p) for p in (bird.FRAMES, bird.TILTS)], [3, 5])
+
+    def test_the_flute_as_the_game_tells_it(self):
+        def told(module, sub, step, sm=b"\0\0"):
+            class E:
+                def sram_parts(self, at, n):
+                    return [("ram", 2)]
+
+                def read_all(self, parts):
+                    got = {p: bytes(p[1]) for p in parts}
+                    got["ram", 2] = sm
+                    got[where.ASKS[0]] = bytes((module, sub)) + bytes(0x90)
+                    got[0x7E0200, 1] = bytes((step,))
+                    return got
+            out = []
+            where.ask(E(), 0, lambda side, world, more=None: out.append(more) if side == "f" else None)
+            return out
+        self.assertEqual([told(0x0E, 0x0A, n)[0] for n in (0, 5, 6, 7, 9)], [False, False, True, True, True])
+        self.assertEqual((told(0x0E, 7, 7), told(9, 0, 7), told(0x0E, 0x0A, 7, b"\xff\xff")), ([False],) * 3)
 
     def test_crossing_to_another_world(self):
         a, r, room = screen()

@@ -4,6 +4,8 @@ Everything the app does, part by part. New here? Start with the [README](../READ
 
 ## Use
 
+- The little Link and Samus on the **title screen** look as in the game you played last, with your chosen sprites. Before
+  your first game they are the originals.
 - **New game** has every option samus.link offers, and the players' names. **Join with a code** takes the 22
   characters at the end of a samus.link/multiworld address.
 - The top screen shows a QR code for the others. They can use BananaSMZ3 or the website.
@@ -35,6 +37,8 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   Dark World. Metroid's elevators have a shaft that runs past, with the name of the area you come to, and the tunnels
   into Maridia one on its side. A loaded state or a new start that puts you somewhere else shows it as well (Settings,
   World effect).
+- When the **flute's bird** takes you somewhere, it swoops across the touch screen too, and the map turns to where you land
+  behind it (Settings, World effect).
 - In the **Dark World** the app's colors turn to a dark teal, too.
 - The arrow at the right end of the **row of buttons** slides it out of the way, and the maps get larger; it brings the
   row back too. The hotkeys go on working.

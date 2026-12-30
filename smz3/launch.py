@@ -44,6 +44,10 @@ class Launch:
     def has_shut(self, now):
         return now - self.began >= OPENS
 
+    def opens(self, now):
+        """whether it still spreads over the page, which stays as it was until it is out of sight"""
+        return now - self.began < OPENS and (self.ends is None or now < self.ends)
+
     def covers(self, now):
         """whether nothing else is to be seen"""
         return now - self.began >= OPENS and (self.ends is None or now < self.ends + CRASH)
@@ -163,6 +167,9 @@ class Quick:
     def has_shut(self, now):
         """whether it has covered all: from then on the page beneath may be another, however late that is noticed"""
         return now >= self.began + self.SHUTS
+
+    def opens(self, now):
+        return False
 
     def draw(self, c, now):
         left = (now - self.ends) / self.OPENS

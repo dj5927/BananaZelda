@@ -13,7 +13,7 @@ import zlib
 
 from . import emu as emu_mod
 from . import (
-    battery, border, credits, fanfare, game, hints, hotkeys, icons, launch, levels, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
+    battery, bird, border, credits, fanfare, game, hints, hotkeys, icons, launch, levels, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
     rom, summary, sync, title, ui, voyage, where)
 from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED,
                  W, ZELDA)
@@ -67,6 +67,7 @@ class App:
         self.news_text, self.news_until = "", 0     # and the items found, one after the other
         self.party = None                           # the one the fanfare is for, and since when
         self.dark = False                   # the player is in the Dark World, as far as the panel shows it
+        self.starting = None                # set once the emulator has been started, or couldn't be
         self.launch = None                  # launch.Launch: into the world, until their place is known; launch.Quick
         self.border = None                  # what surrounds a pixel-perfect picture
         self.wait = None                    # launch.Wait: the game is at its title screen or its menu
@@ -112,14 +113,13 @@ class App:
         self.looked = False                 # whether a look for the two games has ended since the start
         self.scanned = None                 # (files looked at, all of them) while it goes through the card
         self.pictures = {}                  # the little ones, kept on the card: there at once, and without their games
-        self.borrowed = set()               # those out of a seed's ROM: made again once their own game is there
+        self.source = {}                    # out of what each was made: built_games()' word for it, or "own"
         try:
             with open(os.path.join(store.folder, players.KEPT), "rb") as f:
                 for k, p in mapmaker.unpack(f.read()).items():
+                    k, _, mark = k.partition(" ")
                     if k[1:] in (".link", ".samus"):
-                        self.pictures["t" + k[1:]] = p
-                        if k[0] == "b":
-                            self.borrowed.add("t" + k[1:])
+                        self.pictures["t" + k[1:]], self.source["t" + k[1:]] = p, mark
         except (OSError, ValueError, struct.error, zlib.error):
             pass                            # (they are made again)
         for name, p in self.pictures.items():
@@ -292,14 +292,10 @@ class App:
             if not to:
                 if self.voyage:
                     self.voyage.ends = self.voyage.ends or now
-            elif to in voyage.KINDS and not self.launch and not self.wait and \
+            elif (to in voyage.KINDS or to == "bird" and self.backend.has_image("bird")) and not self.launch and not self.wait and \
                     self.settings["voyage"] and self.game_up and isinstance(self.screen, RoomScreen):
-                self.voyage, self.dirty = voyage.Voyage(to, now), True
-                if self.worn:                       # the page stays as it was last seen, all that moved on it, too
-                    still = [o for o in self.over if o[0] != "v" and not (o[0] == "i" and o[1].startswith("alarm"))]
-                    self.canvas.tops = [(None, self.worn, lambda c: c.ops.extend(still), False)]
-                    self.canvas.on_top(self._voyage)
-                    self.over_due = now
+                self.voyage = bird.Swoop(now, r.flown) if to == "bird" else voyage.Voyage(to, now)
+                self.spread(now, self._voyage)
         if self.launch:
             s = self.screen
             if not isinstance(s, RoomScreen) or s.room is not r:
@@ -345,9 +341,19 @@ class App:
         does = w.step(now, s.busy or self.leaving or self.anew, self.game_up, r, self.emu.loads)
         if does == "enter" and self.screen is s:
             self.launch, w.over = launch.Launch(now, True), True
-            self.dirty = True
+            self.spread(now, self._launch)
         elif does:
             self.wait, self.dirty = None, True
+
+    def spread(self, now, tunnel):
+        """a tunnel sets out over the page, which stays as it was last seen, with all that moved on it: to draw it anew
+        would hold up the first pictures"""
+        self.dirty = True                           # (once it is out of sight)
+        if self.worn:
+            still = [o for o in self.over if o[0] != "v" and not (o[0] == "i" and o[1].startswith("alarm"))]
+            self.canvas.tops = [(None, self.worn, lambda c: c.ops.extend(still), False)]
+            self.canvas.on_top(tunnel)
+            self.over_due, self.backend.rush = now, True
 
     def started_over(self, now):
         """whether the game went back to its title screen by itself: by RetroArch's own menu, or its own"""
@@ -370,7 +376,8 @@ class App:
     def held(self, now):
         """the page is not drawn anew: the tunnel to another world spreads over it, or the one into the game hides it"""
         return bool(self.voyage and self.worn and self.voyage.opens(now) or
-                    self.launch and self.worn and self.launch.ends is None and self.launch.covers(now))
+                    self.launch and self.worn and (self.launch.opens(now) or self.launch.ends is None and
+                                                   self.launch.covers(now)))
 
     def alert(self, text):
         self.toast(text, RED, 6.0)
@@ -824,62 +831,68 @@ class App:
             self.alert(text)
         self.work(lambda: rom.find_games(self.folders, self.store.known, far, tell=lambda f: self.post(lambda: some(f))), done, fail)
 
+    def built_games(self):
+        """the seeds' ROMs on the card, the one played last first: [(which one, and how it was built; its path)]"""
+        games = sorted(self.store.games.items(), key=lambda g: (-g[1].get("played", 0), -g[1].get("opened", 0)))
+        return [(hashlib.md5(("%s %s" % (guid, g.get("rom_key"))).encode()).hexdigest()[:12], g["rom"])
+                for guid, g in games if g.get("rom") and os.path.exists(g["rom"])]
+
     def make_little(self):
-        """the title's Link and Samus, those that aren't there yet: each out of its own game, else out of a built seed"""
+        """the title's Link and Samus as they look in the seed played last, their chosen sprites too; without any seed
+        out of their own games"""
         if self.sketching:
             return                              # (have_little looks again)
-        jobs = []
+        jobs, built = [], self.built_games()
         for name, k in (("t.link", "z3"), ("t.samus", "sm")):
-            if k in self.store.roms and (name not in self.little or name in self.borrowed):
-                jobs.append((name, k, self.store.roms[k]))
-            elif k not in self.store.roms and name not in self.little:
-                jobs.append((name, None, None))
-        jobs = [j for j in jobs if j not in self.tried]
+            want = built[0][0] if built else "own" if k in self.store.roms else None
+            if want and self.source.get(name) != want and (name, want) not in self.tried:
+                self.tried.append((name, want))
+                jobs.append((name, k, self.store.roms.get(k)))
         if not jobs:
             self.settled = True
             return
         self.sketching = True
-        self.tried += jobs
-        built = [g["rom"] for g in self.store.games.values() if g.get("rom")]
         self.work(lambda: self.draw_little(jobs, built), self.have_little, self.have_little)
 
     def draw_little(self, jobs, built):
         for name, k, where in jobs:
-            try:
-                if k:
-                    game = rom.read_game(*where)[1]
-                    made = players.little(game if k == "sm" else None, game if k == "z3" else None)
-                    self.post(lambda made=made: self.show_little(made))     # (the title waits for him)
+            made = {}
+            for mark, path in built:
+                try:
+                    with open(path, "rb") as f:
+                        made = players.little(None, None, f, name)
+                except OSError:
+                    continue                    # (taken away meanwhile)
+                if made:
+                    break
+            else:
+                if not where or self.source.get(name) == "own":
                     continue
-                for path in built:
-                    try:
-                        with open(path, "rb") as f:
-                            made = players.little(None, None, f, name)
-                    except OSError:
-                        continue
-                    if made:
-                        self.post(lambda made=made: self.show_little(made, True))
-                        break
-            except (OSError, KeyError, zipfile.BadZipFile, zlib.error, RuntimeError):
-                continue                        # (taken away meanwhile)
+                try:
+                    mark, game = "own", rom.read_game(*where)[1]
+                    made = players.little(game if k == "sm" else None, game if k == "z3" else None)
+                except (OSError, KeyError, zipfile.BadZipFile, zlib.error, RuntimeError):
+                    continue
+            self.post(lambda made=made, mark=mark: self.show_little(made, mark))        # (the title waits for him)
 
     def have_little(self, _):
         self.sketching = False
         self.make_little()                      # (a game may have been found since)
         self.settled = True
 
-    def show_little(self, d, borrowed=False):
+    def show_little(self, d, mark="own"):
         """new pictures of them; kept on the card, each as soon as it is there"""
         for name, p in d.items():
             self.backend.image(name, *p)
-            self.pictures[name] = p
-        self.borrowed = self.borrowed | set(d) if borrowed else self.borrowed - set(d)
+            self.pictures[name], self.source[name] = p, mark
+            if (name, mark) in self.tried:      # (when another seed was played in between, it is made again)
+                self.tried.remove((name, mark))
         self.title.came(set(d) - self.little)
         self.little |= set(d)
         if d:
             try:
                 mapmaker._keep(os.path.join(self.store.folder, players.KEPT),
-                               {("b" if k in self.borrowed else "t") + k[1:]: p for k, p in self.pictures.items()})
+                               {"%s %s" % (k, self.source[k]): p for k, p in self.pictures.items()})
             except OSError as e:
                 print("title:", e)
 
@@ -1071,26 +1084,45 @@ class App:
             path, table, rules, marks = got
             if self.room is not room:
                 return self.unmute()
+            if marks:
+                self.backend.image("prizes", *marks)
             try:
-                if marks:
-                    self.backend.image("prizes", *marks)
                 fd = self.backend.lease()
-                self.game_up = True
-                try:
-                    self.emu.start(path, self.store.game_folder(room.guid), dict(self.settings, anew=anew, border=self.border), fd)
-                finally:
-                    self.backend.leased()
-            except (emu_mod.EmuError, OSError) as e:
-                self.game_up = False
-                self.backend.unlease()
-                self.unmute()
-                return fail(str(e))
+            except OSError as e:
+                return broken(e)
+            self.game_up, self.starting = True, threading.Event()
+            room.attach(None, table, rules)         # (where they were in the last one says nothing about this)
+            options = dict(self.settings, anew=anew, border=self.border)
             self.built_music, self.built_ways = self.chosen_music(), self.music_ways()
-            if self.no_music:
-                self.toast(self.no_music, ORANGE, 6)
             self.keys.clear()
             self.leaving = self.slow = self.mute = False
             self.hot = None
+
+            def begin():                    # (the card and a new program take their time: the tunnel turns meanwhile)
+                try:
+                    self.emu.start(path, self.store.game_folder(room.guid), options, fd)
+                except (emu_mod.EmuError, OSError) as e:
+                    return e
+                finally:
+                    self.starting.set()
+            self.work(begin, lambda e: begun(e, table, rules, path), broken)
+
+        def broken(e):
+            self.game_up = False
+            self.backend.unlease()
+            self.unmute()
+            fail(str(e))
+
+        def begun(e, table, rules, path):
+            if e:
+                return broken(e)
+            self.backend.leased()
+            if not self.game_up:            # (it ended at once: that has been told)
+                return
+            if self.room is not room:
+                return self.close_game()
+            if self.no_music:
+                self.toast(self.no_music, ORANGE, 6)
             if "played" not in room.g:      # a new game's map starts with everything on it
                 self.settings["map_show"] = 1
             room.g["played"] = time.time()
@@ -1116,6 +1148,7 @@ class App:
             if self.sound:                      # it fades out: the emulator needs the speaker for itself
                 self.sound.hold(0)
             voyage.ready()
+            self.make_bird(path)
             self.border = self.make_border()
             path = self.with_music(room, path)
             with open(path, "rb") as f:         # (here, not between two pictures of the tunnel)
@@ -1134,6 +1167,17 @@ class App:
             self.unmute()
             fail(text)
         self.work(ready, start, over)
+
+    def make_bird(self, path):
+        """the flute's bird out of a built game, once"""
+        if self.backend.has_image("bird"):
+            return
+        try:
+            with open(path, "rb") as f:
+                pic = bird.pictures(f)
+        except (OSError, ValueError, IndexError, struct.error):
+            return                              # (another randomizer's: then none comes)
+        self.post(lambda: self.backend.image("bird", *pic))
 
     def unmute(self):
         """no game has the speaker: the menus' music may go on"""
@@ -1262,6 +1306,8 @@ class App:
             self.room.g["at_menu"] = bool(self.wait or self.room.idles)
             self.store.save()
         self.leaving = False
+        if not self.anew:
+            self.make_little()              # (the title shows them as they were in this one)
         if self.anew:
             while len(self.stack) > 1 and not isinstance(self.stack[-1], RoomScreen):
                 self.pop()
@@ -1278,6 +1324,8 @@ class App:
             self.sound.close()
         if self.unpacking:
             self.unpacking[2] = True
+        if self.starting:                   # (a game on its way up is stopped too)
+            self.starting.wait(3)
         self.emu.stop(6.0)
         if self.room:
             self.room.close()
@@ -1901,6 +1949,8 @@ class RoomScreen(Screen):
         self.who, self.where, self.find = -1, "", ""
         if not voyage.known("play"):    # (there by the time Play is pressed)
             app.work(voyage.ready)
+        if room.g.get("rom"):
+            app.work(lambda: app.make_bird(room.g["rom"]))
         self.code = None
         self.map = mapview.MapView(app, room)
         self.map.treasure = self.treasure
@@ -2515,7 +2565,9 @@ class RoomScreen(Screen):
             self.app.alert(t)
         self.busy = "Getting ready"
         if self.app.goes_on():
-            self.app.launch, self.app.wait, self.app.dirty = launch.Launch(time.monotonic()), None, True
+            now = time.monotonic()
+            self.app.launch, self.app.wait = launch.Launch(now), None
+            self.app.spread(now, self.app._launch)
         elif not self.app.wait:                 # (else a reset has begun it)
             self.app.begin()
 
@@ -2889,7 +2941,7 @@ class RoomScreen(Screen):
             c.frame(12, 50, W - 24, 222, edge=c.th.lit)
             c.rect(28, 66, W - 56, 130, c.th.line, 5)                       # what a hint is written on
             c.rect(29, 67, W - 58, 128, c.th.raised, 4)
-            text = "A nudge past the step you are on: where to look, and only for what you can't go on without." \
+            text = "Tells you who should look where next, and only for what you can't go on without." \
                 if not h else h if isinstance(h, str) else self.hint_words(h)
             size = next((n for n in (18, 17, 16) if len(ui.wrap(text, n, 0, W - 80)) <= 3), 15)
             c.para(40, 76, W - 80, text, size, INK)
@@ -3142,7 +3194,7 @@ class Settings(Rows):
             ("Item fanfare", "On" if a.settings["fanfare"] else "Off", lambda: self.switch("fanfare"),
              "A banner on this screen when an item comes or goes"),
             ("World effect", "On" if a.settings["voyage"] else "Off", lambda: self.switch("voyage"),
-             "This screen shows the way to another world or area"),
+             "This screen shows the way to another world, and the flute's bird"),
             ("Trap warnings", "On" if a.settings["traps"] else "Off", lambda: self.switch("traps"),
              "Red on Metroid's map: you could get stuck"),
             ("Boss warnings", "On" if a.settings["bosses"] else "Off", self.bosses,

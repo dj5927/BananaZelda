@@ -105,6 +105,28 @@ data = b"\x10\x20\x30\xff" * 2 + bytes(8)
 got = bits(p.paint(base, [("v", 0, 0, ui.W, ui.H, 2, 2, data, False)]))
 assert got[:3] == b"\x10\x20\x30" and got[(h - 1) * w * 4:][:3] == clean[:3]
 assert bits(p.paint(base)) == clean
+# a page that changes under a tunnel is drawn bit by bit, and is the same in the end; so is one that changes meanwhile
+tunnel = ("v", 0, 0, ui.W, ui.H, 2, 2, bytes(16), True)
+slice_, device.SLICE = device.SLICE, 0
+other = [("c", 30, 30, 300, 200)] + [("r", 9 * i, 5 * i, 90, 40, "#%02X40A0" % (i * 6), 3) for i in range(40)] + [("u",)] + \
+    [("t", 20, 12 * i, "line %d" % i, 14, 0, "#FFFFFF") for i in range(30)]
+fresh = bits(p.paint(other))
+for change in (False, True):
+    p.paint(base)
+    hid = bits(p.paint(other, [("r", 5, 5, 9, 9, "#FFFFFF", 0), tunnel], True))
+    assert p.todo, "all at once"
+    if change:
+        p.paint(base + other, [tunnel], True)
+    steps = 0
+    while p.paint(other, [tunnel], True) and p.todo:
+        steps += 1
+    assert steps > 3 and bits(p.paint(other)) == fresh, steps
+    p.paint(base)
+    p.paint(other, [tunnel], True)
+    assert p.todo and bits(p.paint(other)) == fresh       # (it opens before that is over: the rest at once)
+p.image("unseen", 1, 1, bytes(4))
+assert p.done is not None                                 # a picture that isn't on it leaves the page alone
+device.SLICE = slice_
 # a sheet that has slid looks as if all on it had been drawn there
 full = [o for o in some(40) if o[0] in "rti" and o[1] != ui.ZELDA.back]
 base = [("r", 0, 0, ui.W, ui.H, "#204060", 0)]

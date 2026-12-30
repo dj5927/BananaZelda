@@ -68,7 +68,8 @@ class Room:
         self.player = None                  # logic.now()'s, for the ways there
         self.counted = None
         self.crossing = None                # another world they are on their way to: "s", "z", "light", "dark" or, by
-        # elevator or tunnel, a key of zebes.RIDES, or voyage.STARTS'; "": to none after all
+        # elevator or tunnel, a key of zebes.RIDES, or voyage.STARTS'; "bird": by the flute; "": to none after all
+        self.flies, self.flown = False, None    # the flute's bird takes them; from where
         self.dark = False                   # Link is in the Dark World, or was when he was last seen
         self.ride = None                    # the elevator's room or the door they are leaving by
         self.place = None                   # the world or area they were seen in last, as crossing has it
@@ -373,6 +374,7 @@ class Room:
         self.items = self.reach = self.player = self.counted = self.mail = self.where = self.outdoors = self._side = None
         self.resting = self.crossing = self.about = self.place = self.ride = self.leapt = None
         self.leap, self.menu_at, self.idles, self.entered = False, None, False, 0
+        self.flies = False
         self.game_error = ""
         self.trouble_at = 0.0
         self.linked = False
@@ -563,6 +565,12 @@ class Room:
             self.alarm = time.monotonic() if more else None
             if new:
                 self.changed()
+            return
+        if side == "f":
+            was, self.flies = self.flies, more
+            if more and not was and "REWIND" not in emu.held and time.monotonic() >= emu.quiet_until:
+                self.flown, self.crossing = self.where, "bird"
+                self.moved()
             return
         self._way(emu, side, world, more)
         if side == "z" and more is not None and world in (None, int(more)):     # (outdoors the two must agree)

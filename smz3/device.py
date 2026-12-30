@@ -327,6 +327,7 @@ class Color(C.Structure):
 ARGB8888, XRGB8888 = 0x16362004, 0x16161804
 
 
+SLICE = .006        # seconds at a time for a picture that is hidden by one that moves
 NOWHERE = (1 << 30, 1 << 30, -1, -1)    # parts of the picture are (left, top, right, bottom)
 
 
@@ -374,6 +375,7 @@ class Painter:
         self.surface = s.SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, ARGB8888)
         self.fonts, self.words, self.images = {}, collections.OrderedDict(), {}
         self.done = None            # the list that is on the surface
+        self.todo = None            # one that is being drawn there: [it, where, how many of its ops are, the last clip]
         self.sheet = None           # the last sheet: (its ops, surface, w, h)
         self.copy = None            # the same with something on top, but where it is stale
         self.stale = self.covered = NOWHERE
@@ -419,7 +421,10 @@ class Painter:
         self.images[name] = keep, self.sdl.SDL_CreateRGBSurfaceWithFormatFrom(keep, w, h, 32, w * 4, ARGB8888)
 
     def drop(self, name):
-        self.done = None
+        if self.done is not None and self._shows(self.done, name):
+            self.done = None                # (else the page stays: pictures come in while a game starts)
+        if self.todo and self._shows(self.todo[0], name):
+            self.todo = self.done = None
         if self.sheet:
             self.sheet = (None,) + self.sheet[1:]
         old = self.images.pop(name, None)
@@ -428,6 +433,9 @@ class Painter:
             for k in [k for k in self.smooth if k[0] == name]:
                 self.sdl.SDL_FreeSurface(self.smooth.pop(k))
             self.sdl.SDL_FreeSurface(old[1])
+
+    def _shows(self, ops, name):
+        return any(op[0] == "i" and op[1] == name or op[0] == "s" and self._shows(op[7], name) for op in ops)
 
     def _forget(self):
         for v in self.swift.values():
@@ -619,13 +627,18 @@ class Painter:
         """over: what lies on top and changes often; without the rest being drawn again. swift: all the time"""
         h, pitch = self.surface.contents.h, self.surface.contents.pitch
         whole = 0, 0, self.surface.contents.w, h
-        if self.done is None or ops != self.done:
+        hidden = next((i for i in range(len(over) - 1, -1, -1) if over[i][0] == "v" and over[i][8] and
+                       self._extent(over[i]) == whole), None) if swift else None
+        if hidden:                                          # (nor is what else moves, beneath the one that covers all)
+            over = over[hidden:]
+        hidden = hidden is not None
+        if self.todo and self.todo[0] != ops:
+            self.todo = self.done = None
+        if not self.todo and (self.done is None or ops != self.done):
             area = whole if self.done is None else self._changed(self.done, ops) or whole
-            area = _common(area, whole)
-            if area != NOWHERE:
-                self._draw(ops, area)
-                self.stale = _both(self.stale, area)
-            self.done = ops
+            self.todo = [ops, _common(area, whole), 0, None]
+        if self.todo:
+            self._go_on(hidden)
         self.stale = _both(self.stale, self.covered)        # (the copy still has the last top there)
         self.covered = NOWHERE
         if not over:
@@ -634,7 +647,7 @@ class Painter:
             self.copy = self.sdl.SDL_CreateRGBSurfaceWithFormat(0, whole[2], h, 32, ARGB8888)
             self.stale = whole
         _, y0, _, y1 = self.stale
-        if swift and over[0][0] == "v" and over[0][8] and self._extent(over[0]) == whole:
+        if hidden:
             y1 = y0                                         # (nothing of what lies beneath is to be seen)
         if y1 > y0:
             C.memmove(self.copy.contents.pixels + y0 * pitch, self.surface.contents.pixels + y0 * pitch,
@@ -650,6 +663,21 @@ class Painter:
         finally:
             self.surface, self.copy = self.copy, self.surface
         return self.copy.contents.pixels, pitch
+
+    def _go_on(self, hidden):
+        """draws what is to do; hidden: nothing of it is to be seen yet, so only some, and what moves above keeps its pace"""
+        ops, area, at, clip = self.todo
+        until = time.monotonic() + SLICE
+        while area != NOWHERE and (at < len(ops) or not at):
+            some = ops[at:at + 6] if hidden else ops[at:]
+            self._draw(([clip] if clip else []) + some, area, not at)
+            clip = next((op for op in reversed(some) if op[0] in "cu"), clip)
+            at += max(1, len(some))
+            if hidden and at < len(ops) and time.monotonic() >= until:
+                self.todo[2:] = at, clip
+                return
+        self.stale = _both(self.stale, area)
+        self.done, self.todo = ops, None
 
     def _sheet(self, op, w, h):
         """-> the surface with the ops of a sheet, made anew only when they are others"""

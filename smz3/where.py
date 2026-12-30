@@ -15,8 +15,9 @@ _caves = {}                         # cave room -> [(place, its cells)]
 _parts, _cells = {}, {}
 
 ASKS = (0x7E0010, 0x92), (0x7E010C, 3), (0x7E0998, 2), (0x7E079B, 9), (0x7E0AF6, 6)        # all that read() reads
-MORE = (0x7EF3CA, 1), (0x7E0E18, 1), (0x7E078D, 2), bosses.ENEMY, bosses.BEATEN, bosses.SPRITES      # and tell():
-# the Dark World's flag, what an elevator does, the door they go through, the bosses
+MORE = (0x7EF3CA, 1), (0x7E0E18, 1), (0x7E078D, 2), bosses.ENEMY, bosses.BEATEN, bosses.SPRITES, \
+    (0x7E0200, 1)                   # and tell(): the Dark World's flag, what an elevator does, the door they go through, the
+# bosses, how far the map is on which the flute's bird is told where to
 
 # what the save RAM says of the game that runs: Zelda; Super Metroid, reached from Zelda; and started right there
 PLAYED = b"\0\0", b"\xff\xff", b"\xff\0"
@@ -26,7 +27,8 @@ def ask(emu, flag, tell=None):
     """read() with one question to the emulator; flag: where the save RAM says which game it is.
     tell: hears it too, before anybody is in sight there, and which of Zelda's worlds is about: tell("z", 1, whether
     they are in the Dark World, or None); tell("s", None, the room they leave by its elevator, or the door they
-    are in, as zebes.RIDES has them, or None); before that tell("b", None, whether a boss keeps them waiting)"""
+    are in, as zebes.RIDES has them, or None); before that tell("b", None, whether a boss keeps them waiting);
+    tell("f", None, whether the flute's bird is on its way to where they chose)"""
     parts = list(emu.sram_parts(flag, 2))
     got = emu.read_all(parts + list(ASKS + MORE))
     game = b"".join(got[p] for p in parts)
@@ -39,6 +41,7 @@ def ask(emu, flag, tell=None):
             waits = (b[0] == 0x07 or b[0] == 0x0E and b[1] == 2 and got[ASKS[1]][0] == 0x07) and \
                 bosses.busy_in_zelda(got[bosses.SPRITES])
         tell("b", None, waits)
+        tell("f", None, not game[0] and b[0] == 0x0E and b[1] == 0x0A and 6 <= got[MORE[6]][0] <= 9)
         if game[0]:
             state, = struct.unpack("<H", got[ASKS[2]])
             tell("s", None, struct.unpack_from("<H", got[ASKS[3]])[0] if state == 8 and lift == 1 else
