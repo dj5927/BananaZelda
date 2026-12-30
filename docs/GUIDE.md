@@ -14,7 +14,8 @@ Everything the app does, part by part. New here? Start with the [README](../READ
 - While you play, the **Map** tab shows how the item exchange is doing and each item found, a save slot (up and down),
   and buttons to save, load, rewind, speed up, pause and take a screenshot. The gear has everything else.
 - When the credits start, a **summary** opens on the touch screen: the time in both games, what you found when, bosses,
-  shots, doors and who found what for whom. Done puts it away; a finished game's page has it again.
+  shots, doors and who found what for whom. **End game** closes the game with a little celebration and
+  takes you back to its page; Done only puts the summary away. A finished game's page has it again.
 - The **bar at the top** says where you are, with the floor, the world or the area. The dot in it is the connection: green
   all is well, yellow items are on their way, orange no internet. Tap it to have that in words.
 - Super Metroid's map has the squares you have been in in pink, as the game's own map does.
@@ -113,7 +114,9 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   and for each other, and the chat, in blue. **Players** shows who is connected; who plays alone
   doesn't have it.
 - The bin beside a game on the main menu deletes its ROM and takes it off the list; saves and save states stay.
-  **History** has every game you played, and rebuilds the ROM of a deleted one.
+  **History** has every game you played, and rebuilds the ROM of a deleted one. Both lists show how much of each game's
+  316 places you have checked, and the Triforce lights up once Ganon is beaten, the
+  Metroid once Mother Brain is.
 - **Music** (Settings, Look and sound) plays MSU-1 packs from your card. Copy a pack's zip into `smz3/music` and choose
   **Install**, or put it there unzipped, in a folder of its own, and choose it. While a game runs, **Reset** in its Settings
   starts it with the new music, from the title screen. (7z and rar files need a computer.) A pack can be for both

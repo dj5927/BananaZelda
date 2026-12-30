@@ -23,6 +23,8 @@ KINDS = {
                              (58, "#FFE48A")), "Light World"),
     "play": ("spiral", 40, ((0, "#081640"), (14, "#1D4BB8"), (26, "#2FB4FF"), (33, "#F2FFFF"), (37, "#FFD95A"),
                             (44, "#EE4B2E"), (54, "#8A1220"), (60, "#2A0710")), "Play"),     # (launch.py's)
+    "win": ("spiral", 26, ((0, "#1A0B3C"), (14, "#4A1E8C"), (26, "#8A3FD0"), (35, "#DB9A22"), (43, "#FFD95A"),
+                           (50, "#FFF6CF"), (55, "#F0A52A"), (60, "#5A2A12")), "The end"),        # (finale.py's)
 }
 # where an elevator goes: the wall's own colour, that of its lamps
 AREAS = {"Crateria": ("#4A5A78", "#BFE4FF"), "Green Brinstar": ("#2C6E3A", "#B8FF7A"),

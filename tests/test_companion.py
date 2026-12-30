@@ -23,7 +23,7 @@ import tidy  # noqa: F401  (its temporary files go when it ends)
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from smz3 import (  # noqa: E402
-    app, battery, bird, border, credits, device, emu, ending, fanfare, game, glass, hotkeys, hints, icons, keyring, launch, levels, logic, mapmaker, mapview, menus, music, names, net,
+    app, battery, bird, border, credits, device, emu, ending, fanfare, finale, game, glass, hotkeys, hints, icons, keyring, launch, levels, logic, mapmaker, mapview, menus, music, names, net,
     players, prizes, rom, route, store, sync, title, ui, voyage, ways, where, zebes)
 
 SOAK = float(sys.argv.pop(1)) if len(sys.argv) > 1 and sys.argv[1].replace(".", "").isdigit() else 20
@@ -181,6 +181,9 @@ def screen(**settings):
     a.push(r)
     a.tick(0)
     return a, r, room
+
+
+NO_SAVE = type("NoSave", (), {"sram": lambda s, at, n: bytes(n)})()       # a memory with nothing beaten
 
 
 def settle(a):
@@ -1291,6 +1294,57 @@ class TitleScreen(unittest.TestCase):
             a.draw()
             self.assertNotIn("64%", words(a))
 
+    def test_play_ends_with_a_celebration(self):
+        a, r, room = screen()
+        keys = lambda: {h["key"] for h in a.canvas.hits}
+        end = room.g["end"] = collections.defaultdict(lambda: 7, {"at": 1.7e9, "places": ["100/216", "90/100"], "mail": 0})
+        r.show_end()                                            # (looked at later: there is nothing to end)
+        a.tick(0)
+        self.assertNotIn("leave", keys())
+        a.pop()
+        room.credits, closed = end, []
+        a.tick(0)
+        a.tick(0)
+        self.assertIsInstance(a.screen, app.End)
+        for i in range(4):                                      # on each of its pages, and nothing lies on another
+            tap(a, "end:%d" % i)
+            row = sorted(a.canvas.box(h) for h in a.canvas.hits if a.canvas.box(h)[1] == 434)
+            self.assertEqual(len(row), 6)
+            for (x, _, w, _), (x2, *_) in zip(row, row[1:]):
+                self.assertLessEqual(x + w, x2)
+            self.assertLessEqual(row[-1][0] + row[-1][2], ui.W - 12)
+            self.assertFalse([w for w in words(a) if w.endswith("…") or w.endswith("...")])
+        a.emu.stop = lambda *_: closed.append(1)
+        tap(a, "leave")
+        self.assertIs(a.screen, r)
+        self.assertIsInstance(a.voyage, finale.Finale)
+        until = time.monotonic() + 2
+        while not closed and time.monotonic() < until:
+            time.sleep(.01)
+        self.assertEqual((closed, a.leaving), ([1], True))
+        v = a.voyage
+        v.began -= finale.LEAST + 1                             # the game takes its time: it goes on
+        a.tick(0)
+        self.assertIsNone(v.ends)
+        a._game_ended()
+        a.tick(0)
+        self.assertIsNotNone(v.ends)
+        v.ends -= 1
+        a.dirty = True
+        a.tick(0)
+        self.assertIsNone(a.voyage)
+        self.assertIn("play", keys() | {"play"} if a.lacking() else keys())
+        v = finale.Finale(0, end, "Boots Bow Lamp Sword")       # it can't stay for ever
+        v.step(finale.MOST - 1, True)
+        self.assertIsNone(v.ends)
+        v.step(finale.MOST + 1, True)
+        self.assertIsNotNone(v.ends)
+        for i in range(140):                                    # every picture can be drawn, and keeps to the panel
+            t, c, v = i * .05, ui.Canvas(), finale.Finale(0, end, "Boots Bow Lamp Sword")
+            v.ends = 6 if t > 6 else None
+            self.assertEqual(v.draw(c, t), t < 6 + voyage.ENDS)
+            a.backend.present(None, c.ops)
+
     def test_one_height_in_the_top_line(self):
         a, r, room = screen()
         a.power, a.power_at = (64, False), time.monotonic() + 99
@@ -2386,7 +2440,7 @@ class Play(unittest.TestCase):
         done, real = set(), (game.read_items, ending.running, logic.reach)
         game.read_items = lambda mem, checks=None: {"game": "z3", "have": {}, "done": set(done)}
         ending.running, logic.reach = lambda *a: False, lambda *a: None
-        e = type("E", (), {"memory": lambda s: None, "loads": 0})()
+        e = type("E", (), {"memory": lambda s: NO_SAVE, "loads": 0})()
         try:
             done |= {256}
             room._look(e)
@@ -2449,7 +2503,7 @@ class Play(unittest.TestCase):
         now, real = [None], (game.read_items, ending.running, logic.reach)
         game.read_items = lambda mem, checks=None: now[0] and {"game": "z3", "have": {}, "done": set(now[0])}
         ending.running, logic.reach = lambda *a: False, lambda *a: None
-        e = type("E", (), {"memory": lambda s: None, "loads": 0})()
+        e = type("E", (), {"memory": lambda s: NO_SAVE, "loads": 0})()
 
         def look(done, times=2):
             now[0] = done
@@ -3791,6 +3845,77 @@ class Play(unittest.TestCase):
         at = {h["key"]: h for h in a.canvas.hits}
         for up, down in (("eye", "follow"), ("gear", "zoom")):
             self.assertEqual(at[up]["box"][::2] + at[up]["box"][3:], at[down]["box"][::2] + at[down]["box"][3:])
+
+    def test_the_lists_show_how_far_and_what_is_beaten(self):
+        seed = {"number": 5, "hash": "KEESE WAVER RIO", "mode": "multiworld", "version": "11.3.2"}
+        end = {"places": ["200/216", "90/100"]}
+        no, both, metroid = [False, False], [True, True], [True, False]
+        for g, want in (({}, (None, no)), ({"got": 0}, (0, no)), ({"got": 158, "beat": metroid}, (50, metroid)),
+                        ({"got": 315}, (99, no)), ({"got": 316, "end": end}, (100, both)), ({"end": end}, (91, both)),
+                        ({"end": end, "beat": metroid}, (91, both)),
+                        ({"own": [[0, 1, 2], [0, 3, 2]]}, (None, no)),          # (what they sent isn't among those)
+                        ({"own": [[0, i, 2] for i in range(32)], "seed": dict(seed, mode="singleplayer")}, (10, no))):
+            self.assertEqual(sync.progress(dict({"seed": seed}, **g)), want)
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.missing = lambda: []
+        base = {"seed": seed, "client": "c", "world": 0, "worlds": [
+            {"world": i, "name": n * 6, "state": 0, "settings": ""} for i, n in enumerate(("Long", "Name", "Here"))]}
+        a.store.games.update({"%032x" % i: dict(base, played=9 + i, **g) for i, g in enumerate((
+            {"got": 158, "beat": metroid}, {"got": 300, "end": end}, {"got": 31, "beat": [False, True], "gone": 5, "rom": "x"}))})
+        a.store.games["f" * 32] = dict(base, opened=5)
+
+        def shown():
+            a.dirty = True
+            a.tick(0)
+            return words(a)
+        def emblems():
+            """whether each row's are lit, from the top: the Metroid, the Triforce"""
+            rows = {}
+            for o in a.canvas.ops:
+                if o[0] == "i" and o[1] in ("em.s", "em.z", "t.em") and o[7] > 190:
+                    rows.setdefault(o[7], []).append((o[6], o[1] != "t.em"))
+            self.assertTrue(all(len(r) == 2 for r in rows.values()))
+            return [[lit for _, lit in sorted(r)] for _, r in sorted(rows.items())]
+        w = shown()
+        self.assertEqual(("50%" in w, "94%" in w, "Not played" in w), (True, True, True))
+        self.assertEqual(emblems(), [both, metroid, no])
+        tap(a, "home:1")
+        w = shown()
+        self.assertEqual(("50%" in w, "94%" in w, "9%" in w), (True, True, True))
+        self.assertEqual(emblems(), [[False, True], both, metroid])
+
+    def test_how_much_is_found_is_kept(self):
+        s = store.Store(tempfile.mkdtemp())
+        r = sync.Room(s, GUID)
+        r.rules = type("Rules", (), {"own": {1: 7}})()
+        for done, want in (({1, 2, 3}, 3), ({1, 2, 3, 4}, 4), ({1}, 1)):        # (an older state: less again)
+            r._found(done)
+            self.assertEqual((r.g["got"], len(r.g["own"])), (want, 1))
+        kept, r.store.save = [], lambda: kept.append(1)
+        r._found({1})
+        self.assertEqual(kept, [])
+
+    def test_each_game_is_beaten_on_its_own(self):
+        ram = bytearray(0x8000)
+        mem = type("M", (), {"sram": lambda s, at, n: bytes(ram[at:at + n])})()
+        for sm, z3, want in ((0, 0, [False, False]), (1, 0, [True, False]), (0, 1, [False, True]), (1, 1, [True, True]),
+                             (0xFFFF, 0x55AA, [False, False])):         # (a save RAM nobody has written yet)
+            ram[0x3402:0x3404], ram[0x3506:0x3508] = sm.to_bytes(2, "little"), z3.to_bytes(2, "little")
+            self.assertEqual(game.beaten(mem), want)
+        room, kept = sync.Room(store.Store(tempfile.mkdtemp()), GUID), []
+        room.linked, room.store.save = True, lambda: kept.append(1)
+        fake = type("E", (), {"memory": lambda s: mem, "loads": 0})()
+        ram[0x3402:0x3404], ram[0x3506:0x3508] = b"\1\0", b"\0\0"
+        old, game.read_items = game.read_items, lambda *_: None         # at the start-up screens nothing is known
+        try:
+            room._look(fake)
+            self.assertNotIn("beat", room.g)
+            game.read_items = lambda *_: {"game": "sm", "have": {}, "done": set()}
+            room._look(fake)
+            room._look(fake)
+        finally:
+            game.read_items = old
+        self.assertEqual((room.g["beat"], kept), ([True, False], [1]))
 
     def test_delete_and_history(self):
         d = tempfile.mkdtemp()
@@ -5939,6 +6064,8 @@ class Soak(unittest.TestCase):
                         rnd, "randbytes") else bytes(rnd.randrange(256) for _ in range(n)))), at=time.time(), mail=2,
                         places=["0/216", "100/100"])
                     q.credits = None if q.credits else q.g["end"]
+                if room and a.game_up and room.gear and not toured and rnd.random() < 0.05:     # (not left to chance)
+                    room.start_tour()
                 if room and room.room.joined and room.room.seed and not a.game_up and rnd.random() < 0.3:
                     room.page = 0               # start the game and give it a moment
                     room.play()
@@ -5960,7 +6087,7 @@ class Soak(unittest.TestCase):
                     a.room.items = {"have": {k: rnd.randrange(3) for k in logic.HAVE.values()}, "done": some(90),
                                     "game": rnd.choice(("z3", "sm"))}
                     a.room.reach, a.dirty = (some(90), some(40)), True
-                    a.settings["map_show"] = rnd.randrange(5)
+                    a.settings["map_show"] = rnd.randrange(5) if reached else mapview.CAN
                 reached += bool(a.room and a.room.reach and a.settings["map_show"] == mapview.CAN)
                 if rnd.random() < 0.7 and hits:
                     # the less visited buttons first, or it would live in the keyboards

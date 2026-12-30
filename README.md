@@ -9,18 +9,16 @@ through samus.link. The game runs on the top screen; maps, items, hints and chat
 approachable, such as live maps that show what you can reach, hints, and warnings for rooms you could get stuck in.
 
 <p align="center">
-  <img src="docs/images/menu.gif" width="32%" alt="The main menu">
-  <img src="docs/images/new.gif" width="32%" alt="Making a new game">
-  <img src="docs/images/load.gif" width="32%" alt="Loading a game">
-  <img src="docs/images/tutorial.gif" width="32%" alt="The tutorial">
-  <img src="docs/images/tabs.gif" width="32%" alt="Map, items, activity, hints and players">
-  <img src="docs/images/options.gif" width="32%" alt="The options">
-  <img src="docs/images/zmap.gif" width="32%" alt="Zelda's maps and dungeons">
-  <img src="docs/images/route.gif" width="32%" alt="A route on Super Metroid's map">
+  <img src="docs/images/start.gif" width="32%" alt="Starting the app, making a game and playing it">
+  <img src="docs/images/tour.gif" width="32%" alt="The map's settings, items, activity, hints and players">
+  <img src="docs/images/dungeon.gif" width="32%" alt="Finding the way in a dungeon">
+  <img src="docs/images/dark.gif" width="32%" alt="From the Light World to the Dark World">
+  <img src="docs/images/bird.gif" width="32%" alt="The flute's bird">
+  <img src="docs/images/route.gif" width="32%" alt="A route on Super Metroid's map, and Samus's items">
   <img src="docs/images/item.gif" width="32%" alt="An item for another player">
   <img src="docs/images/boss.gif" width="32%" alt="A boss wakes up">
   <img src="docs/images/glass.gif" width="32%" alt="The glass tunnel breaks">
-  <img src="docs/images/bird.gif" width="32%" alt="The flute's bird">
+  <img src="docs/images/end.gif" width="32%" alt="Beating the game, and its summary">
 </p>
 
 [Get started](#get-started) · [Features](#features) · [Add music](#add-msu-1-music-optional) · [Hotkeys](#hotkeys) ·
@@ -102,7 +100,7 @@ You can use one pack for both games, or a different one for each. It needs a see
 - Items sent and received while you play, safe with save states and rewind
 - Chat, a log of every find, and who is connected
 - Race seeds, by racetime.gg's rules
-- A history of your games, and a summary when you finish one
+- A history of your games with how far you are in each, and a summary and a celebration when you beat one
 
 **Maps**
 - Live maps of both games that follow you, with dungeons and caves

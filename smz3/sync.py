@@ -45,6 +45,18 @@ class News(str):
         return self
 
 
+def progress(g):
+    """-> (how much of a kept game is found, in percent, or None where that isn't known;
+    whether each of [Super Metroid, A Link to the Past] is beaten)"""
+    end, got = g.get("end"), g.get("got")
+    if got is None and end:                         # (games from before that was kept)
+        got = sum(int(p.split("/")[0]) for p in end["places"])
+    elif got is None and "own" in g and g["seed"].get("mode") != "multiworld":
+        got = len({o[1] for o in g["own"]})
+    return None if got is None else min(100, 100 * got // len(game.LOCATIONS)), \
+        [True, True] if end else g.get("beat") or [False, False]
+
+
 class Room:
     def __init__(self, store, guid, changed=lambda: None):
         self.store, self.guid, self.changed = store, guid, changed
@@ -450,6 +462,10 @@ class Room:
             if items is None:
                 self._taken(None)
                 return
+            beat = game.beaten(emu.memory())
+            if beat != self.g.get("beat", [False, False]):
+                self.g["beat"] = beat                   # (for the main menu)
+                self.store.save()
             sent = self.owed[:self.mail["rptr"]] if self.multiworld and self.mail else []
             count = items, [o[2] for o in sent]
             if self.rules and count != self.counted:
@@ -500,6 +516,8 @@ class Room:
         new = [[at, i, self.rules.own[i]] for i in sorted(done - known) if i in self.rules.own]
         if new or own is None:
             self.g["own"] = (own or []) + new
+        if new or own is None or self.g.get("got") != len(done):
+            self.g["got"] = len(done)               # (for the main menu)
             self.store.save()
             self.changed()
 

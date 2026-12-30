@@ -390,9 +390,10 @@ class Canvas:
                 self.ring(key, x, y, w, h)
 
     def row(self, key, x, y, w, h, title, value="", fn=None, sub="", color=None, mark=None, off=False,
-            wait=""):
+            wait="", done=None):
         """a line of a list: a title, what it is set to, a smaller second line, a colour mark at its left; wait: words
-        on a plate with an hourglass at its right"""
+        on a plate with an hourglass at its right; done: (percent or None, whether each is beaten, Super Metroid first):
+        above the value, and both games' emblems, each dark until then"""
         fill, ink, dim = PANEL, INK, DIM
         if self.pressed == key:
             fill, ink, dim = INK, BLACK, BLACK
@@ -407,7 +408,21 @@ class Canvas:
             self.glyph("wait", right - w_ + 10, y + (h - 4) // 2 - 12, 18, 24, BLACK)
             self.mid(right - w_ + 31, y + (h - 4) / 2 - 12, 24, wait, 13, BLACK, 1)
             right -= w_ + 4
-        room = right - left - (vw + 14 if value else 0)
+        if done:
+            for k in (1, 0):                    # the Triforce at the far right, the Metroid beside it
+                right -= 33
+                pic = ("em." + "sz"[k], (0, 0, 22, 20)) if done[1][k] else ("t.em", (22 * k, 0, 22, 20))
+                self.image(*pic, right + 4, y + (h - 34) // 2, 33, 30)
+                right -= 4
+            right -= 4
+            vw = min(vw, w * 0.45)
+        over = done and done[0] is not None
+        if over:
+            top, much = y + (h - 4 - 17 * LINE_H - 15 * LINE_H) / 2, "%d%%" % done[0]
+            self.text(right, top, much, 17, ink, 1, "r")
+            self.text(right, top + 17 * LINE_H, value, 15, dim, 0, "r", w * 0.45)
+            vw, value = max(width(much, 17, 1), min(width(value, 15, 0), w * 0.45)), ""
+        room = right - left - (vw + 14 if value or over else 0)
         if sub:
             top = y + (h - 4 - 17 * LINE_H - 15 * LINE_H) / 2
             self.text(left, top, title, 17, FAINT if off else ink, 1, "l", room)

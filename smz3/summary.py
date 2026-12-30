@@ -59,18 +59,23 @@ class Pages:
             else:
                 c.rect(x, y, w, h, BLACK)
 
-    def draw(self, c, done):
+    def draw(self, c, done, leave=None):
+        """leave: ends the game that has just been beaten, where it still runs"""
         n = self.names[self.page]
         c.th = METROID if n == "Metroid" else BOTH if n == "Players" else ZELDA
         {"Summary": self.summary, "Zelda": self.zelda, "Metroid": self.metroid, "Players": self.players}[n](c)
-        each = 500 // len(self.names)
+        each = (400 if leave else 500) // len(self.names)
         for i, name in enumerate(self.names):
             c.th = METROID if name == "Metroid" else ZELDA
             c.chip("end:%d" % i, 12 + i * each, 434, each - 6, 38, name, i == self.page)
             c.hit("end:%d" % i, 12 + i * each, 434, each - 6, 38, lambda i=i: self.go(i))
             c.ring("end:%d" % i, 12 + i * each, 434, each - 6, 38)
         c.th = ZELDA
-        c.button("done", 512, 434, 116, 38, "Done", done, kind="main", size=16)
+        if leave:
+            c.button("done", 412, 434, 76, 38, "Done", done, size=16)
+            c.button("leave", 494, 434, 134, 38, "End game", leave, kind="main", size=16)
+        else:
+            c.button("done", 512, 434, 116, 38, "Done", done, kind="main", size=16)
 
     def go(self, i):
         self.page, self.app.dirty = i % len(self.names), True

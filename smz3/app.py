@@ -13,7 +13,7 @@ import zlib
 
 from . import emu as emu_mod
 from . import (
-    battery, bird, border, credits, fanfare, game, glass, hints, hotkeys, icons, keyring, launch, levels, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
+    battery, bird, border, credits, fanfare, finale, game, glass, hints, hotkeys, icons, keyring, launch, levels, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
     rom, summary, sync, title, tour, ui, voyage, where)
 from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED,
                  W, ZELDA)
@@ -310,10 +310,10 @@ class App:
         if r and r.crossing is not None:
             to, r.crossing = r.crossing, None
             if not to:
-                if self.voyage:
+                if self.voyage and not isinstance(self.voyage, finale.Finale):
                     self.voyage.ends = self.voyage.ends or now
             elif (to in voyage.KINDS or to == "bird" and self.backend.has_image("bird")) and not self.launch and not self.wait and \
-                    self.settings["voyage"] and self.game_up and isinstance(self.screen, RoomScreen):
+                    not self.leaving and self.settings["voyage"] and self.game_up and isinstance(self.screen, RoomScreen):
                 self.voyage = bird.Swoop(now, r.flown) if to == "bird" else voyage.Voyage(to, now)
                 self.spread(now, self._voyage)
         self._pane(now, r)
@@ -333,7 +333,11 @@ class App:
             if isinstance(self.screen, RoomScreen):
                 self.screen.go(0)
             self.begin()
-        if self.voyage and not self.game_up:
+        if isinstance(self.voyage, finale.Finale):
+            was = self.voyage.ends
+            self.voyage.step(now, self.game_up)
+            self.dirty = self.dirty or was != self.voyage.ends      # (the page as it is now lies beneath)
+        elif self.voyage and not self.game_up:
             self.voyage, self.dirty = None, True
         elif self.voyage and r and r.where and self.voyage.there(r.where):
             self.voyage.arrive(now)
@@ -1717,7 +1721,7 @@ class Home(Screen):
                 c.row("g:" + guid, x, y, w - 54, 58, self.names(g),
                       ago(when) if when else "Not played", lambda: a.open_room(guid),
                       s.get("hash", "") or str(s["number"]), mark=GREEN if g.get("client") or s["mode"] != "multiworld"
-                      else GOLD)
+                      else GOLD, done=sync.progress(g))
             self.list(c, "home", 192, 212, len(games), 58, draw, 20, W - 40)
 
     def turn(self, history):
@@ -1737,10 +1741,11 @@ class Home(Screen):
             when = "Played " + ago(g["played"]) if g.get("played") else "Not played"
             back = lambda: self.bring_back(guid)
             sub = busy or "%s, %s" % (when, "saves kept, no ROM" if gone and g.get("rom") else "deleted" if gone else
-                                      "on the main menu")
+                                      "active")
             c.row("h:" + guid, x, y, w - (154 if gone else 0), 58, self.names(g),
                   "" if gone else str(s.get("hash") or s["number"]),
-                  None if gone else lambda: self.app.open_room(guid), sub, mark=c.th.line if gone else GREEN)
+                  None if gone else lambda: self.app.open_room(guid), sub, mark=c.th.line if gone else GREEN,
+                  done=sync.progress(g))
             if gone:
                 c.button("back:" + guid, x + w - 150, y, 150, 54, "Working" if busy else "Rebuild ROM" if g.get("rom")
                          else "Put back", back, off=bool(busy), size=16)
@@ -1943,7 +1948,16 @@ class End(Screen):
         self.pages, self.live = summary.Pages(app, room, room.g["end"]), room.credits
 
     def draw(self, c):
-        self.pages.draw(c, self.back)
+        a = self.app
+        self.pages.draw(c, self.back, self.leave if self.live and a.game_up and not a.leaving else None)
+
+    def leave(self):
+        """the game ends here, and is celebrated: then comes its page, with Play"""
+        a, r = self.app, self.pages.room
+        a.pop()
+        a.voyage = finale.Finale(time.monotonic(), self.pages.end, r.seed.get("hash", ""))
+        a.spread(time.monotonic(), a._voyage)
+        a.close_game()
 
     def tab(self, step):
         self.pages.go(self.pages.page + step)

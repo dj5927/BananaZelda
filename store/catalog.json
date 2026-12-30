@@ -28,10 +28,10 @@
     "bananaos": "0.8.1"
    },
    "release": {
-    "url": "https://github.com/studleylemon/BananaSMZ3/releases/download/v2.3.0/BananaSMZ3-2.3.0.zip",
-    "version": "2.3.0",
-    "sha256": "f22908315aebaa27eb82bbbc780d31f3010803ab71bb74f2c50dc6eb5f3bf52b",
-    "size": 4643291
+    "url": "https://github.com/studleylemon/BananaSMZ3/releases/download/v2.4.0/BananaSMZ3-2.4.0.zip",
+    "version": "2.4.0",
+    "sha256": "5d481b57ebf918c5e9363c8c6e3f01723f3aafd924f62c4310f2adfa20a6a070",
+    "size": 4646298
    },
    "package": {
     "root": "bananasmz3",

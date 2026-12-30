@@ -132,6 +132,12 @@ DUNGEONS = (("EP", 13), ("DP", 12), ("TH", 5), ("PD", 9), ("SP", 10), ("SW", 7),
 CARDS = [ITEMS[i].replace(" Keycard", "") for i in range(0xD0, 0xE0)]
 
 
+def beaten(mem):
+    """-> [Super Metroid, A Link to the Past]: the game marks each as its last boss falls, and a new game clears both"""
+    b = mem.sram(SM_DONE, Z3_DONE + 2 - SM_DONE)
+    return [struct.unpack_from("<H", b, at - SM_DONE)[0] == 1 for at in (SM_DONE, Z3_DONE)]
+
+
 def read_items(mem, checks=None, saved=False):
     """-> {'game': 'z3' or 'sm', 'have': {...}, 'done': set of location ids}, or None at the start-up screens.
     saved: neither game runs, both are read as they were saved"""
