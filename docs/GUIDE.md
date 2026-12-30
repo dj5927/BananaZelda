@@ -169,6 +169,9 @@ python3 tools/store.py                        # store/: the Store's zip, its cat
 python3 tools/catalog.py                      # store/catalog.json: Banana OS's catalog and that entry
 ```
 
+GitHub runs the offline tests on every pull request. Two of them need the games and only run where `SMZ3_ROMS` names a
+folder with both: never add a game or a save to a pull request.
+
 `net.py` samus.link, `rom.py` the patcher, `game.py` the game's memory, `emu.py` RetroArch, `sync.py` the item
 exchange, `ui.py` and `app.py` the interface, `device.py` the panels, buttons and touch, `mapmaker.py` (with the small
 processor in `z3cpu.py`) draws the maps, `mapview.py` shows them, `logic.py` knows what is
