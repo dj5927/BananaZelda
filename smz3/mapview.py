@@ -250,14 +250,9 @@ def cloudless(px):
 
 
 def seen(px):
-    """an area's picture as the game colours the squares they have been in: pink, with white lines"""
-    out = bytearray(px)
-    for i, colors in enumerate((((58, 200), (165, 255)), ((38, 48),), ((84, 124),))):       # red, green and blue
-        table = bytearray(range(256))
-        for a, b in colors:
-            table[a] = b
-        out[i::4] = px[i::4].translate(bytes(table))
-    return bytes(out)
+    """an area's picture as the squares they have been in are coloured: pink, as in the game. The lines stay as they are"""
+    # (no such bytes but a pixel's own: how clear one is, is 0 or 255)
+    return px.replace(bytes((58, 38, 84, 255)), bytes((200, 48, 124, 255)))
 
 
 def striped(px, area):

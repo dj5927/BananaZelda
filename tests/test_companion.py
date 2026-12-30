@@ -1794,7 +1794,7 @@ class Play(unittest.TestCase):
         room._walk(emu, spot)
         self.assertEqual(room.g["walked"][0], "00" * 256)
         px = bytes((58, 38, 84, 255, 165, 255, 255, 255, 0, 0, 0, 0, 255, 0, 0, 255))
-        self.assertEqual(mapview.seen(px), bytes((200, 48, 124, 255, 255, 255, 255, 255, 0, 0, 0, 0, 255, 0, 0, 255)))
+        self.assertEqual(mapview.seen(px), bytes((200, 48, 124, 255, 165, 255, 255, 255, 0, 0, 0, 0, 255, 0, 0, 255)))
 
     def test_an_area_is_one_picture(self):
         """the squares they have been in and those that would hold them lie exactly on it"""
