@@ -1115,7 +1115,7 @@ class TitleScreen(unittest.TestCase):
 
     def test_the_battery_before_a_game(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
-        every = [app.Home(a), app.Credits(a), app.Settings(a), app.Look(a), app.Music(a), app.Emu(a), app.Keys(a), app.NewGame(a),
+        every = [app.Home(a), app.Donate(a), app.Credits(a), app.Settings(a), app.Look(a), app.Music(a), app.Emu(a), app.Keys(a), app.NewGame(a),
                  app.Keyboard(a, "Find", "", print), app.Ask(a, "Delete it?", "", "Delete", print),
                  app.Choose(a, "Link's sprite", [("Link %d" % i, i) for i in range(60)], 3, print)]
         for s in every:
@@ -1127,10 +1127,22 @@ class TitleScreen(unittest.TestCase):
                 self.assertTrue(all(o[1] > ui.W - 92 for o in a.canvas.ops if o[0] == "t" and o[3] == "64%"))   # at the right
                 self.assertNotIn("64%", [o[3] for o in a.above.ops + a.above.over() if o[0] == "t"])    # only below
 
+    def test_a_coffee_for_who_made_it(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.draw()
+        self.assertNotEqual(a.canvas.hits[0]["key"], "coffee")          # the pad starts at the games
+        tap(a, "coffee")
+        self.assertIsInstance(a.stack[-1], app.Donate)
+        a.draw()
+        self.assertIn("Thanks for all the support!", " ".join(words(a)))
+        self.assertEqual(a.stack[-1].code, app.qr.encode(credits.DONATE))
+        self.assertTrue(credits.DONATE.startswith("https://www.paypal.com/donate/?hosted_button_id="))
+        a.on_key(304, True)
+
     def test_the_credits(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
         a.draw()
-        boxes = [a.canvas.box(next(h for h in a.canvas.hits if h["key"] == k)) for k in ("settings", "credits", "exit")]
+        boxes = [a.canvas.box(next(h for h in a.canvas.hits if h["key"] == k)) for k in ("settings", "credits", "coffee", "exit")]
         for (x, _, w, _), (x2, *_) in zip(boxes, boxes[1:]):
             self.assertLessEqual(x + w, x2)                             # side by side
         self.assertLessEqual(boxes[-1][0] + boxes[-1][2], ui.W - 12)
@@ -1802,7 +1814,15 @@ class Play(unittest.TestCase):
         a.tick(0)
         a.draw_over()
         self.assertFalse(any(o[:2] == ("i", "alarm") for o in a.over))
-        a.set("bosses", True)
+        s = app.Settings(a)
+        s.bosses()                                          # turned on again, it shows what it looks like
+        self.assertTrue(a.settings["bosses"] and a.sample > time.monotonic())
+        room.alarm, a.game_up = None, False
+        a.draw()
+        self.assertTrue(any(o[:2] == ("i", "alarm") for o in a.over))
+        a.sample, a.game_up = 0, True
+        a.draw()
+        self.assertFalse(any(o[:2] == ("i", "alarm") for o in a.over))
         put(0x998, 0x0F)                                    # the pause screen
         self.assertFalse(red())
         put(0x998, 8)

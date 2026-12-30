@@ -89,6 +89,7 @@ class App:
         self.shader_on = bool(store.settings["shader"])
         self.menu = ZELDA                   # the colours of the menus, by the button that led there
         self.game_up = False
+        self.sample = 0                     # until when the boss warning is shown for a look at it
         self.levels, self.level, self.level_until = levels.Levels(), None, 0    # the volume or brightness, just changed
         self.pace = None                    # how evenly the tunnel into a game runs
         self.sound = None                   # the menus' music, where there is a speaker
@@ -472,7 +473,7 @@ class App:
         c.th = self.worn = self.theme()
         c.image(c.th.back, (0, 0, W // 2, H // 2), 0, 0, W, H)
         self.screen.draw(c)
-        if self.game_up:
+        if self.game_up or self.now < self.sample:
             c.on_top(self._alarm)
         if self.voyage:
             c.on_top(self._voyage)
@@ -510,7 +511,7 @@ class App:
 
     def _alarm(self, c):
         """red that comes and goes over the page, stronger along its edge, for as long as a boss keeps them waiting"""
-        if self.game_up and self.room and self.room.waking and self.settings["bosses"]:
+        if self.now < self.sample or self.game_up and self.room and self.room.waking and self.settings["bosses"]:
             i = round((1 - math.cos(self.now * 2 * math.pi / PULSE)) / 2 * (SHADES - 1))
             for k in range(16):             # (each in its own size: SDL has its quick way for that)
                 c.image("alarm", (0, 120 * i, 160, 120), k % 4 * 160, k // 4 * 120, 160, 120)
@@ -1394,9 +1395,10 @@ class Home(Screen):
             c.rect(140, 305, W - 280, 8, BLACK, 3)
             c.rect(140, 305, (W - 280) * at / max(1, n), 8, GOLD, 3) if at else None
         for theme, x, k, name, fn in ((METROID, 12, "settings", "Settings", lambda: a.enter(METROID, Settings(a))),
-                                      (BOTH, 220, "credits", "Credits", lambda: a.enter(BOTH, Credits(a))),
-                                      (ZELDA, 428, "exit", "Exit", self.leave)):
-            self.half(c, theme, x, k, 420, 52, name, fn, w=200)
+                                      (BOTH, 198, "credits", "Credits", lambda: a.enter(BOTH, Credits(a))),
+                                      (ZELDA, 450, "exit", "Exit", self.leave)):
+            self.half(c, theme, x, k, 420, 52, name, fn, w=178)
+        c.tool("coffee", 384, 420, 58, 52, "coffee", lambda: a.enter(BOTH, Donate(a)))
 
     def draw_needed(self, c, miss):
         """what to do about the source games that aren't there, in place of the list of games"""
@@ -1549,6 +1551,24 @@ class Ask(Screen):
     def go(self):
         self.app.pop()
         self.fn()
+
+
+class Donate(Screen):
+    """A coffee for who made the app: the way to their page, for a phone"""
+    title = "Buy me a coffee"
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.code = qr.encode(credits.DONATE)
+
+    def draw(self, c):
+        self.header(c)
+        c.frame(12, 58, W - 24, H - 66)
+        draw_code(c, self.code, 30, 105, 320)
+        c.glyph("coffee", 368, 105, 28, 32)
+        y = c.para(368, 152, 236, "Thanks for all the support!", 21, INK, 1)
+        y = c.para(368, y + 12, 236, "If you enjoy BananaSMZ3, scan this with your phone to donate $5 to studleylemon.", 18)
+        c.para(368, y + 12, 236, "It opens PayPal, where you type in the amount.", 15)
 
 
 class Credits(Screen):
@@ -3125,8 +3145,13 @@ class Settings(Rows):
              "This screen shows the way to another world or area"),
             ("Trap warnings", "On" if a.settings["traps"] else "Off", lambda: self.switch("traps"),
              "Red on Metroid's map: you could get stuck"),
-            ("Boss warnings", "On" if a.settings["bosses"] else "Off", lambda: self.switch("bosses"),
+            ("Boss warnings", "On" if a.settings["bosses"] else "Off", self.bosses,
              "This screen pulses red until you can act again")]
+
+    def bosses(self):
+        """turned on, it shows itself for two of its pulses"""
+        self.switch("bosses")
+        self.app.sample = time.monotonic() + 2 * PULSE if self.app.settings["bosses"] else 0
 
     def name(self, t):
         self.app.set("name", t)

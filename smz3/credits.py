@@ -2,6 +2,8 @@
 credits that roll in SMZ3 itself (src/credits.asm of tewtal/alttp_sm_combo_randomizer_rom) and of samus.link's pages;
 the others are who the projects' own pages and repositories name."""
 
+DONATE = "https://www.paypal.com/donate/?hosted_button_id=6GRLLZUJ2FJ8E&source=qr"       # to who made the app
+
 ZELDA = (
     "Hiroshi Yamauchi", "Shigeru Miyamoto", "Takashi Tezuka", "Kensuke Tanabe", "Yoichi Yamada", "Yasuhisa Yamamura",
     "Soichiro Tomita", "Takaya Imamura", "Masanao Arimoto", "Tsuyoshi Watanabe", "Toshihiko Nakago", "Yasunari Soejima",

@@ -91,6 +91,7 @@ class Room:
         self._side = None                   # (not known yet: g["side"] is the one they were in when last seen)
         self.watched = False                # the map shows
         self.alarm = None                   # when last a boss kept them waiting
+        self.unanswered = ""                # the last thing that went wrong with asking where they are
         self.news = collections.deque(maxlen=200)       # items found, said once each on the panel
         self.told = set()
         self.seen = self.had = None         # what is taken in the game: at the last look, and at the last two
@@ -517,7 +518,10 @@ class Room:
                 p = where.ask(emu, game.GAME_FLAG, lambda *now: self._cross(emu, *now))
                 end = time.monotonic()
                 self.asking += (end - start - self.asking) / 16
-            except Exception:           # (no answer now)
+            except Exception as e:      # (no answer now)
+                if repr(e) != self.unanswered:
+                    self.unanswered = repr(e)
+                    print("where:", self.unanswered, flush=True)
                 time.sleep(0.05 if emu.fresh else 0.5)
                 continue
             if p is None or isinstance(p, str):         # (from there they may start anywhere)
@@ -554,6 +558,8 @@ class Room:
         as where.ask() tells it"""
         if side == "b":
             new = more and not self.waking
+            if new or self.alarm is not None and not more:
+                print("boss warning", "on" if more else "off", flush=True)
             self.alarm = time.monotonic() if more else None
             if new:
                 self.changed()
