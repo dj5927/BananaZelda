@@ -19,7 +19,7 @@ approachable, such as live maps that show what you can reach, hints, and warning
 
 ## Get started
 
-**You need** an Anbernic RG DS with [Banana OS](https://github.com/Bananalinux/BananaLinux) 0.8.1, Wi-Fi, and your own
+**You need** an Anbernic RG DS with [Banana OS](https://github.com/Bananalinux/BananaLinux) 0.8.1 or newer, Wi-Fi, and your own
 copies of the two games.
 
 ### 1. Copy your two games
