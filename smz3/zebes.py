@@ -24,19 +24,19 @@ LIFTS = (((0, 6, 12, "Crateria", 1), (1, 9, 0, "Green Brinstar", 1)),
          ((0, 17, 13, "Crateria", 0), (5, 20, 9, "Tourian", 1)),
          ((0, 52, 14, "Crateria", 1), (4, 34, 1, "Maridia", 1)),
          ((1, 41, 22, "Brinstar", 1), (2, 10, 1, "Norfair", 1)))
-# the same of the doors between two maps, by the tunnel under Maridia and over it. Their names stand: 2 left of it, 3 under
+# the same of the doors between two maps, by the tunnel under Maridia and over it. Their names stand: 2 left of it, 3 above
 # it and on to the right
 HALLS = (((1, 37, 19, "Red Brinstar", 0), (4, 10, 19, "Maridia", 0)),
          ((1, 41, 19, "Brinstar", -1), (4, 12, 19, "Maridia", 1)),
          ((1, 39, 8, "Red Brinstar", 1), (4, 12, 8, "Maridia", 2)),
          # the Wrecked Ship's: its entrance, the attic, both of the bowling alley's, the Gravity Suit's and the far side's.
-         # (no name: just the arrow, where there is no room for more)
-         ((0, 45, 5, "Crateria", 3), (3, 12, 15, "Wrecked Ship", 2)),
-         ((0, 45, 1, "Crateria", 1), (3, 12, 11, "Wrecked Ship", 2)),
-         ((0, 45, 2, "Crateria", 1), (3, 12, 12, "", 2)),
+         # (no name: just the arrow; those side by side share one. 9.5: beside the item there)
+         ((0, 45, 5, "", 1), (3, 12, 15, "", 2)),
+         ((0, 45, 1, "", 1), (3, 12, 11, "Wrecked Ship", 2)),
+         ((0, 45, 2, "", 1), (3, 12, 12, "", 2)),
          ((0, 43, 3, "Crateria", 1), (3, 10, 13, "", 2)),
-         ((0, 43, 4, "Crateria", 1), (3, 10, 14, "", 2)),
-         ((0, 49, 5, "Crateria", 0), (3, 21, 15, "", 1)))
+         ((0, 43, 4, "", 1), (3, 9.5, 14, "", 2)),
+         ((0, 49, 5, "Crateria", 3), (3, 21, 15, "Wrecked Ship", 1)))
 LEFT = {1, 8}                           # those whose first end leads to the left
 ONE_WAY = {(6, 1), (7, 0)}              # and the ends whose door doesn't open from there
 # the elevators as rides: the room they leave, the one they come to, which way, and what is there

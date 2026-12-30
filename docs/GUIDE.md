@@ -11,7 +11,7 @@ Everything the app does, part by part. New here? Start with the [README](../READ
 - The top screen shows a QR code and the code itself for the others. A device with a camera can scan it, to join in a
   browser. The RG DS has no camera: in BananaSMZ3 they choose **Join a game** and type the code in.
 - **Play** fetches your patch, builds the ROM from your two games and starts it. Later starts work offline.
-- While you play, the **Play** tab shows how the item exchange is doing and each item found, a save slot (up and down),
+- While you play, the **Map** tab shows how the item exchange is doing and each item found, a save slot (up and down),
   and buttons to save, load, rewind, speed up, pause and take a screenshot. The gear has everything else.
 - When the credits start, a **summary** opens on the touch screen: the time in both games, what you found when, bosses,
   shots, doors and who found what for whom. Done puts it away; a finished game's page has it again.
@@ -77,13 +77,17 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   a chest whose part of a room you have been in counts even where they would still ask for one.
 - Tap an item of Super Metroid's you don't have yet and press **Route** beside its name: the map shows the way there
   from where you are, over elevators and warps too, and the line above it the next step. The line is solid as far as you
-  get with what you have and dotted from there on, with a red sign about where you are stopped and what it takes in
-  words. Where it can't be sure it is dotted. It stays until you press Route again or have the item.
-  It is worked out anew as you move, so it always starts from where you are. Where the Wrecked Ship still has no power, the way goes to Phantoon first.
-- The item you tapped stays in the line above the map until you tap another, or an empty spot of the map.
+  get with what you have and dotted from there on, with a red sign where you are stopped and what it takes in words.
+  Where it can't be sure it is dotted. It stays until you press Route again or have the item. It is worked out anew as
+  you move, so it always starts from where you are. Where the Wrecked Ship still has no power, the way goes to Phantoon
+  first.
+- **Route** also leads to your ship, to save, map and refill stations and to warps: tap one, then Route. It ends when you
+  are there.
+- What you tapped stays in the line above the map until you tap another, or an empty spot of the map.
 - The numbered rings on the maps are the four **warps** between the games: purple leads to Super Metroid, green to A
   Link to the Past, and the two ends of a warp have the same number. Tap one to see its other end on the other
-  game's map, and tap that to come back; the arrow button returns to you.
+  game's map, and tap that to come back; the arrow button returns to you. The green corridor before warp 1 is only the way
+  to it: the door there is the warp, so there is nothing to explore.
 - The **eye** beside the gear is shut until you press it. Open, the map shows the item that lies at each spot, out of
   the seed's spoiler log, gray once it is taken; one for another player has the first letter of their name on it, in a
   colour for each. A cave, house or dungeon where one or two are left shows them; with more it stays a place, with how many

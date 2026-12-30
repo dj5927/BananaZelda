@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws smz3/data/glyphs.png and glyphs.json: the Play tab's icons (white, coloured in when loaded) and, below
+"""Draws smz3/data/glyphs.png and glyphs.json: the Map tab's icons (white, coloured in when loaded) and, below
 them, the player's mark in the steps of its pulse. python3 tools/bake_glyphs.py"""
 import json
 import math

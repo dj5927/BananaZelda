@@ -1,4 +1,4 @@
-"""The live map of the Play tab: the two worlds, Super Metroid's areas, the dungeons and caves, what is still
+"""The live map of the Map tab: the two worlds, Super Metroid's areas, the dungeons and caves, what is still
 to be found in them, and the player. Atlas has the pictures (mapmaker.py makes them), MapView what is shown."""
 import collections
 import math
@@ -35,6 +35,9 @@ WARPS = ((("Fortune Teller at Lake Hylia", 0, 166, 205), ("Crateria Map Room", 0
          (("Dark World Ice Rod Cave, right", 1, 234, 197), ("Maridia Missile Refill", 4, 38, 9)),
          (("Misery Mire, right shed", 1, 28, 205), ("Golden Torizo Energy Refill", 2, 21, 16)))
 WARP_ROOMS = 0x9994, 0xB0B4, 0xD845, 0xB305     # where those are in Super Metroid
+BEFORE = 0x92FD, 0xA7DE, 0xD913, 0xB6C1         # the rooms before them: their doors are the warps
+# so nobody ever gets to these squares: area, from x on, y, how many, and whether the warp is at their right
+BEYOND = (0, 20, 8, 4, True), (2, 9, 5, 1, False), (4, 38, 9, 1, True), (2, 21, 16, 1, True)
 HOUSES = {"Blind's Hideout", "Sick Kid", "Kakariko Tavern", "Potion Shop", "Sahasrahla's Hut", "Chest Game",
           "C-Shaped House", "Brewery", "Library", "Link's House", "Chicken House", "Mire Shed", "Floodgate Chest"}
 JUMPS = {"z": 8, "in": 14, "s": 2.5}            # further than this at once: a door or a warp, not a walk
@@ -288,6 +291,26 @@ def _runs(points):
     return out
 
 
+def station(s):
+    """what the way to one of zebes.STATIONS leads to, in the place of a treasure's ids: ((room, point),)"""
+    if not _rooms:
+        _rooms.update({(q["a"], q["x"], q["y"]): ((r, "0"),) for r, q in route.ROOMS.items() if q["w"] * q["h"] == 1})
+    return ((route.SHIP, "iship"),) if s[0] == "ship" else _rooms[s[1:4]]
+
+
+def _box(op):
+    """what one of a Canvas's ops covers: (left, top, right, bottom), or None"""
+    if op[0] in "rg":
+        x, y, w, h = op[1:5]
+    elif op[0] == "i":
+        x, y, w, h = op[6:10]
+    elif op[0] == "t":
+        x, y, w, h = op[1], op[2], ui.width(op[3], op[4], op[5]), op[4] * 1.4
+    else:
+        return None
+    return x, y, x + w, y + h
+
+
 def _dots(points, far=13):
     """places evenly along such a line"""
     out, left = [], 0
@@ -306,6 +329,7 @@ NIGHT, STEPS = "#000001", 3             # the dark around the circle, and how hi
 # seconds: until the old map is gone, as long as the game's circle takes; for the new one's pictures at most; until it is
 # all there; and what no way through a door takes
 DUSK, WAITS, DAWN, LOST = .3, .6, .3, 4
+_rooms = {}
 LANDED = "landed"                       # what is chosen after stairs were tapped: the spot they lead to
 _entries = {}
 WAYS = {"up": "stairs_up", "down": "stairs_down", "hole": "pit", "warp": "warptile", "out": "door", "door": "door"}
@@ -379,6 +403,8 @@ class MapView:
         self.lows = None, []                        # the same, and the places that hold who has no Power Bomb left
         self.paths = None, None, None, None         # the state and doors, the route.Route for them; from where, the way
         self.legs_done = 0
+        self.last = None                            # the game they are in, whether Super Metroid, and the last room there
+        self.led = None                             # _led() as the page has it
         self.limits = 0, 0                          # how far the map goes, once it was drawn
         self.shown_of = None                        # a treasure the spoiler log led to: its ids, whose world
         self.told = None                            # what that was, for spot's words: (name, ids, sm)
@@ -493,8 +519,10 @@ class MapView:
     def update(self):
         """-> whether the map now shows something else"""
         me, was = self.me(), (self.view, self.world, self.area, self.inside, self.floor, self.dark)
-        if self.going and all(i in self.done for i in self.going):
-            self.going = None                       # (they have it)
+        if self.going and (all(i in self.done for i in self.going) or self._at(self.going)):
+            self.going, self.app.dirty = None, True     # (they have it, or are there)
+        if self._through():
+            self.going, self.app.dirty = None, True     # (it was the warp the way led to)
         here, emu = me and me[0][:2], self.room.emu
         loaded = emu is not None and emu.loads != self.loads
         if loaded:                          # they are somewhere else, maybe on the same map
@@ -533,7 +561,10 @@ class MapView:
             self._go()
         old, self.stood = self.stood, me
         self.stood_in = p.get("room") if p else None
-        on = self.going and me != old               # (the line starts where they are)
+        on = False
+        if self.going and me != old:                # (the line itself moves by itself: _line())
+            told, self.led = self.led, self._led()
+            on = told != self.led
         return on or was != (self.view, self.world, self.area, self.inside, self.floor, self.dark) or \
             (old and old[0]) != (me and me[0]) or loaded
 
@@ -670,13 +701,41 @@ class MapView:
         race there is none"""
         if self.room.race:
             return None
-        ids = self.chosen
+        ids = self.place(self.chosen) or self.chosen
         if self.shown_of and self.shown_of == (ids, self.shown_of[1]) and self.shown_of[1] != (self.room.world or 0):
             return self.going                       # (it lies in someone else's world)
         if isinstance(ids, tuple) and self.room.player and route.home(ids[0]) and \
-                any(i not in self.done for i in ids):
+                any(i not in self.done for i in ids) and not self._at(ids):
             return ids
         return self.going
+
+    def place(self, chosen):
+        """what the way to a warp leads to, chosen by its name at either end: as ids, like a station's; or None"""
+        n = self._warp(chosen)
+        return None if n is None else ((WARP_ROOMS[n], "0"),)
+
+    def _warp(self, chosen):
+        return next((n for n, w in enumerate(WARPS) if chosen in (w[0][0], w[1][0])), None)
+
+    def _through(self):
+        """whether they just went through the warp the way leads to, from either side"""
+        p, last = self.room.where, self.last
+        if not p:
+            return False
+        sm = p["g"] == "s"
+        self.last = sm, p.get("id") if sm else last and last[1]
+        ids, emu = self.going, self.room.emu
+        if emu is not None and emu.loads != self.loads:     # (a state was loaded: nobody walked)
+            return False
+        return bool(ids and last and last[0] != sm and isinstance(ids[0], tuple) and ids[0][0] in WARP_ROOMS and
+                    self.last[1] == BEFORE[WARP_ROOMS.index(ids[0][0])])
+
+    def _at(self, ids):
+        """whether they are at that station or warp"""
+        p, (room, point) = self.room.where, ids[0] if isinstance(ids[0], tuple) else (None, "")
+        if not room or not p or p["g"] != "s" or p.get("id") != room:
+            return False
+        return point != "iship" or (round(p["x"]), round(p["y"])) == (27, 5)
 
     def turn_route(self):
         ids = self.wanted()
@@ -715,6 +774,11 @@ class MapView:
         self.way = for_, legs, lack
         return legs, lack
 
+    def _led(self):
+        """what the page has of the way: the words for it, and where on the maps it ends"""
+        words = self.directions()
+        return words, [(leg.area, leg.cells[-1:], leg.to) for leg in self.way[1]]
+
     def directions(self):
         """the way's next step, for the status line"""
         legs, lack = self.trip()
@@ -741,6 +805,12 @@ class MapView:
         return "%d of %d: %s" % (n + 1, n + len(legs), step) + ("\n%s later on" % needs if lack is not None else "")
 
     def named(self, ids):
+        if isinstance(ids[0], tuple):
+            if ids[0][0] in WARP_ROOMS:
+                n = WARP_ROOMS.index(ids[0][0])
+                return "Warp %d: %s" % (n + 1, WARPS[n][1][0])
+            name = next((s[4] for s in zebes.STATIONS if station(s) == ids), "")
+            return {"Save": "Save station"}.get(name.split(",")[0], name.split(",")[0].split(":")[0])
         return next((q[3] for q in PLACES["s"] if tuple(q[4]) == tuple(ids)), "")
 
     def _lift(self, leg, to):
@@ -749,6 +819,30 @@ class MapView:
                 for e in zebes.LIFTS for i in (0, 1)
                 if leg.cells and (e[i][0], e[1 - i][0]) == (leg.area, to.area)]
         return min(ends)[1] if ends and min(ends)[0] < 5 else None
+
+    def _line(self, at, above):
+        """-> draws the way, for Canvas.on_top(): so the map beneath stays as it is while they walk, and only slides.
+        above: the ops of what lies on the map over the line, once they are there"""
+        made = [None, ()]
+
+        def draw(o):
+            legs = self.trip()[0]
+            if made[0] is not legs:
+                c = ui.Canvas()
+                self._way(c, at)
+                boxes = [(min(p[0] for p in run) - 6, min(p[1] for p in run) - 6, max(p[0] for p in run) + 6,
+                          max(p[1] for p in run) + 6) for leg in legs if leg.area == self.area
+                         for run in _runs([tuple(map(round, at(*q))) for q in leg.cells])]
+                for op in above:                    # (with all that lies on what is drawn again)
+                    box = _box(op)
+                    if box and any(box[0] < x1 and x0 < box[2] and box[1] < y1 and y0 < box[3] for x0, y0, x1, y1 in boxes):
+                        c.ops.append(op)
+                        if box not in boxes:
+                            boxes.append(box)
+                self._way_stops(c, at)
+                made[:] = legs, c.ops
+            o.ops += made[1]
+        return draw
 
     def _way(self, c, at):
         """the way over this area's map: a line as far as one gets, dots from there on"""
@@ -767,17 +861,21 @@ class MapView:
                     c.rect(min(x0, x1) - grow, min(y0, y1) - grow, abs(x1 - x0) + grow * 2, abs(y1 - y0) + grow * 2,
                            color, grow)
 
-    def _way_ends(self, c, at):
-        """where the way leaves this area's map or ends, and where one gets no further"""
-        first = True
+    def _way_stops(self, c, at):
+        """where one gets no further"""
         for leg in self.trip()[0]:
-            if leg.area != self.area or not leg.cells:
-                continue
-            if leg.stop is not None:
+            if leg.area == self.area and leg.cells and leg.stop is not None:
                 x, y = map(round, at(*(leg.at or leg.cells[leg.mark])))
                 c.rect(x - 8, y - 8, 16, 16, BLACK, 8)
                 c.rect(x - 6, y - 6, 12, 12, "#F03020", 6)
                 c.rect(x - 4, y - 1, 8, 3, INK)
+
+    def _way_ends(self, c, at):
+        """where the way leaves this area's map or ends"""
+        first = True
+        for leg in self.trip()[0]:
+            if leg.area != self.area or not leg.cells:
+                continue
             if first and (leg.to is not None or self.chosen != self.going):
                 x, y = at(*leg.cells[-1])
                 if self._seen(c, x, y, 18):
@@ -858,12 +956,22 @@ class MapView:
         return self.treasure(tell, name if len(tell) == len(ids) else game.LOCATIONS[tell[0]][0]) if tell else ""
 
     def words(self):
-        """the treasure that is chosen, for the status line as long as it is"""
+        """what is chosen, for the status line as long as it is"""
+        n = self._warp(self.chosen)
+        if n is not None:
+            return "Warp %d: %s" % (n + 1, self.chosen)
+        if self.chosen and isinstance(self.chosen[0], tuple):
+            return self.named(self.chosen)
         if self.told and self.chosen == tuple(self.told[1]):
             return self.secret() or self.count(*self.told)
         if self.shown_of and self.shown_of == (self.chosen, self.room.world or 0):      # (a hint or the log led there)
             return self.named(self.chosen) or game.LOCATIONS[self.chosen[0]][0]
         return ""
+
+    def stop_at(self, name, ids):
+        """a station was tapped"""
+        self.tell(name)
+        self.chosen = ids
 
     def say(self):
         """tells what the treasure tapped last is, where the player wants to know -> whether it did"""
@@ -1420,6 +1528,7 @@ class MapView:
         for n, (kind, area, x, y, name) in enumerate(zebes.STATIONS):
             if area != self.area:
                 continue
+            ids = station(zebes.STATIONS[n])
             x, y = map(round, at(x, y))
             if not self._seen(c, x, y, k * 10):
                 continue
@@ -1430,7 +1539,9 @@ class MapView:
             for sign, by in () if kind == "map" else (("energy", -3), ("missile", 3)) if kind == "both" else ((kind, 0),):
                 left, w = mapmaker.SIGNS[sign]
                 c.image("map.signs", (left, 0, w, 8), x + (by - w // 2) * k, y - 4 * k, w * k, 8 * k)
-            c.hit("station:%d" % n, x - 14, y - 14, 28, 28, lambda name=name: self.tell(name), near=True)
+            c.hit("station:%d" % n, x - 14, y - 14, 28, 28, lambda name=name, ids=ids: self.stop_at(name, ids), near=True)
+            if self.chosen == ids:
+                self._corners(c, x, y, 14 if self.zoom else 11)
         flags, r = bytes.fromhex(self.room.g.get("flags", "")), 16 if self.zoom else 11
         for name, area, x, y in zebes.BOSSES:
             if area == self.area:
@@ -1495,7 +1606,7 @@ class MapView:
                 name = ends[1 - end][3].upper()
                 w, high = len(name) * 8 * k + 7 * k, 12 * k
                 left = x - r - w if side == 2 else x + r if side == 1 else x + r - w if side == 0 else x - r
-                top = y - high // 2 + {0: r + high // 2 + 1, 3: r + high // 2 + 1, -1: -r - high // 2 - 1}.get(side, 0)
+                top = y - high // 2 + {0: r + high // 2 + 1, 3: -r - high // 2 - 1, -1: -r - high // 2 - 1}.get(side, 0)
                 if not self._seen(c, x, y, w + r):
                     continue
                 go = lambda n=n, end=end: self.ride(n, 1 - end)
@@ -1523,6 +1634,22 @@ class MapView:
                                 8 * k, 8 * k)
                 c.hit("lift:%d.%d-" % (n, end), left, top + high // 2 - 14, w, 28, go, near=True)
 
+    def _beyond(self, c, ox, oy, s):
+        """what lies behind the door that is a warp: in the ring's colour, with arrows on to it, as there is nothing to
+        explore"""
+        for area, x, y, n, right in BEYOND:
+            if area != self.area:
+                continue
+            at = lambda x, y: (round(ox + x * s), round(oy + y * s))
+            for x0, x1 in ((x, x + n - 1), (x + n - 1, x + n)) if n > 1 else ((x, x + 1),):     # (the last is a room of its own)
+                (a, b), (d, e) = at(x0 * 8 + 1, y * 8 + 1), at(x1 * 8 - 1, y * 8 + 7)
+                c.rect(a, b, d - a, e - b, "#14532D")
+            k = max(1, round(s * .7))
+            for i in range(n - 1):
+                a, b = map(round, at(x * 8 + (i + .5) * 8, y * 8 + 4))
+                for j in range(3):
+                    c.rect(a + (j if right else -j) * k, b - (3 - j) * k + k // 2, k, (3 - j) * 2 * k - k, "#5BE07A")
+
     def _metroid(self, c, top, h):
         me = self.glide()
         own = me if me and me[0] == ("s", self.area) else None
@@ -1540,6 +1667,7 @@ class MapView:
             for x, y, n in self._walked():
                 c.image("map.v%d" % self.area, (x * 8, y * 8, n * 8, 8), round(ox + x * 8 * s), round(oy + y * 8 * s),
                         round(n * 8 * s), round(8 * s))
+            self._beyond(c, ox, oy, s)
             traps = self._traps()
             shorts = self._shorts(traps)
             for a, x, y in sorted(set().union(*[t[2] for t in shorts])):
@@ -1551,8 +1679,9 @@ class MapView:
                 c.image("map.r%d" % self.area, (x * 8, y * 8, wide * 8, high * 8), round(ox + x * 8 * s),
                         round(oy + y * 8 * s), round(wide * 8 * s), round(high * 8 * s))
             at = lambda x, y: (ox + (x * 8 + 4) * s, oy + (y * 8 + 4) * s)
+            above, start = [], len(c.ops)
             if self.going:
-                self._way(c, at)
+                c.on_top(self._line(at, above))
             self._stations(c, at)
             self._lifts(c, at)
             self._marks(c, [at(q[1], q[2]) + (q[3], q[4], None) for q in PLACES["s"] if q[0] == self.area], True,
@@ -1565,11 +1694,12 @@ class MapView:
                               self.room.player["Bombs"] else "Bring enough Power Bombs to get out", "#F0C420", BLACK)
             for room, _, box, words in traps:
                 self._warning(c, at, room, box, "Bring " + words)
+            above += c.ops[start:]
             return at
         if self.zoom:
-            side = 7 if self.area == 3 else 1               # (the ship has the names of its doors at its sides)
+            side, right = {3: (7, 7), 4: (7, 1), 5: (1, 7)}.get(self.area, (1, 1))     # (room for the names of the doors there)
             at = self._map(c, ("s", self.area), own, middle, 8 * s, (64, 32), box, paint,
-                           (x0 - side, y0 - 1, x1 + side, y1 + 1))
+                           (x0 - side, y0 - 1, x1 + right, y1 + 1))
         else:
             c.clip(*box)
             at = paint(c, *middle)

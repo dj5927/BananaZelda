@@ -18,6 +18,7 @@ _links, _parts, _homes = {}, {}, {}
 
 
 def _index():
+    ROOMS[SHIP]["i"]["ship"] = 4, 4             # (the ship itself, as a point like a treasure's)
     for room, r in ROOMS.items():
         here = ["%d" % n for n in range(len(r["d"]))] + ["i" + k for k in r["i"]]
         names_, rules = ways.WAYS.get(room, (" ".join(here), {}))
@@ -26,11 +27,14 @@ def _index():
                 _parts[room, p] = part
         _links[room] = {(int(k[0]), int(k[1])): v for k, v in rules.items() if v != "False"}
         for k in r["i"]:
-            _homes[int(k)] = room, "i" + k
+            if k != "ship":
+                _homes[int(k)] = room, "i" + k
 
 
 def home(i):
-    """a treasure's point, or None for one of Zelda's"""
+    """a treasure's point, or None for one of Zelda's; and such a point itself"""
+    if isinstance(i, tuple):
+        return i
     if not _links:
         _index()
     return _homes.get(i)
@@ -85,6 +89,7 @@ class Route:
         if not _links:
             _index()
         self.state, self.flags, self.known = state, flags, {}
+        self.steps, self.later = {}, {}     # for find(): on from a point; for plan(): from Phantoon on to a treasure
         self.first = ""             # who has to be beaten on the way plan() found
 
     def ok(self, rule):
@@ -221,9 +226,13 @@ class Route:
             done.add(at)
             if at == target:
                 break
-            for to, far, rules in self.out(at):
-                lack = [x for x in rules if not self.ok(x)]
-                far += cost + (LATER * self._price(tuple(lack)) if lack else 0)
+            if at not in self.steps:                # (once: it is asked again from every square they come to)
+                self.steps[at] = on = []
+                for to, far, rules in self.out(at):
+                    lack = tuple(x for x in rules if not self.ok(x))
+                    on.append((to, far + (LATER * self._price(lack) if lack else 0), rules))
+            for to, far, rules in self.steps[at]:
+                far += cost
                 if to not in done and far < best.get(to, 1e9):
                     best[to], back[to] = far, (at, rules)
                     heapq.heappush(todo, (far, to if to == ZELDA else "%d %s" % to, to))
@@ -244,10 +253,11 @@ class Route:
         if not (target[0] in ways.DEAD and target != ways.THERE or any(
                 rule == "Ship" or "Ship and" in str(rule) or rule == ways.PHANTOON[0] for _, rules in way for rule in rules)):
             return way
-        flags = bytearray(self.flags)
-        flags[area] |= flag
-        there = self.find(starts, ways.LAIR)
-        on = Route(self.state, bytes(flags)).find({ways.LAIR: 0}, target)
+        if target not in self.later:
+            flags = bytearray(self.flags)
+            flags[area] |= flag
+            self.later[target] = Route(self.state, bytes(flags)).find({ways.LAIR: 0}, target)
+        there, on = self.find(starts, ways.LAIR), self.later[target]
         if not there or not on:
             return way
         self.first = name

@@ -21,7 +21,14 @@ approachable, such as live maps that show what you can reach, hints, and warning
 | ![Item summary](docs/images/summary.png)<br>What is found and what is left | ![Activity](docs/images/activity.png)<br>Every find, and chat with the others |
 | ![Hints](docs/images/hints.png)<br>Who should look where next | ![Game menu](docs/images/gear.png)<br>Everything else, while you play |
 
-The maps and item menus are drawn on your handheld from your own games, so they aren't pictured here.
+While you play, the game is on the top screen and the map or your items are on the touch screen:
+
+| | | | |
+|---|---|---|---|
+| ![Zelda's map](docs/images/zelda-map.png)<br>A map that follows you | ![Both worlds](docs/images/world-map.png)<br>Both worlds, with chests, dungeons and warps | ![A dungeon](docs/images/dungeon.png)<br>Dungeons, floor by floor | ![Link's items](docs/images/zelda-items.png)<br>What Link has |
+| ![A route](docs/images/metroid-route.png)<br>A route to what you want, and what it takes | ![Samus's items](docs/images/metroid-items.png)<br>What Samus has | ![The bird](docs/images/bird.png)<br>The flute's bird sweeps across the touch screen | ![The Dark World](docs/images/dark-world.png)<br>Into the Dark World |
+
+The app draws its maps and item menus on your handheld from your own games. They don't come with it.
 
 ## Get started
 
@@ -105,7 +112,7 @@ You can use one pack for both games, or a different one for each. It needs a see
 - Live maps of both games that follow you, with dungeons and caves
 - Pinch or use the slider to zoom Zelda's maps
 - What you can reach now, by samus.link's own rules for your seed
-- A route to any Super Metroid item
+- A route to any Super Metroid item, station or warp
 - Warps between the games, elevators, save stations, bosses and their prizes
 - An eye that shows which item lies where, if you want to know
 

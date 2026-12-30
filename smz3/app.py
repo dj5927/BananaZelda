@@ -71,7 +71,7 @@ class App:
         self.over, self.over_due, self.over_cost, self.stirred = [], None, 0.005, False    # what moves on top of it
         self.worn, self.cost = None, 0.02           # the theme on the screen; the seconds a picture takes
         self.players = False                        # Link and Samus are drawn, for the map
-        self.note_text, self.note_until = "", 0     # an answer to a button, on the Play tab's status line
+        self.note_text, self.note_until = "", 0     # an answer to a button, on the Map tab's status line
         self.news_text, self.news_until = "", 0     # and the items found, one after the other
         self.party = None                           # the one the fanfare is for, and since when
         self.partying = None                        # the one whose fanfare is on the panel
@@ -242,7 +242,7 @@ class App:
         self.dirty = True
 
     def note(self, text, seconds=2.5):
-        """a word on what a button did: on the Play tab's status line where that shows"""
+        """a word on what a button did: on the Map tab's status line where that shows"""
         s = self.screen
         if self.game_up and isinstance(s, RoomScreen) and s.page == 0:
             self.note_text, self.note_until = text, time.monotonic() + seconds
@@ -2181,7 +2181,7 @@ class NewGame(Screen):
 
 
 class RoomScreen(Screen):
-    PAGES = ("Play", "Items", "Activity", "Hints", "Players")
+    PAGES = ("Map", "Items", "Activity", "Hints", "Players")
 
     def __init__(self, app, room):
         super().__init__(app)
@@ -2326,7 +2326,7 @@ class RoomScreen(Screen):
                 return self.show_end()
         if self.map.update() and self.page == 0:
             self.app.dirty = True
-        # (on every page, so that Play has the right colours at once)
+        # (on every page, so that Map has the right colours at once)
         if self.told and time.monotonic() > self.told_until:
             self.told, self.app.dirty = "", True
         g = r.side or {"z3": "z", "sm": "s"}.get((r.items or {}).get("game"))
@@ -2376,7 +2376,7 @@ class RoomScreen(Screen):
         if not up:
             return                  # no tabs before there is a game
         doing = self.page and self.app.doing()
-        if doing:                   # (Play's status line has it)
+        if doing:                   # (Map's status line has it)
             w = round(ui.width(doing[1], 15, 1)) + 58
             c.rect(W / 2 - w / 2 - 2, 390, w + 4, 34, BLACK, 7)
             c.rect(W / 2 - w / 2, 392, w, 30, GOLD, 6)
@@ -2442,7 +2442,7 @@ class RoomScreen(Screen):
             a.alert(text)
         a.work(lambda: r.join(p["world"]), done, fail)
 
-    # -- Play
+    # -- Map
 
     def status(self):
         """What the line at the top says: (text, colour)"""

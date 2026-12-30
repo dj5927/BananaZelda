@@ -12,7 +12,7 @@ _SPIKES = "(Grapple or SpaceJump or Varia and Energy >= 2 or Energy >= 3)", "(Va
 _WORST = "Fly and UsePB", "WorstRoom"
 WAYS = {
     # Crateria
-    0x91F8: ("0 1 | 3 | 2", {"01": "SpeedBooster or Fly", "10": "True", "02": ("(SpeedBooster or Fly) and BombWalls", _WALL),
+    0x91F8: ("0 1 iship | 3 | 2", {"01": "SpeedBooster or Fly", "10": "True", "02": ("(SpeedBooster or Fly) and BombWalls", _WALL),
                              "20": _WALL}),
     0x92B3: ("0 | 1", {"01": ("Gauntlet and Energy >= 1", "Gauntlet"), "10": "BombWalls"}),
     0x92FD: ("0 | 1 2 4 6 | 3 | 5", {"01": _WALL, "10": _WALL, "12": "Morph", "21": "Morph", "13": "Morph", "31": "Morph"}),
@@ -195,7 +195,7 @@ DRAYGON = "Get(154)", (4, 1), "Draygon"
 AFTER = {0xA471: KRAID, 0xCA52: PHANTOON, 0xCAF6: PHANTOON, 0xD340: DRAYGON, 0xD5EC: DRAYGON, 0xD913: DRAYGON}
 # Phantoon's room, the rooms whose treasures aren't there while it lives, and the one treasure that is all the same
 LAIR, THERE = (0xCD13, "0"), (0xCAF6, "i128")
-DEAD = {0xC98E, 0xCAAE, 0xCAF6, 0xCC27, 0xCDA8, 0xCDF1, 0xCE40}
+DEAD = {0xC98E, 0xCAAE, 0xCAF6, 0xCC27, 0xCDA8, 0xCDF1, 0xCE40, 0xCE8A, 0xCCCB}     # (nor its stations on)
 # rooms where one can be near a door and still not have got to it, over the water or past the wall of blocks: room ->
 # (that door, the point one is still by, and where one has got there: from x, y to x, y, in squares, the first's middle at 0)
 SHORT = {0x95FF: ("1", "0", 1.1, -1, 2, .15), 0x91F8: ("2", "0", -1, 1.5, 1.5, 2.6)}

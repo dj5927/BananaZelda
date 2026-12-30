@@ -1902,6 +1902,10 @@ class Play(unittest.TestCase):
                                 for o in plates[:i]:
                                     self.assertTrue(q[0] >= o[0] + o[2] or o[0] >= q[0] + q[2] or
                                                     abs(q[1] - o[1]) >= 18, (q, o))
+                        elif part:                              # all of the word is on that sheet, cut nowhere
+                            sheet = next(o for o in a.canvas.over() if o[0] == "s")
+                            at = next(h["box"] for h in a.canvas.hits if h["key"] == key)
+                            self.assertTrue(sheet[5] <= at[0] and at[0] + at[2] <= sheet[5] + sheet[3], (key, at, sheet[1:7]))
                         hits[key]["fn"]()
                         there = ends[1 - end]
                         self.assertEqual((r.map.view, r.map.area, r.map.cam), ("s", there[0], list(there[1:3])))
@@ -5534,12 +5538,16 @@ class Route(unittest.TestCase):
         self.assertTrue({"station", "boss"} <= {k.split(":")[0] for k in marks})
         for k in marks:
             look()["m:Hi-Jump Boots"]["fn"]()
-            self.assertIn("route", look())
+            self.assertEqual(m.wanted(), (53,))
             look()[k]["fn"]()
-            self.assertNotIn("route", look(), k)
+            if k.startswith("station"):                                 # (a way leads there too)
+                self.assertEqual(m.wanted(), m.chosen)
+                self.assertNotEqual(m.chosen, (53,))
+            else:
+                self.assertNotIn("route", look(), k)
         look()["m:Hi-Jump Boots"]["fn"]()                               # a way that is shown stays, to be turned off
         look()["route"]["fn"]()
-        look()[marks[0]]["fn"]()
+        look()[next(k for k in marks if k.startswith("boss"))]["fn"]()
         self.assertEqual((m.wanted(), "route" in look()), ((53,), True))
         look()["route"]["fn"]()
         self.assertNotIn("route", look())
@@ -5640,6 +5648,115 @@ class Route(unittest.TestCase):
         blank()
         self.assertEqual((m.chosen, m.going), (None, tuple(q[4])))
         self.assertIn("route", [h["key"] for h in a.canvas.hits])
+
+    def test_ways_to_stations_and_warps(self):
+        a, r, room = screen()
+        a.sheets.add("icons")
+        room.items = {"have": {k: 1 for k in ("morph", "bombs", "varia", "gravity", "space", "hijump", "speed", "grapple", "wave",
+                                              "pearl", "flippers", "hammer", "mirror", "boots", "hookshot", "flute", "lamp")}, "done": set()}
+        room.items["have"].update(missile=50, super=20, pb=20, etank=9, glove=2, sword=4)
+        room.player = logic.now(logic.Seed(), room.items)
+        room.player.key, room.g["flags"] = 1, (b"\1" * 0xA8).hex()
+        far = {"g": "s", "a": 0, "id": 0x92FD, "x": 20.0, "y": 5.0}
+        look = lambda: (setattr(a, "dirty", True), a.tick(0), {h["key"]: h for h in a.canvas.hits})[2]
+        a.settings["map_zoom"], m = False, r.map
+        for n, s in enumerate(zebes.STATIONS):
+            (point,), room.where = mapview.station(s), dict(far)
+            x = route.ROOMS[point[0]]
+            look()                                              # (it goes to where they stand first)
+            self.assertEqual((x["a"], [x["x"] + route.spot(*point)[0], x["y"] + route.spot(*point)[1]]), (s[1], list(s[2:4])))
+            m.pick_area(s[1])
+            look()["station:%d" % n]["fn"]()
+            self.assertEqual(a.note_text, s[4])
+            a.note_text = ""
+            self.assertIn(m.named(m.chosen).split()[0], " ".join(words(a)) if look() else "")
+            look()["route"]["fn"]()
+            self.assertEqual(m.going, (point,))
+            if s[1] != 5:                                       # (Tourian asks for all the bosses)
+                self.assertEqual(m.trip()[1], None, s)
+                last = m.trip()[0][-1]
+                self.assertEqual((last.area, last.cells[-1]), (s[1], tuple(s[2:4])))
+            room.where = {"g": "s", "a": s[1], "id": point[0], "x": s[2], "y": s[3]}
+            m.update()
+            self.assertIsNone(m.going)                          # there: it is over, and there is nothing to route to
+            m.chosen = (point,)
+            self.assertIsNone(m.wanted())
+        for n, w in enumerate(mapview.WARPS):
+            for side in (0, 1):
+                room.where = dict(far)
+                look()
+                m.warp(n, side)
+                a.note_text = ""
+                self.assertIn("Warp %d: %s" % (n + 1, w[1 - side][0]), " ".join(words(a)) if look() else "")
+                look()["route"]["fn"]()
+                self.assertEqual((m.going, m.trip()[1]), (((mapview.WARP_ROOMS[n], "0"),), None))
+                m.turn_route()
+                self.assertIsNone(m.going)
+        zelda = {"g": "z", "w": 0, "x": 166, "y": 205}
+        for n, before in enumerate(mapview.BEFORE):             # each ends as they go through it, from either side
+            behind = mapview.WARP_ROOMS[n] if n else 0x98E2     # (the first has a corridor before its room)
+            self.assertIn(behind, [d[0] for d in route.ROOMS[before]["d"]])
+            self.assertIn(mapview.BEYOND[n][:3], [tuple(route.ROOMS[behind][k] for k in "axy")])
+            q = route.ROOMS[before]
+            there = {"g": "s", "a": q["a"], "id": before, "x": q["x"], "y": q["y"]}
+            for one, two in ((there, zelda), (zelda, there)):
+                room.where = dict(one)
+                m.update()
+                m.going = ((mapview.WARP_ROOMS[n], "0"),)
+                m.update()
+                self.assertTrue(m.going)
+                room.where = dict(two)
+                room.emu = type("Emu", (), {"loads": (m.loads or 0) + 1})()     # by a loaded state it goes on
+                m.update()
+                self.assertTrue(m.going)
+                room.where = dict(one)
+                m.update()
+                room.where = dict(two)
+                m.update()
+                self.assertIsNone(m.going, n)
+                room.emu = None
+            m.going = ((mapview.WARP_ROOMS[(n + 1) % 4], "0"),)     # not another one
+            room.where = dict(there)
+            m.update()
+            room.where = dict(zelda)
+            m.update()
+            self.assertTrue(m.going)
+        flags = bytes(0xA8)                                     # the ship's stations are off until Phantoon is beaten
+        go = route.Route(room.player, flags)
+        go.plan(go.start(0x91F8, (4, 4)), (0xCE8A, "0"))
+        self.assertEqual(go.first, "Phantoon")
+
+    def test_the_line_moves_without_a_new_page(self):
+        """a step doesn't draw the page again while a way shows, only the line"""
+        a, r, room = screen()
+        a.sheets.add("icons")
+        m, x, real, pages = r.map, route.ROOMS[0x91F8], a.draw, []
+        room.items = {"have": {"morph": 1, "bombs": 1}, "done": set()}
+        room.player = logic.now(logic.Seed(), room.items)
+        room.player.key, room.g["flags"] = 1, bytes(0xA8).hex()
+        a.settings["map_zoom"], a.game_up, m.going = True, True, (5,)
+        def at(to):
+            room.where = {"g": "s", "a": 0, "id": 0x91F8, "x": x["x"] + to, "y": x["y"] + 4}
+        at(2)
+        m.track()
+        a.dirty = True
+        for _ in range(3):
+            a.tick(0)
+        a.draw = lambda: (pages.append(1), real())[1]
+        lines = []
+        for to in (2.1, 2.3, 2.6, 3, 3.4, 4):
+            at(to)
+            a.over_due = 0
+            a.tick(0)
+            lines.append([o[3:] for o in a.canvas.over() if o[0] == "r" and o[5] == ui.GOLD])
+        self.assertEqual(pages, [])
+        self.assertEqual(lines[0], lines[1])
+        self.assertNotEqual(lines[0], lines[-1])                    # it is longer from there
+        m.going = (1,)                                              # other words above it: a new page
+        a.tick(0)
+        at(4.2)
+        a.tick(0)
+        self.assertTrue(pages)
 
     def test_the_way_is_planned_anew_from_every_square(self):
         a, r, room = screen()

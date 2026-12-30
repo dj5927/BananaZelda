@@ -22,7 +22,7 @@ def steps(s):
 
     def add(title, text, *at, page=0, view=None, gear=False, low=None):
         out.append(Step(title, text, at, page, view, gear, low))
-    add("The tabs", "The lower screen has %d pages: %s and %s. Tap one to go there. Play is the one to keep open while you "
+    add("The tabs", "The lower screen has %d pages: %s and %s. Tap one to go there. Map is the one to keep open while you "
         "play." % (len(names), ", ".join(names[:-1]), names[-1]), "tab:")
     add("Where you are", "This line names the place you are in, and tells what you just found." + (
         " The dot is green while items reach your friends. Tap the line to read how the connection is." if multi else ""),
