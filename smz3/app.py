@@ -277,6 +277,10 @@ class App:
                     self.wait = launch.Wait(now, self.emu.loads, True)
         if self.wait:
             self._wait(now, r)
+        elif self.started_over(now):
+            if isinstance(self.screen, RoomScreen):
+                self.screen.go(0)
+            self.begin()
         if self.voyage and not self.game_up:
             self.voyage, self.dirty = None, True
         elif self.voyage and r and r.where and self.voyage.there(r.where):
@@ -308,6 +312,13 @@ class App:
             self.dirty = True
         elif does:
             self.wait, self.dirty = None, True
+
+    def started_over(self, now):
+        """whether the game went back to its title screen by itself: by RetroArch's own menu, or its own"""
+        r, e = self.room, self.emu
+        since = r.menu_at if r and self.game_up and e.running else None     # (it is None as soon as they play)
+        return since is not None and r.idles and not r.credits and now - max(since, e.quiet_until) >= launch.AGAIN and \
+            not (self.launch or self.voyage or self.leaving or self.anew)
 
     def begin(self):
         """the game starts from its title screen"""

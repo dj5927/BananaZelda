@@ -975,7 +975,7 @@ class TitleScreen(unittest.TestCase):
         w.step(161, "", True, room, 5)
         room.idles = True
         self.assertIsNone(w.step(900, "", True, room, 5))               # as long as they like
-        self.assertEqual(w.words("", room)[0], "Press Start")
+        self.assertEqual(w.words("", room), ("Start Game", ""))
         room.resting = where.PICK
         self.assertEqual(w.words("", room)[1], "Choose where to start on the top screen")
         room.idles, room.entered = False, 901
@@ -990,7 +990,7 @@ class TitleScreen(unittest.TestCase):
         q = launch.Quick(100)
         self.assertLess(q.ends + q.OPENS, 100.7)
         self.assertEqual([q.covers(t) for t in (100.1, 100.25, 100.4)], [False, True, False])
-        for large in ("Getting Ready", "Almost There", "Press Start"):
+        for large in ("Getting Ready", "Almost There", "Start Game"):
             self.assertLess(3 * ui.menu_width(large.upper()), app.W - 60)
 
     def test_a_reset_waits_and_then_enters(self):
@@ -1014,7 +1014,7 @@ class TitleScreen(unittest.TestCase):
         a.tick(0)
         self.assertIsNone(a.launch)
         self.assertTrue([o for o in a.over if o[0] == "i" and o[1] == "letters"])
-        self.assertIn("Then choose your file on the top screen", words(a))
+        self.assertNotIn("", words(a))
         self.assertIn("slot_up", [h["key"] for h in a.canvas.hits])
         self.assertNotIn("places", [h["key"] for h in a.canvas.hits])
         room.where, room.idles, room.crossing = None, True, "s"
@@ -1041,6 +1041,46 @@ class TitleScreen(unittest.TestCase):
         a.emu.loads += 1
         a.tick(0)
         self.assertTrue(a.wait is None and a.launch is None)
+
+    def test_a_restart_from_retroarch_waits_too(self):
+        a, r, room = screen()
+        room.where = {"g": "z", "w": 0, "x": 120, "y": 130}
+
+        def looks(ago, **has):
+            a.wait = a.launch = None
+            room.idles, room.menu_at, room.credits = True, time.monotonic() - ago, None
+            for k, v in has.items():
+                setattr(room, k, v)
+            r.ended = room.credits                                      # (their summary was seen)
+            r.go(2)
+            a.tick(0)
+            return bool(a.wait), r.page
+        self.assertEqual(looks(0.5), (False, 2))                        # a slip, as far as one can tell
+        self.assertEqual(looks(2), (True, 0))
+        self.assertIsInstance(a.launch, launch.Quick)
+        self.assertEqual(looks(2, credits={"at": 1}), (False, 2))       # the credits look like that, too
+        self.assertEqual(looks(2, idles=False, menu_at=None), (False, 2))
+        a.emu.quiet_until = time.monotonic() + 1                        # a state is loading
+        self.assertEqual(looks(2), (False, 2))
+        a.emu.quiet_until = 0
+        a.game_up = False
+        a.wait = a.launch = None
+        self.assertFalse(a.started_over(time.monotonic()))
+        a.game_up = True
+        a.push(app.Keys(a))                                             # another page stays; the wait is there after it
+        room.idles, room.menu_at = True, time.monotonic() - 2
+        a.tick(0)
+        a.tick(0)
+        self.assertIsInstance(a.screen, app.Keys)
+        r.go(0)
+        a.pop()
+        a.tick(0)
+        a.tick(0)
+        self.assertTrue(a.wait and a.wait.shown)
+        self.assertTrue([o for o in a.over if o[0] == "i" and o[1] == "letters"])
+        room.idles, room.menu_at, room.entered = False, None, time.monotonic()
+        a.tick(0)
+        self.assertIsInstance(a.launch, launch.Launch)                  # and once they start their file: into the world
 
     def test_play_goes_on_or_waits(self):
         a, r, room = screen()

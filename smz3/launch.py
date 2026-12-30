@@ -167,6 +167,9 @@ class Quick:
         return True
 
 
+AGAIN = 1.5             # seconds the title screen shows before a game counts as started over (the credits are known by then)
+
+
 class Wait:
     """from a start at the title screen until they go from the game's menu into the world"""
     LOST, SILENT = 8.0, 25.0        # seconds: somebody plays, yet no menu was seen; the game says nothing
@@ -189,12 +192,12 @@ class Wait:
         return None
 
     def words(self, busy, room):
-        """-> (large, small)"""
+        """-> (large, small or "")"""
         if self.up is None:
             return "Getting Ready", busy or "One moment"
         if room.resting == where.PICK:
             return "Almost There", "Choose where to start on the top screen"
-        return "Press Start", "Then choose your file on the top screen"
+        return "Start Game", ""
 
     def draw(self, c, now, y, h, words):
         """what moves on its page, in the box between y and y + h"""
@@ -210,5 +213,6 @@ class Wait:
             title.glow(c, x, b, title.GOLD if side > 0 else title.LIME, .6 + .2 * math.sin(t * 3 + side))
             c.image(name, (0, 0, 22, 20), round(x - 44), round(b - 40), 88, 80)
         large, small = words
-        ui.big(c, W // 2, y + round(h * .64), large, "g", 3)
-        c.text(W / 2, y + round(h * .88), small, 17, ui.INK, 0, "c", W - 60)
+        ui.big(c, W // 2, y + round(h * (.64 if small else .68)), large, "g", 3)
+        if small:
+            c.text(W / 2, y + round(h * .88), small, 17, ui.INK, 0, "c", W - 60)
