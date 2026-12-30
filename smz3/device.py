@@ -777,19 +777,25 @@ def _ior(n, size):
 
 
 class TouchState:
-    """One touchscreen's events -> ("down" | "move" | "up", x, y) on the 640x480 canvas"""
+    """One touchscreen's events -> ("down" | "move" | "up", x, y) on the 640x480 canvas; with a second finger there
+    ("two", x, y, x2, y2), and ("two",) as one of them goes"""
     def __init__(self, ax, ay, start=(0, 0)):
         self.ax, self.ay = ax, ay           # (lowest, highest) of each axis
         self.x, self.y = start
         self.down = self.was = self.moved = False
         self.slot = 0
+        self.second, self.other = False, [None, None]       # the second finger: whether it is there, and where
+        self.pair = False                   # two were told of
 
     def feed(self, kind, code, value):
         if kind == EV_ABS:
-            if code == 0x2F:                # a second finger is not followed
+            if code == 0x2F:
                 self.slot = value
             elif code in (0x35, 0x36, 0x39) and self.slot:
-                pass
+                if self.slot == 1 and code == 0x39:         # (a third is not followed)
+                    self.second = self.moved = value >= 0
+                elif self.slot == 1:
+                    self.other[code - 0x35], self.moved = value, True
             elif code in (0x35, 0):
                 self.x, self.moved = value, True
             elif code in (0x36, 1):
@@ -801,10 +807,16 @@ class TouchState:
         elif kind == EV_KEY and code == 330:
             self.down = True
         elif kind == EV_SYN and code == 0:
-            at = ((self.x - self.ax[0]) * ui.W / (self.ax[1] - self.ax[0] + 1),
-                  (self.y - self.ay[0]) * ui.H / (self.ay[1] - self.ay[0] + 1))
-            out = None
-            if self.down and not self.was:
+            on = lambda x, y: ((x - self.ax[0]) * ui.W / (self.ax[1] - self.ax[0] + 1),
+                               (y - self.ay[0]) * ui.H / (self.ay[1] - self.ay[0] + 1))
+            at, out = on(self.x, self.y), None
+            if self.down and self.was and self.second and None not in self.other:
+                if self.moved or not self.pair:
+                    out = ("two",) + at + on(*self.other)
+                self.pair = True
+            elif self.pair:
+                self.pair, out = False, ("two",)
+            elif self.down and not self.was:
                 out = ("down",) + at
             elif self.down and self.moved:
                 out = ("move",) + at
@@ -877,7 +889,7 @@ class Input:
                 break
             if d["touch"]:
                 t = d["touch"].feed(kind, code, value)
-                if t and t[0] == "move" and out and out[-1][:2] == ("touch", "move"):
+                if t and t[0] in ("move", "two") and out and out[-1][:2] == ("touch", t[0]) and len(out[-1]) == len(t) + 1:
                     out[-1] = ("touch",) + t
                 elif t:
                     out.append(("touch",) + t)
@@ -957,7 +969,10 @@ class Input:
             now = set()
         if d["touch"]:
             t = d["touch"]
-            t.slot, t.down = 0, 330 in now
+            t.slot, t.down, t.second = 0, 330 in now, False
+            if t.pair:
+                t.pair, t.was = False, t.down
+                return [("touch", "two")]
             if t.was and not t.down:
                 t.was = t.moved = False
                 return [("touch", "up", -100, -100)]    # let go somewhere: no button is pressed by it

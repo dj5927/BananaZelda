@@ -480,6 +480,8 @@ def read_seed(f):
 class State(dict):
     """The rules' names, worked out as they are asked for. won: what counts as won, or None for all there is to win
     with what the player has"""
+    key = 0                         # which of a player's it is
+
     def __init__(self, seed, items, won=None):
         super().__init__(items)
         self.seed, self.won, self.known = seed, won, {}

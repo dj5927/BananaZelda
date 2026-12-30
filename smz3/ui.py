@@ -263,9 +263,10 @@ class Canvas:
             self.hit(key, x, y, w, h, fn, hold)
             self.ring(key, x, y, w, h)
 
-    def pan(self, x, y, w, h, start):
-        """start() as a finger goes down here -> move(dx, dy), as it is dragged"""
-        self.pans.append(((x, y, w, h), start))
+    def pan(self, x, y, w, h, start, pinch=None):
+        """start() as a finger goes down here -> move(dx, dy), as it is dragged; pinch(x, y, far) as there are two, by
+        what is between them -> move(x, y, far)"""
+        self.pans.append(((x, y, w, h), start, pinch))
 
     def clip(self, x, y, w, h):
         self.clip_box = (x, y, w, h)

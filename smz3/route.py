@@ -243,6 +243,120 @@ class Route:
         return {k: far for k, far in found.items() if _parts[k] == near}
 
 
+# nooks with a treasure whose blocks stay broken once one is in, so that they let one out again; these two don't
+SPENT = {(0x9E11, "i24"), (0xC98E, "i130")}
+# rooms where a rule asks for Power Bombs and no such block is in the way: a tunnel whose glass stays broken for good,
+# and two of Norfair's, where it stands for a way around; and two where Bombs do too, as only the rule for Hard has it
+SHIP = 0x91F8
+CLEAR, HARD = {0xCEFB, 0xAF72, 0xAE74}, {0xB4AD, 0xB40A}
+
+
+def short(state, flags=b""):
+    """the places that hold for good who has these items and runs out of Power Bombs: nothing else opens the way to the
+    ship or a warp from there, and no enemy there brings new ones. [(the room to put the sign on, its square on the
+    map, the squares of it all: {(area, x, y), ...})]"""
+    if not state["PowerBomb"] or not state["Morph"]:
+        return []
+    none = logic.State(state.seed, {k: v for k, v in state.items() if k in logic.NAMES}, state.won)
+    none.update(PowerBomb=0, TwoPowerBombs=0)
+    full, empty = Route(state, flags), Route(none, flags)
+    beaten = {rule for rule, _, _ in ways.AFTER.values()}       # (how a boss is beaten is not what is asked)
+    on, back = {}, {}                                           # point -> [(the next, 1 if it takes one)], and back
+    for at in list(_parts) + [ZELDA]:
+        for to, _, rules in full.out(at):
+            more = 0                                            # (who came by a warp can go by it)
+            if at != ZELDA and to != ZELDA:
+                if not all(map(full.ok, rules)):
+                    continue
+                if at[0] in HARD:
+                    rules = [x[1] if isinstance(x, tuple) else x for x in rules]
+                more = int(not (at[0] == to[0] and at[0] in CLEAR or all(empty.ok(x) for x in rules if x not in beaten)))
+            on.setdefault(at, []).append((to, more))
+            back.setdefault(to, []).append((at, more))
+    cost, todo = {(SHIP, "0"): 0}, [((SHIP, "0"), 0)]
+    while todo:                                                 # how many such things there are from each point on
+        later = []
+        for at, n in todo:
+            if cost[at] == n:
+                for was, more in back.get(at, ()):
+                    if n + more < cost.get(was, 99):
+                        cost[was] = n + more
+                        (later if more else todo).append((was, n + more))
+        todo = later
+
+    def steps(at):
+        """on from there with none left"""
+        return [to for to, more in on.get(at, ()) if not more]
+
+    def reach(at):
+        seen, todo = {at}, [at]
+        while todo:
+            for to in steps(todo.pop()):
+                if to not in seen:
+                    seen.add(to)
+                    todo.append(to)
+        return seen
+    out, known = [], set()
+    for at in sorted(p for p in on if p != ZELDA):
+        if at in known or not any(more and cost.get(at, 0) > cost.get(to, 99) for to, more in on[at]):
+            continue
+        here = {p for p in _parts if p[0] == at[0] and _parts[p] == _parts[at]}
+        known |= here
+        if at not in SPENT and all(p[1][0] == "i" for p in here):
+            continue
+        held = reach(at)
+        if not any(_feeds(empty, p, steps, reach) for p in held if p != ZELDA):
+            out.append((at[0], _square(at), {q for p in held if p != ZELDA for q in _squares(p, held)}))
+    return out
+
+
+def _feeds(route, at, steps, reach):
+    """whether enemies by this point bring Power Bombs time and again: out of a pipe, or as one goes out and in again"""
+    foes = ways.FOES.get(at[0], {}).get(int(_parts[at]))
+    if not foes:
+        return False
+    if foes[1:] and route.ok(foes[1]):
+        return True
+    return route.ok(foes[0]) and any(to != ZELDA and to[0] != at[0] and at in reach(to) for to in steps(at))
+
+
+def _square(at):
+    """a point's place on its area's map: (area, x, y)"""
+    r, q = ROOMS[at[0]], spot(*at)
+    return (r["a"], r["x"] + q[0], r["y"] + q[1]) if q else None
+
+
+def _squares(at, held):
+    """what of its room is held with this point: all of it, or where not all of it is, just there"""
+    if all(p in held for p in _parts if p[0] == at[0]):
+        return [(ROOMS[at[0]]["a"], x + i, y) for x, y, n in cells(at[0]) for i in range(n)]
+    return [q for q in (_square(at),) if q]
+
+
+def cells(room):
+    """the squares of its area's map a room has, in rows: [(x, y, how many)]"""
+    r = ROOMS[room]
+    w, h, links = r["w"], r["h"], r["l"]
+    on = {tuple(at) for at in list(r["i"].values()) + [d[1:3] for d in r["d"]] if at[0] >= 0}
+    for y in range(h):
+        for x in range(w):
+            if links[y] >> x & 1:
+                on |= {(x, y), (x + 1, y)}
+            if links[h + y] >> x & 1:
+                on |= {(x, y), (x, y + 1)}
+    out = []
+    for y in range(h):
+        x = 0
+        while x < w:
+            n = 0
+            while x + n < w and (x + n, y) in on:
+                n += 1
+            if n:
+                out.append((r["x"] + x, r["y"] + y, n))
+            x += n + 1
+    return out
+
+
 class Leg:
     """what of a way lies on one map. area: None in Zelda's worlds; cells: the squares of the area's map one goes
     through; stop: which of them one gets no further than, or None, and mark, about where what is in the way lies;

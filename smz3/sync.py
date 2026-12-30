@@ -71,6 +71,8 @@ class Room:
         # elevator or tunnel, a key of zebes.RIDES, or voyage.STARTS'; "bird": by the flute; "": to none after all
         self._race = None, False            # (the worlds it was looked up in, race's answer)
         self.flies, self.flown = False, None    # the flute's bird takes them; from where
+        self.glass = "", 0, 0               # of the Glass Tunnel's glass, what glass.look() says; since when
+        self.shuts = None                   # leaving a place: since when, and the next room, or None: in a circle
         self.dark = False                   # Link is in the Dark World, or was when he was last seen
         self.ride = None                    # the elevator's room or the door they are leaving by
         self.place = None                   # the world or area they were seen in last, as crossing has it
@@ -452,8 +454,9 @@ class Room:
             count = items, [o[2] for o in sent]
             if self.rules and count != self.counted:
                 self.reach, self.counted = logic.reach(self.rules, *count), count
-                self.player = logic.now(self.rules, *count)
-                self.player.key = time.monotonic()   # (which one this is, for who keeps an answer)
+                player = logic.now(self.rules, *count)
+                player.key = time.monotonic()        # (which one this is, for who keeps an answer)
+                self.player = player                 # (whole at once: the map is drawn meanwhile)
                 self.changed()
             if self.loads != emu.loads:
                 self.loads, self.seen, self.had = emu.loads, None, None
@@ -539,6 +542,8 @@ class Room:
                 self.about, self.leap = None, True
             if emu is not self.emu:
                 continue
+            if p is not False and p != where.BEGINS:
+                self.shuts = None
             self.menu_at = None if p is not None else self.menu_at or end
             if p is None:
                 self.idles = True
@@ -574,6 +579,16 @@ class Room:
             self.alarm = time.monotonic() if more else None
             if new:
                 self.changed()
+            return
+        if side == "i":
+            if more is not None and self.shuts is None and "REWIND" not in emu.held:
+                self.shuts = time.monotonic() - more[0], more[1]
+                self.moved()
+            return
+        if side == "g":
+            if more[:1] != self.glass[:1]:
+                self.glass = more[:2] + (time.monotonic() - more[2],)
+                self.moved()
             return
         if side == "f":
             was, self.flies = self.flies, more

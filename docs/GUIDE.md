@@ -29,6 +29,9 @@ Everything the app does, part by part. New here? Start with the [README](../READ
 - Each elevator to another area says where it goes, and so do the tunnels into Maridia; tap its arrow or the name to see the map there.
 - **Red stripes** and a **!** mark a Metroid room you could get stuck in with the items you have; tap the sign for what
   it takes to get out. It knows the rooms that lock or drop you, not every jump (Settings, Trap warnings).
+- **Yellow stripes** mark where you would be stuck for good without Power Bombs: only one of them opens the way out for
+  you now, and no enemy there that you can beat without one drops more. Tap the sign for the tip. With Bombs hardly any
+  are left (Settings, Trap warnings).
 - While a boss of either game wakes up, changes or goes down and you can only wait, the touch screen **pulses
   red**. It stops as soon as you can act again (Settings, Boss warnings).
 - On either game's game over screen and where you choose a start, the map is gray; tap it to look at it all the same.
@@ -39,6 +42,8 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   World effect).
 - When the **flute's bird** takes you somewhere, it swoops across the touch screen too, and the map turns to where you land
   behind it (Settings, World effect).
+- While you walk through Maridia's **Glass Tunnel** its glass covers the touch screen too. When a Power Bomb breaks the
+  tunnel, that glass cracks and shatters with it (Settings, World effect).
 - In the **Dark World** the app's colors turn to a dark teal, too.
 - The arrow at the right end of the **row of buttons** slides it out of the way, and the maps get larger; it brings the
   row back too. The hotkeys go on working.
@@ -52,11 +57,13 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   worlds a castle is a dungeon, an arch a cave and a red roof a house, with the number of chests left inside; a chest
   lies out in the open. Tap a place to look inside, or choose one from the
   list above the map. Going indoors shows all of the place; outside again, the zoom is as it was before.
+  The map closes and opens in a circle around Link as the game does at such a door, and fades from room to room.
   Inside, tap a tag on the stairs, a hole, a warp or a door to the next cave to see where it leads, and **Out** to see
   where that door is on the world map. Zoomed in on a world, every door and hole without a mark of its own has a button
   that shows what is inside.
   Tap either world to zoom in there; the sun or moon
-  in its upper right corner goes to the same spot in the other one. Drag the zoomed map to look around, and press the arrow beside the zoom button to come back. The
+  in its upper right corner goes to the same spot in the other one. Spread two fingers there, or use the slider under the
+  sun or moon, to get closer still where marks lie close together; the app keeps how close you like it. Drag the zoomed map to look around, and press the arrow beside the zoom button to come back. The
   first button turns from one game's map to the other's, and the list beside the arrow picks which chests or items
   show: none, those you have, those left, those you can reach or all, as in a new game. The pictures are drawn from your own games, once, in the
   background: the first start takes some minutes for all of them, and the room you are in comes first.
@@ -80,7 +87,7 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   button at a time. It shows only what your seed has: no hints in a race, no players when you play alone.
 - A **race seed** follows [racetime.gg's rules for SMZ3](https://racetime.gg/smz3). Turned off are save states, rewind,
   resuming, fast forward, slow motion, pause and RetroArch's menu, their hotkeys too; the eye, hints and the spoiler log;
-  Reachable and Route; and the stuck and boss warnings. A box says so when you create one, before it is made, and the
+  Reachable and Route; the stuck and boss warnings; and the map of a dark room without a light. A box says so when you create one, before it is made, and the
   gear has it again under Race seed. In a dark room of Zelda's the map stays dark too, until you have the Lamp or light a
   torch. Save in the game before you close it. What you chose for your other games stays as it was. An event may
   have its own rules, about tracking too: ask who runs it.

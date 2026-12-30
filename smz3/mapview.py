@@ -38,6 +38,7 @@ WARP_ROOMS = 0x9994, 0xB0B4, 0xD845, 0xB305     # where those are in Super Metro
 HOUSES = {"Blind's Hideout", "Sick Kid", "Kakariko Tavern", "Potion Shop", "Sahasrahla's Hut", "Chest Game",
           "C-Shaped House", "Brewery", "Library", "Link's House", "Chicken House", "Mire Shed", "Floodgate Chest"}
 JUMPS = {"z": 8, "in": 14, "s": 2.5}            # further than this at once: a door or a warp, not a walk
+CLOSE = 2, 5                # how many pixels one of a zoomed world's is: at first, and as close as it goes
 MORE = 128                  # pixels of a zoomed map that are drawn beyond each side, for it to slide
 KEEP = 24 << 20             # bytes of pictures kept in memory
 
@@ -156,7 +157,7 @@ class Atlas:
                         d[n] = d[n][:2] + (cloudless(d[n][2]),)
                     for n in range(6):
                         d["v%d" % n] = d["s%d" % n][:2] + (seen(d["s%d" % n][2]),)
-                        d["r%d" % n] = d["s%d" % n][:2] + (striped(d["s%d" % n][2], n),)
+                        d["r%d" % n] = d["s%d" % n][0], d["s%d" % n][1] * 2, striped(d["s%d" % n][2], n)
                     self.app.post(lambda d=d: self._world(d))
                     continue
                 if job == "menus":
@@ -233,14 +234,19 @@ def seen(px):
 
 
 def striped(px, area):
-    """the rooms of an area that can hold one, in stripes of red; the rest is clear"""
-    out, fill = bytearray(len(px)), bytes((58, 38, 84, 255))
-    for (a, x, y, w, h), *_ in zebes.TRAPS.values():
-        for j in range(y * 8, (y + h) * 8) if a == area else ():
-            for i in range(x * 8, (x + w) * 8):
-                at = (j * 512 + i) * 4
-                p = px[at:at + 4]
-                out[at:at + 4] = (b"\xf0\x30\x20\xff", b"\x70\x10\x14\xff")[(i + j) // 3 % 2] if p == fill else p
+    """the rooms of an area that can hold one, in stripes of red, and in yellow beneath them, 256 lower, all that can
+    hold who runs out of Power Bombs; the rest is clear"""
+    out, fill = bytearray(len(px) * 2), bytes((58, 38, 84, 255))
+    red = [q[1:] for q, *_ in zebes.TRAPS.values() if q[0] == area]
+    yellow = [(x, y, n, 1) for r, q in route.ROOMS.items() if q["a"] == area for x, y, n in route.cells(r)]
+    for boxes, low, colors in ((red, 0, (b"\xf0\x30\x20\xff", b"\x70\x10\x14\xff")),
+                               (yellow, len(px), (b"\xf0\xc4\x20\xff", b"\x6c\x50\x10\xff"))):
+        for x, y, w, h in boxes:
+            for j in range(y * 8, (y + h) * 8):
+                for i in range(x * 8, (x + w) * 8):
+                    at = (j * 512 + i) * 4
+                    p = px[at:at + 4]
+                    out[low + at:low + at + 4] = colors[(i + j) // 3 % 2] if p == fill else p
     return bytes(out)
 
 
@@ -290,7 +296,11 @@ def _dots(points, far=13):
 
 
 HOLES = range(0x76, 0x82)              # of the ways in from outside, by their numbers: one falls into these
-DUSKS, DAWN = 6, .5                    # shades over the map as they go in somewhere or out; how long it takes to clear
+DUSKS = 12                              # shades over the map as they go in somewhere or out
+NIGHT, STEPS = "#000001", 3             # the dark around the circle, and how high its steps are
+# seconds: until the old map is gone, as long as the game's circle takes; for the new one's pictures at most; until it is
+# all there; and what no way through a door takes
+DUSK, WAITS, DAWN, LOST = .3, .6, .3, 4
 LANDED = "landed"                       # what is chosen after stairs were tapped: the spot they lead to
 WAYS = {"up": "stairs_up", "down": "stairs_down", "hole": "pit", "warp": "warptile", "out": "door", "door": "door"}
 
@@ -307,6 +317,11 @@ class MapView:
         self.was = None                             # the map the player was on
         self.near = None                            # the zoom while they are indoors; None: outside, the setting's
         self.middle, self.per = (0, 0), (1, 1)
+        try:
+            self.close = min(CLOSE[1], max(CLOSE[0], float(app.settings["map_close"])))
+        except (TypeError, ValueError):
+            self.close = CLOSE[0]
+        self.held = False                           # it is drawn around the player
         self.done = set()
         self.items = lambda: None                   # what lies where, while the eye is open: id -> (item, whose)
         self.box_x, self.box_w = 12, 616              # the box the maps are in
@@ -315,12 +330,20 @@ class MapView:
         self.treasure = lambda ids, name: ""        # what is there, if the player wants to know
         self.chosen = None                          # the mark last tapped: its ids, or a warp's name
         self.marked = []
-        self.dawn = None                            # they went in or out: when, and when that was first drawn
+        self.dusk = None                            # they go in or out: since when the old map darkens
+        self.dawn = None                            # and the new one clears: since when, and when that was first drawn
+        self.came = None                            # when they were seen on the next map
+        self.round = True                           # in a circle, as the game has it at doors; or in a shade, as at stairs
+        self.around = None                          # where they are on the panel
+        self.layer = None                           # the canvas with the shade for it
+        self.box_y, self.box_h = 224, 264
+        self.entered = None                         # the place they went into, and by which door: (world, x, y)
         self.landed = None                          # where stairs led that were tapped: place, floor, x, y
         self.ways = None, []                        # which floor, and its where.ways
         self.target = None                          # a place chosen there: (world, x, y, name)
         self.going = None                           # the treasure the way is shown to: its ids
         self.way = None, [], None                   # what that was worked out for; its route.Legs, what is missing
+        self.lows = None, []                        # the same, and the places that hold who has no Power Bomb left
         self.paths = None, None, None, None         # the state and doors, the route.Route for them; from where, the way
         self.legs_done = 0
         self.shown_of = None                        # a treasure the spoiler log led to: its ids, whose world
@@ -350,6 +373,8 @@ class MapView:
     def glide(self):
         """me() a moment ago, in between the places where the game was asked: that is a smooth walk however unevenly
         the answers come. The moment is a little longer than the time from one to the next"""
+        if self.dusk is not None:
+            return self.at                          # (they stay at the door they went through)
         me, now, trail = self.me(), self.app.now, self.trail
         if not me:
             trail.clear()
@@ -424,7 +449,7 @@ class MapView:
 
     def look(self):
         """the player of the panel looks elsewhere"""
-        self.follow, self.cam, self.target = False, None, None
+        self.follow, self.cam, self.target, self.dusk, self.dawn = False, None, None, None, None
         if self.app.note_text == "Following you":
             self.app.note_text = ""
 
@@ -439,9 +464,25 @@ class MapView:
             self.loads = emu.loads
             self.trail.clear()
             self.track()
+        shuts = self.room.shuts
+        if shuts and not loaded and self.dusk is None and self.view == "z" and self._shown() and \
+                time.monotonic() - shuts[0] < LOST and self._leaves(shuts[1]):
+            self._goes(shuts[0], shuts[1] is None)  # (the game says so before they are anywhere else)
+        if self.dusk is not None and shuts and not loaded and time.monotonic() - self.dusk < LOST:
+            return False
+        door = here and self.was and here != self.was and "s" not in (here[0], self.was[0]) and "in" in (here[0], self.was[0])
+        stairs = here == self.was and self.follow and self.stood and me[0][0] == "in" and me[0] != self.stood[0] if here else False
+        if (door or stairs) and not loaded:
+            if self._passes(me, door and "z" in (here[0], self.was[0])):
+                return False
+            self.dusk, self.dawn = None, self.dusk and [time.monotonic(), None]
+        elif self.dusk is not None and (here or loaded):
+            self.dusk, self.dawn = None, None if loaded else [time.monotonic(), None]       # (back at once)
+            self.app.dirty = True
         if here and here != self.was:       # somewhere new: the map goes there too
-            if self.was and not loaded and "s" not in (here[0], self.was[0]) and "in" in (here[0], self.was[0]):
-                self.dawn = [self.app.now, None]    # (through a door, that is)
+            self.dawn = self.dawn if door else None
+            if here[0] == "in" and self.was and self.was[0] == "z" and self.outdoors():
+                self.entered = here[1], self.outdoors()
             self.was, self.follow, self.cam, self.chosen = here, True, None, None
             if here[0] != "in":
                 self.near = None                    # (as it was before they went in)
@@ -479,7 +520,8 @@ class MapView:
         self.look()
         z = next((z for z in PLACES["z"] if z[5] == place), None)
         if z and not (me and me[0][:2] == ("in", place)):
-            self.show(z)            # (where it is that was looked into)
+            self.show(z)
+            self.app.note(z[3])            # (where it is that was looked into)
         elif o:
             self.world = o[0]
 
@@ -566,6 +608,7 @@ class MapView:
         """a place to go into opens, another shows on its world's map"""
         if z and not z[5]:
             self.show(z)
+            self.app.note(z[3])
         else:
             self.open(z[5] if z else name)
 
@@ -684,18 +727,6 @@ class MapView:
                 if self._seen(c, x, y, 18):
                     self._corners(c, x, y, 13)
             first = False
-
-    def _aim(self, c, x, y, left, right, top):
-        """the corners around the place chosen, and its name"""
-        self._corners(c, x, y, 15)
-        x, y, r = round(x), round(y), 18
-        name = self.target[3]
-        w = ui.width(name, 14, 1) + 18
-        a = min(right - w - 2, max(left + 2, x - w / 2))
-        b = y - r - 28 if y - r - 28 > top else y + r + 4
-        c.rect(a, b, w, 24, GOLD, 4)
-        c.rect(a + 2, b + 2, w - 4, 20, BLACK, 3)
-        c.mid(a + w / 2, b, 24, name, 14, INK, 1, "c")
 
     def _corners(self, c, x, y, r, high=None):
         """four that close in and out about a place; r: how far aside, and up and down where high doesn't say"""
@@ -826,6 +857,31 @@ class MapView:
             self.cam = [min(w, max(0, start[0] - dx / self.per[0])), min(h, max(0, start[1] - dy / self.per[1]))]
         return move
 
+    def _pinch(self, x, y, far):
+        """two fingers on a world: what lies between them stays there, unless the map follows the player"""
+        if self.view != "z" or self.inside is not None or not self.zoom:
+            return lambda *_: None
+        a, b, was = self.box_x + self.box_w / 2, self.box_y, self.close
+        spot = self.middle[0] + (x - a) / self.per[0], self.middle[1] + (y - b) / self.per[1]
+
+        def move(x, y, now):
+            self.set_close(was * now / far)
+            if self.held and self.follow:
+                return
+            if self.follow:
+                self.look()
+            self.cam = [min(m, max(0, s - d / self.close)) for m, s, d in zip(self.limits, spot, (x - a, y - b))]
+        return move
+
+    def set_close(self, k):
+        self.close = min(CLOSE[1], max(CLOSE[0], k))
+        self.app.dirty = True
+
+    def keep_close(self):
+        k = round(self.close, 2)
+        if self.app.settings["map_close"] != k:
+            self.app.set("map_close", k)
+
     @property
     def zoom(self):
         return self.app.settings["map_zoom"] if self.near is None else self.near
@@ -860,7 +916,8 @@ class MapView:
                 c.rect(self.box_x, top, self.box_w, h, DARK)
             c.text(320, top + h / 2 - 12, a.error or "Drawing the maps from your games", 17, DIM, 0, "c")
             return
-        c.pan(self.box_x, top, self.box_w, h, self._drag)
+        self.box_y, self.box_h, self.around = top + h / 2, h, None
+        c.pan(self.box_x, top, self.box_w, h, self._drag, self._pinch)
         self.off = 0, 0
         if self.view == "s":
             self._metroid(c, top, h)
@@ -868,34 +925,95 @@ class MapView:
             self._indoors(c, top, h)
         else:
             self._worlds(c, top, h)
-        if self.dawn and not self.picking:
+        if self.view == "z" or self.dawn:
+            self.layer = c
             c.clip(self.box_x, top, self.box_w, h)
             c.on_top(lambda c: self._clears(c, top, h))
             c.unclip()
 
+    def _passes(self, me, door):
+        """they went through a door, or took the stairs: the old map goes first, in a circle that closes around them as in
+        the game, or, from room to room, in a shade; it stays gone until the next one has its pictures -> whether it is still to stay"""
+        now = time.monotonic()
+        if self.dusk is None:
+            if not self._shown():
+                return False
+            self._goes(now, door)
+        self.came = self.came or now
+        return now - self.dusk < DUSK or now - self.came < DUSK + WAITS and not self._ready(me[0])
+
+    def _leaves(self, room):
+        """whether another map comes, with the room they are on the way to"""
+        if room is None or not self.stood or self.stood[0][0] != "in":
+            return room is None
+        place, floor = where.leads(room)
+        return self.stood[0][1:] != (place, floor) if floor is not None else self.stood[0][1] not in place
+
+    def _shown(self):
+        return self.app.canvas is self.layer and self.app.shows(self)
+
+    def _goes(self, since, door):
+        self.dusk, self.came, self.dawn, self.round, self.app.over_due = since, None, None, door, time.monotonic()
+
+    def _ready(self, key):
+        """whether all is there to draw that map with, as it shows at first; it is asked for"""
+        if key[0] != "in":
+            return True
+        f = where.floors(key[1])[key[2]]
+        size, cave = self._fit(f, len(where.floors(key[1])) > 1, self.box_h, False)[4:]
+        atlas = self.app.atlas
+        return all([atlas.room(r[2], size, cave) or r[2] in atlas.bad or atlas.error for r in f["r"]])
+
+    def hushed(self):
+        """whether the page is to wait: the map darkens or clears"""
+        if self.app.canvas is not self.layer:
+            return False
+        now = time.monotonic()
+        if self.dusk is not None:
+            return now - self.dusk < LOST + 1
+        return bool(self.dawn and self.dawn[1] is not None and now - self.dawn[1] < DAWN)
+
     def _clears(self, c, top, h):
-        """the map comes out of a light shade, for a moment, after they went through a door"""
-        if not self.dawn:
-            return
+        """as they go through a door: the old map goes, the new one comes"""
         now = self.app.now
-        if self.dawn[1] is None:
-            self.dawn[1] = now
-        k = (now - self.dawn[1]) / DAWN
-        if k >= 1 or now - self.dawn[0] > 1.5:      # (another page showed meanwhile)
-            self.dawn = None
+        if self.dusk is not None:
+            k = 1 - max(0, now - self.dusk) / DUSK
+        elif not self.dawn:
             return
-        i = math.ceil((1 - k) * DUSKS) - 1
-        for y in range(top, top + math.ceil(h), 120):   # (each in its own size: SDL has its quick way for that)
-            for x in range(self.box_x, self.box_x + self.box_w, 160):
-                c.image("dusk", (0, 120 * i, 160, 120), x, y, 160, 120)
-        self.app.animate()
+        else:
+            if self.dawn[1] is None:
+                self.dawn[1] = now
+            k = (now - self.dawn[1]) / DAWN
+            if k >= 1 or now - self.dawn[0] > 1.5:  # (another page showed meanwhile)
+                self.dawn = None
+                return
+        k = min(1, max(0, k))                       # how much of the map there is
+        self.app.animate(rush=True)
+        x, w = self.box_x, self.box_w
+        if not self.round:
+            i = math.ceil((1 - k) * DUSKS) - 1
+            for b in range(top, top + math.ceil(h), 120) if i >= 0 else ():  # (each in its own size: SDL has its quick way)
+                for a in range(x, x + w, 160):
+                    c.image("dusk", (0, 120 * i, 160, 120), a, b, 160, 120)
+            return
+        mx, my = self.around or (x + w / 2, top + h / 2)
+        mx, my = min(x + w, max(x, mx)), min(top + h, max(top, my))
+        r = k * math.hypot(max(mx - x, x + w - mx), max(my - top, top + h - my))
+        first, last = max(top, math.floor(my - r)), min(top + h, math.ceil(my + r))     # the rows it touches
+        c.rect(x, top, w, first - top, NIGHT)
+        c.rect(x, last, w, top + h - last, NIGHT)
+        for y in range(first, last, STEPS):
+            high, half = min(STEPS, last - y), math.sqrt(max(0, r * r - (y + STEPS / 2 - my) ** 2))
+            a, b = max(x, round(mx - half)), min(x + w, round(mx + half))
+            c.rect(x, y, a - x, high, NIGHT)
+            c.rect(b, y, x + w - b, high, NIGHT)
 
     def _map(self, c, key, own, middle, per, limits, box, paint):
         """a zoomed map in its box, with the player always in the middle; or what it was dragged to, or its own middle.
         paint(canvas, x, y) draws it around a place -> at(x, y), a place on it -> on the panel"""
         self.per, self.limits, at = (per, per), limits, []
         dragged = self.cam and not self.follow
-        follows = own and not dragged
+        follows = self.held = bool(own and not dragged)
         eye = tuple(self.cam if dragged else own[1:] if own else middle)
         far = lambda p: max(abs(p[0] - self.drawn[1]), abs(p[1] - self.drawn[2])) * per
         if not self.drawn or self.drawn[0] != key or far(eye) > self.box_w:
@@ -1099,6 +1217,7 @@ class MapView:
             x, y = (round(a + b) for a, b in zip(at(*p[-2:]), self.off))
             s = ui.glyph("ring%d" % (int(app.now * 30 + 0.5) % ui.RINGS) if app.players else
                          "me%d" % (int(app.now / 0.3) % ui.PHASES))
+            self.around = x, y
             big = s[2] * (3 if zoom and app.players else 2) // 2
             c.image("glyphs", s, x - big // 2, y - big // 2, big, big)
             app.animate()
@@ -1111,7 +1230,7 @@ class MapView:
         walks = me and me[0][0] == "z"
         own = me[0][1:] + me[1:] if walks else self.outdoors()
         for i, k in enumerate([self.world] if self.zoom else [0, 1]):
-            x, w, s = (self.box_x, self.box_w, 2) if self.zoom else (3 + i * 307, 304, 304 / 264) if self.box_w > 616 else \
+            x, w, s = (self.box_x, self.box_w, self.close) if self.zoom else (i * 321, 319, 319 / 264) if self.box_w > 616 else \
                 (12 + i * 310, 306, 1)
             here = own and own[0] == k
 
@@ -1129,8 +1248,8 @@ class MapView:
                 self._prizes(c, [at(z[1], z[2]) + (z[3], prizes.PLACES[z[3]]) for z in PLACES["z"]
                                  if z[0] == k and z[3] in prizes.PLACES], at(260, 0)[0])
                 self._warps(c, 0, k, at)
-                if self.target and self.target[0] == k:
-                    self._aim(c, *at(*self.target[1:3]), x, x + w, top)
+                if self.target and self.target[0] == k:         # (its name is in the status line, not over the map)
+                    self._corners(c, *at(*self.target[1:3]), 15)
                 return at
             if self.zoom:
                 at = self._map(c, ("z", k), here and (me if walks else own), (128, 128), s, (256, 256), (x, top, w, h),
@@ -1159,9 +1278,24 @@ class MapView:
             return []
         return zebes.traps(have, bytes.fromhex(self.room.g.get("flags", "")), self.area)
 
-    def _warning(self, c, at, trap):
+    def _shorts(self, traps):
+        """the places of this area that hold who runs out of Power Bombs, as route.short() has them; not those in red"""
+        state, flags = self.room.player, self.room.g.get("flags", "")
+        if not state or not self.app.settings["traps"] or self.room.race:
+            return []
+        if self.lows[0] != (state.key, flags):
+            self.lows = key, was = (state.key, flags), self.lows[1]      # (as it was, until that is worked out)
+
+            def done(got):
+                if self.lows[0] == key and got != was:
+                    self.lows, self.app.dirty = (key, got), True
+            self.app.work(lambda: route.short(state, bytes.fromhex(flags)), done, lambda t: None)
+        red = {t[0] for t in traps}
+        return [t for t in self.lows[1] if t[1][0] == self.area and t[0] not in red]
+
+    def _warning(self, c, at, room, box, words, color="#F03020", ink=INK):
         """the sign over a room that would hold them; a tap tells what it takes"""
-        room, _, (x, y, w, _), words = trap
+        x, y, w = box[:3]
         warps = [(i, j) for _, (_, on, i, j) in WARPS if on == self.area]
         far = lambda i: min([4] + [math.hypot(i - p, y - 1 - q) for p, q in warps])     # clear of their numbers
         x = max(range(x, x + w), key=lambda i: (far(i), -abs(i - x - (w - 1) / 2)))
@@ -1170,10 +1304,10 @@ class MapView:
         y -= r - 2
         if self._seen(c, x, y, r):
             c.rect(x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2, BLACK, 4)
-            c.rect(x - r, y - r, r * 2, r * 2, "#F03020", 4)
-            c.mid(x, y - r, r * 2, "!", r + 7, INK, 1, "c")
-            c.hit("trap:%x" % room, x - 15, y - 15, 30, 30, lambda: self.tell(
-                "Bring " + words, 6), near=True)
+            c.rect(x - r, y - r, r * 2, r * 2, color, 4)
+            c.mid(x, y - r, r * 2, "!", r + 7, ink, 1, "c")
+            c.hit("trap:%x:%d" % (room, box[1]), x - 15, y - 15, 30, 30, lambda: self.tell(
+                words, 6), near=True)
 
     def _stations(self, c, at):
         """where to save, to fill up and to see a map, as the game's own map marks them, and the four bosses: gray
@@ -1299,6 +1433,12 @@ class MapView:
                 c.image("map.v%d" % self.area, (x * 8, y * 8, n * 8, 8), round(ox + x * 8 * s), round(oy + y * 8 * s),
                         round(n * 8 * s), round(8 * s))
             traps = self._traps()
+            shorts = self._shorts(traps)
+            for a, x, y in sorted(set().union(*[t[2] for t in shorts])):
+                if a == self.area:
+                    left, up = round(ox + x * 8 * s), round(oy + y * 8 * s)
+                    c.image("map.r%d" % a, (x * 8, 256 + y * 8, 8, 8), left, up, round(ox + x * 8 * s + 8 * s) - left,
+                            round(oy + y * 8 * s + 8 * s) - up)
             for _, _, (x, y, wide, high), _ in traps:
                 c.image("map.r%d" % self.area, (x * 8, y * 8, wide * 8, high * 8), round(ox + x * 8 * s),
                         round(oy + y * 8 * s), round(wide * 8 * s), round(high * 8 * s))
@@ -1312,8 +1452,11 @@ class MapView:
             self._warps(c, 1, self.area, at)
             if self.going:
                 self._way_ends(c, at)
-            for trap in traps:
-                self._warning(c, at, trap)
+            for room, (_, x, y), _ in shorts:
+                self._warning(c, at, room, (x, y, 1), "Bring Power Bombs, Bombs won't get you out" if
+                              self.room.player["Bombs"] else "Bring enough Power Bombs to get out", "#F0C420", BLACK)
+            for room, _, box, words in traps:
+                self._warning(c, at, room, box, "Bring " + words)
             return at
         if self.zoom:
             at = self._map(c, ("s", self.area), own, middle, 8 * s, (64, 32), box, paint)
@@ -1372,20 +1515,43 @@ class MapView:
             self._tag(c, key, a - 10, b - 10, 20, 20)
             if self.app.sheet("icons"):
                 c.image("icons", icons.source("pit" if e in HOLES else "door", True), a - 8, b - 8, 16, 16)
-            c.hit(key, a - 15, b - 15, 30, 30, lambda to=to: self.go_way("in", to), near=True)
+            c.hit(key, a - 15, b - 15, 30, 30, lambda to=to, door=(world, wx, wy): self.go_way(
+                "in", to, door), near=True)
 
-    def go_way(self, kind, to):
-        """down the stairs, or in or out of a door"""
+    def go_way(self, kind, to, door=None):
+        """down the stairs, or in or out of a door; door: the one they go in by, on its world"""
         name = names.title
         if kind == "out":
+            if self.inside is None:         # (the map went out by itself while the finger was down)
+                return
+            many, me = where.doors(to), self.me()
+            if len(many) > 1:               # (by the one they came in by)
+                door = self.outdoors() if self.follow and me and me[0][:2] == ("in", self.inside) else \
+                    self.entered[1] if self.entered and self.entered[0] == self.inside else None
+                if not door:
+                    self.app.note("Several doors lead here, in different places", 4)
+                    return
+                to = min(many, key=lambda q: (q[0] != door[0], abs(q[1] - door[1]) + abs(q[2] - door[2])))
             self.show(to + ("Way out of " + name(self.inside),))
             self.app.note(self.target[3])
             return
         place, floor, x, y = to
+        if door:
+            self.entered = place, door
         label = where.floors(place)[floor]["l"]
         self.look()
         self.inside, self.floor, self.cam, self.chosen, self.landed = place, floor, [x, y], LANDED, (place, floor, x, y)
         self.app.note("%s %s" % (name(place), label) if label else name(place))
+
+    def _fit(self, f, bar, h, zoom):
+        """how a floor lies in the box, beside the bar with the floors -> (left, width, pixels a room and a tile, the
+        size of the pictures it takes, the tiles of a cave)"""
+        x = max(4, self.box_x) + 52 if bar else self.box_x
+        w = self.box_x + self.box_w - x
+        fit = min((w - 8) / f["b"][2], (h - 8) / f["b"][3])
+        side = math.floor(64 * (max(6, fit * 1.6) if zoom else min(fit, 8)))
+        size = next((n for n in reversed(mapmaker.SIZES) if n >= side), mapmaker.SIZES[0])
+        return x, w, side, side / 64, size, where.cells(f) if "c" in f else None
 
     def _indoors(self, c, top, h):
         if self.dark == self.inside:
@@ -1396,17 +1562,10 @@ class MapView:
         self.floor = min(self.floor, len(floors) - 1)
         f, me = floors[self.floor], self.glide()
         own = me if me and me[0] == ("in", self.inside, self.floor) else None
-        bar = 52 if len(floors) > 1 else 0
-        edge = max(4, self.box_x)
-        x = edge + bar if bar else self.box_x
-        w = self.box_x + self.box_w - x
+        bar, edge = len(floors) > 1, max(4, self.box_x)
+        x, w = self._fit(f, bar, h, self.zoom)[:2]
         bx, by, bw, bh = f["b"]
-        fit = min((w - 8) / bw, (h - 8) / bh)
-        t = max(6, fit * 1.6) if self.zoom else min(fit, 8)     # pixels a tile
-        side = math.floor(64 * t)
-        t = side / 64
-        size = next((n for n in reversed(mapmaker.SIZES) if n >= side), mapmaker.SIZES[0])
-        cave = where.cells(f) if "c" in f else None
+        _, _, side, t, size, cave = self._fit(f, bar, h, self.zoom)
         middle, missing = (bx + bw / 2, by + bh / 2), []
 
         def paint(c, mx, my):

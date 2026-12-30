@@ -182,6 +182,13 @@ got = [t.feed(*e) for e in ((3, 0x39, 7), (3, 0x35, 512), (3, 0x36, 384), (1, 33
 got = [g for g in got if g]
 assert [g[0] for g in got] == ["down", "move", "up", "down"], got
 assert got[0][1:] == (320, 240) and got[3][1:] == got[2][1:], got
+# two fingers: told of together, until one of them goes
+t = device.TouchState((0, 639), (0, 479))
+got = [t.feed(*e) for e in ((3, 0x39, 1), (3, 0x35, 100), (3, 0x36, 90), (1, 330, 1), (0, 0, 0), (3, 0x2F, 1), (3, 0x39, 2),
+                            (3, 0x35, 300), (3, 0x36, 200), (0, 0, 0), (3, 0x35, 320), (0, 0, 0), (0, 0, 0), (3, 0x39, -1),
+                            (0, 0, 0), (3, 0x2F, 0), (3, 0x35, 110), (0, 0, 0), (3, 0x39, -1), (1, 330, 0), (0, 0, 0))]
+assert [g for g in got if g] == [("down", 100, 90), ("two", 100, 90, 300, 200), ("two", 100, 90, 320, 200), ("two",),
+                                 ("move", 110, 90), ("up", 110, 90)], got
 # a real pipe of input_event records through Input.read
 r, wr = os.pipe()
 os.set_blocking(r, False)

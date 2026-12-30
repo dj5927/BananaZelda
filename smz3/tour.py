@@ -9,7 +9,7 @@ from .ui import GOLD, INK, H, W
 Step = collections.namedtuple("Step", "title text at page view gear")     # at: a box, or the keys of what is in the light
 PAGE = 0, 50, W, 376            # what is between a page's top and the tabs
 MAP = 12, 92, 616, 264
-SHADE = 4                       # of the "dusk" pictures
+SHADE = 8                       # of the "dusk" pictures
 
 
 def steps(s):
@@ -32,7 +32,7 @@ def steps(s):
         "" if race else " Reachable marks what you can get with the items you have now."), "show")
     add("Follow", "Keeps the map on you as you go. If you looked somewhere else, tap it to come back.", "follow")
     add("Zoom", "Makes the map larger or smaller. Close up on Zelda's world, every door has a button that shows what is "
-        "inside.", "zoom")
+        "inside; there two fingers or the slider take you closer still.", "zoom")
     add("The map", "Drag it to look around, and tap a mark to read what it is. Tags on stairs and doors lead to the next "
         "map. The numbered rings are the warps between the games." + (
             " In Zelda's dark rooms it stays dark until you have a light." if race else

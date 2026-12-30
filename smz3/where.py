@@ -3,7 +3,7 @@ import json
 import os
 import struct
 
-from . import bosses, ending
+from . import bosses, ending, glass
 from .mapmaker import PLACES, is_out, mask
 
 SPECIAL = {0x80: (0, 10, 12)}       # the grove of the Master Sword; the others lie by the waterfall
@@ -19,11 +19,12 @@ _floors = {}                        # dungeon room -> [(place, floor, column, ro
 _caves = {}                         # cave room -> [(place, its cells)]
 _parts, _cells = {}, {}
 
+CIRCLE, WIDE, STEP = (0x7E067C, 1), 126, 7   # it closes as Link goes through a door: from WIDE to 0, by STEP each picture
 ASKS = (0x7E0010, 0x92), (0x7E010C, 3), (0x7E0998, 2), (0x7E079B, 9), (0x7E0AF6, 6)        # all that read() reads
 MORE = (0x7EF3CA, 1), (0x7E0E18, 1), (0x7E078D, 2), bosses.ENEMY, bosses.BEATEN, bosses.SPRITES, \
-    (0x7E0200, 1), (0x7EC005, 1), (0x7E045A, 1), (0x7EF34A, 1)                   # and tell(): the Dark World's flag, what an elevator does, the door they go through, the
+    (0x7E0200, 1), (0x7EC005, 1), (0x7E045A, 1), (0x7EF34A, 1), glass.BROKEN, CIRCLE                   # and tell(): the Dark World's flag, what an elevator does, the door they go through, the
 # bosses, how far the map is on which the flute's bird is told where to; whether the room is a dark one, how many torches burn
-# there, the lamp
+# there, the lamp; whether the Glass Tunnel is broken; how wide the circle around Link is
 
 # what the save RAM says of the game that runs: Zelda; Super Metroid, reached from Zelda; and started right there
 PLAYED = b"\0\0", b"\xff\xff", b"\xff\0"
@@ -34,7 +35,9 @@ def ask(emu, flag, tell=None):
     tell: hears it too, before anybody is in sight there, and which of Zelda's worlds is about: tell("z", 1, whether
     they are in the Dark World, or None); tell("s", None, the room they leave by its elevator, or the door they
     are in, as zebes.RIDES has them, or None); before that tell("b", None, whether a boss keeps them waiting);
-    tell("f", None, whether the flute's bird is on its way to where they chose)"""
+    tell("f", None, whether the flute's bird is on its way to where they chose); tell("g", None, glass.look()); and
+    tell("i", None, how they leave a place: (the seconds since the circle around Link began to close, None), or (0, the
+    room they are on the way to from another one), or None)"""
     parts = list(emu.sram_parts(flag, 2))
     got = emu.read_all(parts + list(ASKS + MORE))
     game = b"".join(got[p] for p in parts)
@@ -48,12 +51,18 @@ def ask(emu, flag, tell=None):
                 bosses.busy_in_zelda(got[bosses.SPRITES])
         tell("b", None, waits)
         tell("f", None, not game[0] and b[0] == 0x0E and b[1] == 0x0A and 6 <= got[MORE[6]][0] <= 9)
+        tell("i", None, None if game[0] else (max(0, WIDE - got[CIRCLE][0]) / STEP / 60, None) if b[0] == 0x0F else
+             (0, (b[0x90] | b[0x91] << 8) & 0x1FF) if on_way(b) else None)
         if game[0]:
             state, = struct.unpack("<H", got[ASKS[2]])
             tell("s", None, struct.unpack_from("<H", got[ASKS[3]])[0] if state == 8 and lift == 1 else
                  struct.unpack("<H", got[MORE[2]])[0] if 9 <= state <= 11 else None)
+            tell("g", None, glass.look(emu, state, struct.unpack_from("<H", got[ASKS[3]])[0],
+                                       struct.unpack("<H", got[MORE[2]])[0], got[ASKS[3]][8] + 0.5 +
+                                       struct.unpack_from("<H", got[ASKS[4]], 4)[0] / 256, got[glass.BROKEN][0] & 8))
         else:
             out = b[0] in (0x09, 0x15) and not b[0x0B] and b[0x7A] < 0x80
+            tell("g", None, ("", 0, 0))
             tell("z", b[0x7A] >> 6 & 1 if out else None, bool(dark & 0x40) if out or b[0] in (0x07, 0x0B) else None)
     if game[0] == ending.CREDITS:
         return None
@@ -61,6 +70,20 @@ def ask(emu, flag, tell=None):
     if at and "room" in at and got[MORE[7]][0] and not got[MORE[8]][0] and not got[MORE[9]][0]:
         at["dark"] = True                       # (as the game's own lamp sees it)
     return at
+
+
+def on_way(b):
+    """whether they are between two rooms: the number is the next one's already, while Link's place, which counts on
+    through all rooms, is still in the last. b: ASKS[0]"""
+    word = lambda at: b[at - 0x10] | b[at - 0x0F] << 8
+    return b[0] == 0x07 and b[0x0B] and b[1] and (word(0x20) >> 9) * 16 + (word(0x22) >> 9) != word(0xA0) & 0x1FF
+
+
+def leads(room):
+    """-> (place, floor) of a room as find() has it, whatever tile they come to; floor None: one of several caves"""
+    if not _floors:
+        _index()
+    return _floors[room][0][:2] if room in _floors else ({name for name, _ in _caves.get(room, ())}, None)
 
 
 def read(ram, in_z3):
@@ -76,11 +99,11 @@ def read(ram, in_z3):
         menu = module == 0x0E           # or a text box; what is under it is kept beside
         if menu:
             module = ram(0x7E010C, 3)[0]
+        elif module == 0x10:            # the circle opens around him: he is there
+            module = 0x07 if b[0x0B] else 0x09
         if module == 0x07 and b[0x0B]:
             room = word(0xA0) & 0x1FF
-            # on the way through a door, over stairs or down a hole the number is the next room's already, while Link's
-            # place, which counts on through all rooms, is still in the last
-            if b[1] and not menu and (y >> 9) * 16 + (x >> 9) != room:
+            if not menu and on_way(b):      # (through a door, over stairs or down a hole)
                 return False
             door = ram(0x7E010C, 3)[2]
             return {"g": "z", "room": room, "door": door, "x": (x & 511) / 8 + 1, "y": (y & 511) / 8 + 1.5}
@@ -213,6 +236,13 @@ def ways(floor):
             out.append((gx * 64 + x, gy * 64 + y, kind,
                         tuple(to) if kind == "out" else find({"room": to[0], "x": to[1], "y": to[2]})))
     return out
+
+
+def doors(to):
+    """a door on a world, as ways() has it -> all that lead into the same cave there: [(world, x, y)]. The game has one
+    room for all fairy caves that look alike, and for the Dark World's shops"""
+    same = {(r, x, y) for w, a, b, r, x, y, _ in ENTRANCES if (w, a, b) == tuple(to)}
+    return sorted({(w, a, b) for w, a, b, r, x, y, _ in ENTRANCES if (r, x, y) in same}) or [tuple(to)]
 
 
 def floors(place):

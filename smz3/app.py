@@ -13,7 +13,7 @@ import zlib
 
 from . import emu as emu_mod
 from . import (
-    battery, bird, border, credits, fanfare, game, hints, hotkeys, icons, keyring, launch, levels, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
+    battery, bird, border, credits, fanfare, game, glass, hints, hotkeys, icons, keyring, launch, levels, logic, mapmaker, mapview, menus, music, names, net, players, prizes, qr,
     rom, summary, sync, title, tour, ui, voyage, where)
 from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED,
                  W, ZELDA)
@@ -54,6 +54,7 @@ class App:
         self.dirty = True
         self.scroll = {}
         self.focus = self.pressed = self.touch = None
+        self.two = None                     # two fingers are down: what moves with them, called with (x, y, how far apart)
         self.power, self.power_at = None, 0.0       # battery.read()'s answer, and when to ask again
         self.tapped = None          # where a finger was let go last; None: a button did it
         self.pad = False                    # the d-pad was used last: the focus ring shows
@@ -71,6 +72,7 @@ class App:
         self.launch = None                  # launch.Launch: into the world, until their place is known; launch.Quick
         self.border = None                  # what surrounds a pixel-perfect picture
         self.wait = None                    # launch.Wait: the game is at its title screen or its menu
+        self.glass = None                   # glass.Glass: that of the Glass Tunnel, while they are in it
         self.voyage = None                  # voyage.Voyage: the player is on the way to another world
         self.hot = None                     # what a hotkey just did: (icon, words, until when it shows)
         self.slow = self.mute = False
@@ -102,7 +104,7 @@ class App:
                       bottom=True)
         backend.image("alarm.edge", W, 10 * SHADES, b"".join(bytes((255, 16, 24, 60 + 21 * i)) * (W * 10) for i in range(SHADES)),
                       bottom=True)
-        backend.image("dusk", 160, 120 * mapview.DUSKS, b"".join(bytes((8, 12, 14, 36 * (i + 1))) * (160 * 120)
+        backend.image("dusk", 160, 120 * mapview.DUSKS, b"".join(bytes((8, 12, 14, 255 * (i + 1) // mapview.DUSKS)) * (160 * 120)
                                                                 for i in range(mapview.DUSKS)), bottom=True)
         for pack in ("theme.pack", "title.pack"):
             with open(os.path.join(ui.HERE, "data", pack), "rb") as f:
@@ -298,6 +300,7 @@ class App:
                     self.settings["voyage"] and self.game_up and isinstance(self.screen, RoomScreen):
                 self.voyage = bird.Swoop(now, r.flown) if to == "bird" else voyage.Voyage(to, now)
                 self.spread(now, self._voyage)
+        self._pane(now, r)
         if self.launch:
             s = self.screen
             if not isinstance(s, RoomScreen) or s.room is not r:
@@ -327,6 +330,26 @@ class App:
         ends += [self.level_until] if self.level else []
         ends += [self.note_until] if self.note_text else [self.news_until] if self.news_text else []
         return max(0.0, min(ends) - now) if ends else 1.0
+
+    def _pane(self, now, r):
+        """the glass over the page follows the tunnel's"""
+        there = r and self.game_up and self.settings["voyage"] and self.backend.has_image("glass")
+        what, way, at = r.glass if there else ("", 0, 0)
+        had = self.glass and (self.glass.what, self.glass.at)
+        if what == "pane" and (not self.glass or self.glass.what != "pane") or what == "crack" and not self.glass:
+            self.glass = glass.Glass(now, way)
+        if self.glass:
+            self.glass.turns(what, way, at, now)
+        if had != (self.glass and (self.glass.what, self.glass.at)):
+            self.over_due = now
+
+    def _glass(self, c):
+        if self.glass and isinstance(self.screen, RoomScreen):
+            more = self.glass.draw(c, self.now)
+            if more is False:
+                self.glass = None
+            elif more is not None:
+                self.animate(more, True)
 
     def _wait(self, now, r):
         w, s = self.wait, next((s for s in self.stack if isinstance(s, RoomScreen)), None)
@@ -377,9 +400,17 @@ class App:
 
     def held(self, now):
         """the page is not drawn anew: the tunnel to another world spreads over it, or the one into the game hides it"""
-        return bool(self.voyage and self.worn and self.voyage.opens(now) or
+        return bool(isinstance(self.screen, RoomScreen) and self.screen.map.hushed() or
+                    self.glass and self.worn and self.glass.moves(now) and isinstance(self.screen, RoomScreen) or
+                    self.voyage and self.worn and self.voyage.opens(now) or
                     self.launch and self.worn and (self.launch.opens(now) or self.launch.ends is None and
                                                    self.launch.covers(now)))
+
+    def shows(self, map_):
+        """whether that map is on the panel"""
+        s = self.screen
+        return isinstance(s, RoomScreen) and s.map is map_ and s.page == 0 and not map_.picking and not self.voyage and \
+            not self.launch
 
     def alert(self, text):
         self.toast(text, RED, 6.0)
@@ -391,7 +422,7 @@ class App:
 
     def plain(self):
         """something can't be drawn: the game's page anew, without all that was open or on the way"""
-        self.party = self.launch = self.wait = self.voyage = self.touch = self.focus = self.pressed = None
+        self.party = self.launch = self.wait = self.voyage = self.glass = self.touch = self.focus = self.pressed = None
         if self.room:
             self.stack = self.stack[:1] + [RoomScreen(self, self.room)]
         self.dirty = True
@@ -484,6 +515,8 @@ class App:
         self.screen.draw(c)
         if self.game_up or self.now < self.sample:
             c.on_top(self._alarm)
+        if self.game_up:
+            c.on_top(self._glass)
         if self.voyage:
             c.on_top(self._voyage)
         if self.launch:
@@ -591,7 +624,31 @@ class App:
                     best = far, h
         return best[1] if best else None
 
-    def on_touch(self, phase, x, y):
+    def _pinch(self, *at):
+        """two fingers: a button under the first is not meant"""
+        self.dirty = True
+        if not at:
+            self.two = None
+            self._settle()
+            return
+        x, y, far = (at[0] + at[2]) / 2, (at[1] + at[3]) / 2, max(20, math.hypot(at[0] - at[2], at[1] - at[3]))
+        if self.two is None:
+            if self.touch and self.touch["hit"] and self.touch["hit"]["hold"]:
+                self.touch["hit"]["hold"](False)
+            self.touch = self.pressed = None
+            covered = any(v and v.covers(time.monotonic()) for v in (self.voyage, self.launch))
+            pinch = next((p for (a, b, w, h), _, p in self.canvas.pans if p and a <= x < a + w and b <= y < b + h), None)
+            self.two = pinch(x, y, far) if pinch and not covered else lambda *_: None
+        self.two(x, y, far)
+
+    def _settle(self):
+        """a finger let go: what it changed on the way is kept"""
+        if isinstance(self.screen, RoomScreen):
+            self.screen.map.keep_close()
+
+    def on_touch(self, phase, x=0, y=0, *other):
+        if phase == "two":
+            return self._pinch(*(x, y) + other if other else ())
         if phase != "move" or not self.touch or not self.touch["pan"]:
             self.dirty = True
         if phase == "down" and any(v and v.covers(time.monotonic()) for v in (self.voyage, self.launch)):
@@ -601,7 +658,7 @@ class App:
             h = self._under(x, y)
             area = next((a for a in self.canvas.areas if a["box"][0] <= x < a["box"][0] + a["box"][2] and
                          a["box"][1] <= y < a["box"][1] + a["box"][3]), None)
-            pan = next((start for (a, b, w, k), start in self.canvas.pans if a <= x < a + w and b <= y < b + k), None)
+            pan = next((start for (a, b, w, k), start, _ in self.canvas.pans if a <= x < a + w and b <= y < b + k), None)
             self.touch = {"x": x, "y": y, "hit": h, "area": area, "moved": False, "pan": pan and pan(),
                           "from": self.scroll.get(area["key"], 0) if area else 0}
             self.pressed = h["key"] if h else None
@@ -631,6 +688,7 @@ class App:
                 bx, by, bw, bh = self.canvas.box(h)
                 if bx - 16 <= x < bx + bw + 16 and by - 16 <= y < by + bh + 16:
                     h["fn"]()
+            self._settle()
 
     def on_key(self, code, down):
         if self.capture:
@@ -1167,6 +1225,7 @@ class App:
                 self.sound.hold(0)
             voyage.ready()
             self.make_bird(path)
+            self.make_glass()
             self.border = self.make_border()
             path = self.with_music(room, path)
             with open(path, "rb") as f:         # (here, not between two pictures of the tunnel)
@@ -1196,6 +1255,12 @@ class App:
         except (OSError, ValueError, IndexError, struct.error):
             return                              # (another randomizer's: then none comes)
         self.post(lambda: self.backend.image("bird", *pic))
+
+    def make_glass(self):
+        """the Glass Tunnel's pane, once"""
+        if not self.backend.has_image("glass"):
+            pic = glass.picture()
+            self.post(lambda: self.backend.image("glass", *pic))
 
     def unmute(self):
         """no game has the speaker: the menus' music may go on"""
@@ -1623,7 +1688,8 @@ class Race(Screen):
     """What a race seed goes without; fn: makes the seed, once they have said that they know"""
     title = "Race seed"
     OFF = ("Save states, rewind and resume", "Fast forward, slow motion, pause", "RetroArch menu",
-           "The eye, hints and spoiler log", "Reachable and Route on the map", "Stuck and boss warnings")
+           "The eye, hints and spoiler log", "Reachable and Route on the map", "Map in dark rooms without a light",
+           "Stuck and boss warnings")
     ON = "Item tracker", "Map with what you took", "Your place on the map", "Screenshots", "Sprites and music"
 
     def __init__(self, app, fn=None):
@@ -1634,12 +1700,12 @@ class Race(Screen):
         self.header(c)
         c.text(20, 60, "Set up to follow racetime.gg's rules for SMZ3.", 17)
         for x, w, name, color, rows in ((12, 344, "Turned off", ORANGE, self.OFF), (364, 264, "Still there", GREEN, self.ON)):
-            c.frame(x, 90, w, 194)
+            c.frame(x, 90, w, 219)
             c.mid(x + 16, 98, 28, name, 18, color, 1)
             for i, t in enumerate(rows):
                 c.rect(x + 16, 137 + i * 25, 7, 7, color, 2)
                 c.mid(x + 32, 128 + i * 25, 25, t, 16)
-        y = c.para(20, 296, W - 40, "Save in the game before you close it: resuming is off.", 17, ORANGE, 1)
+        y = c.para(20, 321, W - 40, "Save in the game before you close it: resuming is off.", 17, ORANGE, 1)
         c.para(20, y + 6, W - 40, "An event's own rules come first. Streaming, glitches and outside help are up to you.", 15, DIM)
         if self.fn:
             c.button("no", 12, 408, 300, 60, "Cancel", self.app.pop)
@@ -2007,7 +2073,7 @@ class RoomScreen(Screen):
         if not voyage.known("play"):    # (there by the time Play is pressed)
             app.work(voyage.ready)
         if room.g.get("rom"):
-            app.work(lambda: app.make_bird(room.g["rom"]))
+            app.work(lambda: (app.make_bird(room.g["rom"]), app.make_glass()))
         self.code = None
         self.map = mapview.MapView(app, room)
         self.map.treasure = self.treasure
@@ -2524,6 +2590,7 @@ class RoomScreen(Screen):
             x = box[0] + box[2] - 58                # the same place in the other world, on the map itself
             c.on_top(lambda c: self.draw_other(c, x, 98))
             c.hit("other", x, 98, 52, 48, m.turn_world)
+            self.draw_close(c, x, 150, had[1])
         if m.choosing and not m.picking:
             for z, n in zip((c.hits, c.pans), had):
                 del z[n:]
@@ -2562,6 +2629,35 @@ class RoomScreen(Screen):
         for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2)):
             c.image("glyphs", s, x + 6 + dx, y + 4 + dy, 40, 40)
         c.image("glyphs", ui.glyph(icon, INK if down else ui.GHOST), x + 6, y + 4, 40, 40)
+
+    def draw_close(self, c, x, y, n):
+        """a slider like it, for how close the map is; n: where its place among the pans is, before the map's"""
+        m, track = self.map, (y + 34, 108)             # (from the top: the closest)
+        low, high = mapview.CLOSE
+
+        def draw(c):
+            for grow, color in ((2, ui.SHADE), (0, ui.GHOST)):
+                box = lambda a, b, w, h: c.rect(a - grow, b - grow, w + 2 * grow, h + 2 * grow, color, 2 if grow else 0)
+                on = round(track[0] + (high - m.close) / (high - low) * track[1])
+                box(x + 18, y + 14, 16, 4)              # (none lies over another: one sees through them)
+                if grow:
+                    box(x + 24, y + 8, 4, 4), box(x + 24, y + 20, 4, 4)
+                else:
+                    box(x + 24, y + 8, 4, 6), box(x + 24, y + 18, 4, 6)
+                box(x + 18, y + 158, 16, 4)
+                box(x + 24, track[0], 4, on - 10 - track[0])
+                box(x + 24, on + 10, 4, track[0] + track[1] - on - 10)
+                box(x + 14, on - 5, 24, 10)
+        c.on_top(draw)
+        c.hit("closer", x, y, 52, 30, lambda: m.set_close(m.close + .5))
+        c.hit("close", x, y + 30, 52, 116, lambda: m.set_close(
+            high - (self.app.tapped[1] - track[0]) / track[1] * (high - low)))
+        c.hit("farther", x, y + 146, 52, 30, lambda: m.set_close(m.close - .5))
+
+        def start():
+            was = m.close
+            return lambda dx, dy: m.set_close(was - dy / track[1] * (high - low))
+        c.pans.insert(n, ((x, y + 30, 52, 116), start, None))
 
     def draw_shows(self, c, touch):
         """what the map can show, under its button; touch: only where to tap"""
@@ -3309,9 +3405,9 @@ class Settings(Rows):
             ("Item fanfare", "On" if a.settings["fanfare"] else "Off", lambda: self.switch("fanfare"),
              "A banner on this screen when an item comes or goes"),
             ("World effect", "On" if a.settings["voyage"] else "Off", lambda: self.switch("voyage"),
-             "This screen shows the way to another world, and the flute's bird"),
+             "This screen shows the way to another world, the bird, the glass"),
             ("Trap warnings", "On" if a.settings["traps"] else "Off", lambda: self.switch("traps"),
-             "Red on Metroid's map: you could get stuck"),
+             "Red or yellow: you could get stuck"),
             ("Boss warnings", "On" if a.settings["bosses"] else "Off", self.bosses,
              "This screen pulses red until you can act again")]
 
