@@ -182,6 +182,7 @@ class Title:
         self.checks = [Check(0), Check(1)]
         self.born = self.last = time.monotonic()
         self.stars, self.turn = [None] * len(STARS), 0
+        self.out = None             # when the one who travels set out
         self.struck = None          # since when the button that starts a game is held
         self.still = {}             # panels that don't change any more: drawn once
 
@@ -266,7 +267,11 @@ class Title:
         x, y, w, h = ZEBES
         c.image("t.zebes", (0, 0, w, h), x, y + low, w, h, 2)
         c.image("t.door", (min(2, int(1.5 + 1.5 * math.sin(t * 3))) * 80, 0, 80, 80), 82, round(199 + low), 80, 80)
-        self.traveller(c, t, (up, sway, low), True)     # (behind the land)
+        if self.out is None and ("t.link" in self.app.little or self.app.settled):
+            self.out = t                                # (Link is the first: not before there is a picture of him)
+        away = self.out is not None
+        if away:
+            self.traveller(c, t - self.out, (up, sway, low), True)      # (behind the land)
         x, y, w, h = HYRULE
         c.image("t.hyrule", (0, 0, w, h), x, y + up, w, h, 2)
         for i, (x, y) in enumerate(WATER):
@@ -274,7 +279,8 @@ class Title:
             n = round(7 * math.sin(u * math.pi))
             if n > 2:
                 c.rect(int(x + u * 8), round(y + up), n, 1, "#BFEAFA")
-        self.traveller(c, t, (up, sway, low), False)
+        if away:
+            self.traveller(c, t - self.out, (up, sway, low), False)
 
     def traveller(self, c, t, moved, behind):
         """one goes from world to world, and about in each. behind: draws it if it is on the ribbon, else if it isn't"""

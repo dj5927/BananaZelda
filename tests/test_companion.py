@@ -822,6 +822,48 @@ class TitleScreen(unittest.TestCase):
             lights = [(o[6] + o[8] / 2, o[7] + o[9] / 2) for o in c.ops if o[0] == "i" and o[1] in ("t.glow", "t.small")]
             self.assertFalse([p for p in lights if 325 < p[0] < 490 and 150 < p[1] < 345])
 
+    def test_link_is_himself_from_the_start(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.missing, a.finding, seen = lambda: [], True, []
+        a.title.traveller = lambda c, t, moved, behind: seen.append(t)
+        look = lambda t: a.title.draw(ui.Canvas(), a.title.born + t)
+        look(1)
+        a.finding = False                                               # found, and his picture isn't there yet
+        look(4)
+        self.assertEqual(seen, [])
+        a.show_little({"t.link": (1, 1, bytes(4))})
+        look(5)
+        look(6)
+        self.assertEqual([round(t, 3) for t in seen], [0, 0, 1, 1])     # then he comes out of the house
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.title.traveller = lambda c, t, moved, behind: seen.append(t)
+        seen.clear()
+        a.have_little({})                                               # without that game there is only the light
+        a.title.draw(ui.Canvas(), a.title.born + 2)
+        self.assertEqual(seen, [0, 0])
+
+    def test_the_little_ones_are_drawn_link_first(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        end = time.monotonic() + 9
+        while not a.settled and time.monotonic() < end:                 # its own look for the games is over
+            a.tick(.01)
+        posted, a.settled = [], False
+        a.post = posted.append
+        a.store.roms = {"sm": ("sm", None), "z3": ("z3", None)}
+        read, make, asked = app.rom.read_game, players.little, []
+        app.rom.read_game = lambda k, _: ("", k)
+        players.little = lambda sm, z3: asked.append((sm, z3)) or {"t.link" if z3 else "t.samus": (1, 1, bytes(4))}
+        try:
+            rest = a.draw_little()
+        finally:
+            app.rom.read_game, players.little = read, make
+        self.assertEqual(asked, [(None, "z3"), ("sm", None)])
+        (show,) = posted
+        show()
+        self.assertEqual((a.little, a.settled), ({"t.link"}, False))
+        a.have_little(rest)
+        self.assertEqual((a.little, a.settled), ({"t.link", "t.samus"}, True))
+
     def test_a_little_link_and_samus(self):
         self.assertEqual(players.little(None, None), {})
         self.assertEqual(players.little(bytes(0x300000), bytes(0x8000)), {})    # (not what it should be)

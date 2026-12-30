@@ -95,6 +95,7 @@ class App:
                     backend.image(name, *p)
         self.sketching = False              # they are being made: all else is slower meanwhile
         self.little = set()                 # the title's little Link and Samus, out of the games that are there
+        self.settled = False                # whether no more of them are to come
         self.stack = [Home(self)]
         self.title = title.Title(self)
         self.above, self.above_due, self.above_cost = None, None, 0.02      # the top screen, when it moves again
@@ -741,18 +742,23 @@ class App:
                 self.toast("Both games found", GREEN)
 
         def fail(text):
-            self.finding = False
+            self.finding, self.settled = False, True
             self.alert(text)
         self.work(lambda: rom.find_games(self.folders, self.store.roms), done, fail)
 
     def draw_little(self):
         self.sketching = True
-        games = [None if "t." + name in self.little or k not in self.store.roms else rom.read_game(*self.store.roms[k])[1]
-                 for k, name in (("sm", "samus"), ("z3", "link"))]
-        return players.little(*games)
+        game = lambda k, name: None if "t." + name in self.little or k not in self.store.roms else \
+            rom.read_game(*self.store.roms[k])[1]
+        link = players.little(None, game("z3", "link"))
+        self.post(lambda: self.show_little(link))       # (the title waits for him)
+        return players.little(game("sm", "samus"), None)
 
     def have_little(self, d):
-        self.sketching = False
+        self.sketching, self.settled = False, True
+        self.show_little(d)
+
+    def show_little(self, d):
         for name, p in d.items():
             self.backend.image(name, *p)
         self.little |= set(d)
