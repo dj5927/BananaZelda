@@ -34,6 +34,11 @@ assert (top.name, bottom.name) == ("DSI-2", "DSI-1"), (top.name, bottom.name)
 assert (top.w, top.h) == (w, h) and top.crtc != bottom.crtc
 a = app.App(store.Store(tmp + "/data"), b, emu.Emulator(), [])
 a.finding = False
+assert b.size() == (w, h)
+a.settings["integer"] = True                # the border is made with the real screens' size
+made = a.make_border()
+assert made and made[1:] == (w, h) and os.path.exists(made[0]), made
+a.settings["integer"] = False
 sheet = open(sys.argv[2] + "/z3.png", "rb").read() if os.path.exists(sys.argv[2] + "/z3.png") else None
 if sheet:
     b.image("link", *ui.read_png(sheet))

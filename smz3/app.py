@@ -991,11 +991,11 @@ class App:
         """-> what surrounds a pixel-perfect picture: (its file, the panel's size), or None for the black there is"""
         if not self.settings["integer"] or not hasattr(self.backend, "size"):
             return None
-        w, h = self.backend.size()
         try:
+            w, h = self.backend.size()
             return (border.make(os.path.join(self.store.folder, "borders"), w, h), w, h) if border.hole(w, h) else None
-        except (OSError, ValueError, KeyError) as e:
-            print("border:", e)
+        except Exception as e:                  # (whatever it is, the game starts: only without the border)
+            print("border:", repr(e))
             return None
 
     def with_music(self, room, path):
@@ -3094,8 +3094,18 @@ class Emu(Rows):
              lambda: self.choose("Fast forward speed", "ff_speed", self.SPEEDS), "From the next start"),
             ("Rewind", onoff("rewind"), lambda: self.switch("rewind"), "From the next start. Uses some battery"),
             ("Resume where you left off", onoff("resume"), lambda: self.switch("resume"), "From the next start"),
-            ("Pixel-perfect picture", onoff("integer"), lambda: self.switch("integer"),
+            ("Pixel-perfect picture", onoff("integer"), self.pixels,
              "Sharper but smaller, with a border. From the next start")]
+
+    def pixels(self):
+        a = self.app
+        self.switch("integer")
+        if a.emu.running:
+            text = "The game has to be restarted for this to take effect: close it, then press Play. " + (
+                "It goes on where you left off." if a.settings["resume"] else "Save first.")
+        else:
+            text = "This takes effect the next time a game starts."
+        a.push(Ask(a, "Pixel-perfect picture " + ("on" if a.settings["integer"] else "off"), text, "OK", lambda: None, no=""))
 
 
 class Keys(Screen):

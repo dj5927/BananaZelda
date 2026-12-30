@@ -343,6 +343,7 @@ class Painter:
     """Turns a drawing list into a picture of the panel's size."""
 
     def __init__(self, w, h):
+        self.w, self.h = w, h
         self.linear = True
         self.smooth = collections.OrderedDict()     # pictures at another size: (name, part, w, h) -> surface
         # PyDLL: with CDLL each of the many small calls lets the other threads in, and then waits for them

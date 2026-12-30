@@ -3167,6 +3167,35 @@ class Border(unittest.TestCase):
                 self.assertEqual(row, b"\xff" * x + (b"\0" if inside else b"\xff") * gw + b"\xff" * (w - x - gw))
         self.assertIsNone(border.hole(200, 200))
 
+    def test_a_border_that_fails_is_left_out(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.settings["integer"] = True
+        a.backend.size = lambda: a.backend.nothing_like_that
+        self.assertIsNone(a.make_border())
+
+    def test_a_restart_is_asked_for(self):
+        class Up:
+            stdin, returncode = None, 0
+
+            def poll(self):
+                return None
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.push(app.Emu(a))
+        change = lambda: next(r for r in a.stack[-1].rows() if r[0] == "Pixel-perfect picture")[2]()
+        for up, resume, title, word in ((False, True, "on", "next time"), (True, True, "off", "where you left off"),
+                                        (True, False, "on", "Save first")):
+            a.emu.proc, a.settings["resume"] = Up() if up else None, resume
+            change()
+            ask = a.stack[-1]
+            self.assertIsInstance(ask, app.Ask)
+            self.assertEqual((ask.title, ask.no), ("Pixel-perfect picture " + title, ""))
+            self.assertIn(word, ask.body)
+            self.assertEqual("restarted" in ask.body, up)
+            a.draw()
+            ask.go()
+            self.assertIsInstance(a.stack[-1], app.Emu)
+        a.emu.proc = None
+
     def test_the_emulator_is_told(self):
         fake = os.path.join(os.path.dirname(HERE), "tools", "fake_retroarch.py")
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator([sys.executable, fake]), [])
