@@ -4,7 +4,7 @@ import sys
 import time
 import traceback
 
-from . import app, device, emu, store
+from . import app, device, emu, sound, store
 
 
 def folders():
@@ -29,6 +29,7 @@ def main():
         print("bananasmz3: %s" % e, file=sys.stderr)
         return 1
     a = app.App(keep, backend, emu.Emulator(), folders())
+    a.sound = sound.Player()
 
     def stop(*_):
         a.quit = True

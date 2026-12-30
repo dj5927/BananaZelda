@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """store/catalog.json: every app of Banana OS's own Store, and BananaSMZ3 (store/catalog-entry.json), for a handheld
 whose Store reads this one instead. python3 tools/catalog.py [Banana OS's catalog.json, else the one on GitHub]"""
+import hashlib
 import json
 import os
 import sys
@@ -26,6 +27,14 @@ def full(app, base):
 
 apps = [full(a, BANANA) for a in catalog["apps"] if a["id"] != own["id"]]
 mine = full(own, "https://raw.githubusercontent.com/%s/main/store/" % own["release"]["github"])
+# where this version is, outright: the Store then needn't look it up at GitHub, which answers only 60 times an hour to
+# one connection, and one refresh of the Store asks for each of the other apps
+rel, version = own["release"], open(os.path.join(ROOT, "VERSION")).read().strip()
+asset = rel["asset"].replace("{version}", version)
+with open(os.path.join(ROOT, "store", asset), "rb") as f:
+    data = f.read()
+mine["release"] = {"url": "https://github.com/%s/releases/download/%s%s/%s" % (rel["github"], rel["tag_prefix"], version, asset),
+                   "version": version, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
 catalog = dict(catalog, apps=[mine] + apps)
 with open(os.path.join(ROOT, "store", "catalog.json"), "w", encoding="utf-8") as f:
     f.write(json.dumps(catalog, indent=1, ensure_ascii=False) + "\n")

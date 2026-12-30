@@ -110,7 +110,9 @@ Store's installed, take the port's two out of `roms/ports`.
   SMZ3 numbers Zelda's tracks from 1 and Metroid's from 101; older packs, and those for Super Metroid alone, are recognised
   and put right as they play, without changing their files. **Track numbers** on a pack's page changes that by hand.
   Seeds before version 11.3.2 can't play packs. Save states from before a pack get what they lack for it; the originals are
-  kept in the game's `states/before music`. No music comes with the app.
+  kept in the game's `states/before music`. No packs come with the app.
+- **Menu music** (Settings) is an original piece that plays until a game starts: loud, medium, quiet or off. All of it,
+  notes and sounds, is made by `tools/bake_song.c`.
 - Changes in **Look and sound** show from the next start; your save stays. A new sprite's colors may be
   wrong until you go into another area.
 

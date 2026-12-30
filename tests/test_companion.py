@@ -866,6 +866,31 @@ class TitleScreen(unittest.TestCase):
         posted[1]()
         self.assertEqual(a.little, {"t.link", "t.samus"})
 
+    def test_the_menus_music_leaves_the_speaker_to_the_game(self):
+        said = []
+
+        class Sound:
+            want = lambda self, level: said.append(level) if level not in said else None
+            hold = lambda self: said.append("hold")
+            free = lambda self: said.append("free")
+            close = lambda self: said.append("close")
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.sound, room = Sound(), sync.Room(a.store, "f" * 32)
+        a.room, a.make_border, a.with_music = room, lambda: None, lambda room, path: path
+        a.build = lambda room, say: said.append("built") or "/nothing/there.sfc"
+        a.work = lambda fn, done=None, fail=None: done(fn())
+        a.tick(0)
+        failed = []
+        a.play(lambda text: None, failed.append)                        # a start that goes wrong
+        self.assertEqual((said, len(failed)), ([2, "built", "hold", "free"], 1))
+        a.push(app.Settings(a))
+        for name in ("Quiet", "Off", "Loud", "Medium"):
+            a.set("menu_music", (a.settings["menu_music"] - 1) % 4)
+            a.draw()
+            self.assertIn(name, words(a))
+        a.shutdown()
+        self.assertEqual(said[-1], "close")
+
     def test_every_start_looks_for_the_games_itself(self):
         class Sums:                                     # two files that pass for the games
             sm, z3 = b"s" * rom.SM_SIZE, b"z" * rom.Z3_SIZE

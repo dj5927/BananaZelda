@@ -87,6 +87,7 @@ class App:
         self.shader_on = bool(store.settings["shader"])
         self.menu = ZELDA                   # the colours of the menus, by the button that led there
         self.game_up = False
+        self.sound = None                   # the menus' music, where there is a speaker
         self.leaving = False
         self.atlas = mapview.Atlas(self)
         backend.image("glyphs", *ui.glyph_sheet(), bottom=True)
@@ -384,6 +385,8 @@ class App:
 
     def tick(self, wait=0.25):
         now = time.monotonic()
+        if self.sound:
+            self.sound.want(self.settings["menu_music"])
         if self.toast_text and now > self.toast_until:
             self.toast_text, self.dirty = "", True
         wait = min(wait, self._clock(now))
@@ -1025,7 +1028,7 @@ class App:
 
         def start(path):
             if self.room is not room:
-                return
+                return self.unmute()
             try:
                 with open(path, "rb") as f:
                     f.seek(game.CHESTS)
@@ -1045,6 +1048,7 @@ class App:
             except (emu_mod.EmuError, OSError) as e:
                 self.game_up = False
                 self.backend.unlease()
+                self.unmute()
                 return fail(str(e))
             self.built_music, self.built_ways = self.chosen_music(), self.music_ways()
             if self.no_music:
@@ -1075,8 +1079,20 @@ class App:
         def ready():
             path = self.build(room, lambda t: self.post(lambda: say(t)))
             self.border = self.make_border()
-            return self.with_music(room, path)
-        self.work(ready, start, fail)
+            path = self.with_music(room, path)
+            if self.sound:                      # (the emulator needs the speaker for itself)
+                self.sound.hold()
+            return path
+
+        def over(text):
+            self.unmute()
+            fail(text)
+        self.work(ready, start, over)
+
+    def unmute(self):
+        """no game has the speaker: the menus' music may go on"""
+        if self.sound:
+            self.sound.free()
 
     def make_border(self):
         """-> what surrounds a pixel-perfect picture: (its file, the panel's size), or None for the black there is"""
@@ -1167,6 +1183,7 @@ class App:
 
     def _game_ended(self):
         self.game_up = False
+        self.unmute()
         print("map: a picture takes %.1f ms, what moves %.1f ms, asking where %.1f ms" % (
             self.cost * 1000, self.over_cost * 1000, self.room.asking * 1000 if self.room else 0), flush=True)
         for action, _ in self.keys.clear():
@@ -1192,6 +1209,8 @@ class App:
 
     def shutdown(self):
         self.atlas.stop()
+        if self.sound:
+            self.sound.close()
         if self.unpacking:
             self.unpacking[2] = True
         self.emu.stop(6.0)
@@ -3026,6 +3045,8 @@ class Settings(Rows):
             ("Your name", a.settings["name"] or "Not set", lambda: a.push(
                 Keyboard(a, "Your name", a.settings["name"], self.name)), "Filled in when you make a game"),
             ("Look and sound", "", lambda: a.push(Look(a)), "Sprites, hearts, beeps, quick swap"),
+            ("Menu music", ("Off", "Quiet", "Medium", "Loud")[a.settings["menu_music"]], lambda: a.set(
+                "menu_music", (a.settings["menu_music"] - 1) % 4), "Plays on the screens before a game starts"),
             ("Emulator", "", lambda: a.push(Emu(a)), "Shader, fast forward, rewind"),
             ("Hotkeys", "", lambda: a.push(Keys(a)), "Button combinations for states, rewind and speed"),
             ("Source games", "Looking" if a.finding else "%d of 2" % (2 - len(a.missing())), lambda: a.find_roms(True),

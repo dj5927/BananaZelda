@@ -151,3 +151,48 @@ S *TTF_RenderUTF8_Blended(void *font, const char *t, Col c) {
   for (int i = 0; i < w * h; i++) { uint32_t *p = (uint32_t *)o->pixels + i; *p = (*p & 0xFF000000) | c.r << 16 | c.g << 8 | c.b; }
   return o;
 }
+
+/* ---- sound: what is queued is played by the clock, and written to $MOCK_LOG.pcm as it is heard */
+#include <time.h>
+typedef struct { int freq; uint16_t format; uint8_t channels, silence; uint16_t samples, padding; uint32_t size; void *callback, *user; } ASpec;
+static FILE *pcm; static uint8_t *aq; static size_t aq_n, aq_at; static double aq_t; static int adev, busy, going;
+static double anow(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+static void aplay(void) {
+    size_t n = (size_t)((anow() - aq_t) * 48000) * 4; if (!adev || !n) return; aq_t += n / 4 / 48000.0;
+    size_t have = aq_n - aq_at; if (n > have) n = have;
+    fwrite(aq + aq_at, 1, n, pcm); aq_at += n;
+    memmove(aq, aq + aq_at, aq_n - aq_at); aq_n -= aq_at; aq_at = 0;
+}
+void mock_busy(int b) { busy = b; }
+int SDL_InitSubSystem(uint32_t f) { return f != 0x10; }
+void SDL_QuitSubSystem(uint32_t f) {}
+const char *SDL_GetError(void) { return busy ? "Device or resource busy" : ""; }
+void *SDL_RWFromFile(const char *p, const char *m) { return fopen(p, m); }
+static const int AT[89] = {7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,
+    209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,
+    3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767};
+void *SDL_LoadWAV_RW(FILE *f, int close, ASpec *s, uint8_t **buf, uint32_t *len) {
+    uint8_t h[60]; fread(h, 1, 60, f); int blocks = *(uint32_t *)(h + 56) / 1024; int16_t *o = malloc(blocks * 1017 * 4); uint8_t b[1024];
+    for (int k = 0; k < blocks; k++) { fread(b, 1, 1024, f); for (int c = 0; c < 2; c++) {
+        int v = *(int16_t *)(b + c * 4), x = b[c * 4 + 2]; o[(k * 1017) * 2 + c] = v;
+        for (int i = 0; i < 1016; i++) { int q = b[8 + (i / 8) * 8 + c * 4 + i % 8 / 2] >> (i % 2 * 4) & 15, st = AT[x], d = st >> 3;
+            if (q & 4) d += st; if (q & 2) d += st >> 1; if (q & 1) d += st >> 2; v += q & 8 ? -d : d; v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+            x += (q & 7) < 4 ? -1 : ((q & 7) - 3) * 2; x = x < 0 ? 0 : x > 88 ? 88 : x; o[(k * 1017 + 1 + i) * 2 + c] = v; } } }
+    fclose(f); s->freq = *(uint32_t *)(h + 24); s->format = 0x8010; s->channels = h[22]; *buf = (uint8_t *)o; *len = blocks * 1017 * 4; return s;
+}
+uint32_t SDL_OpenAudioDevice(const char *n, int cap, const ASpec *want, ASpec *have, int allowed) {
+    if (busy || adev) return 0;
+    if (!pcm) { char p[600]; snprintf(p, 600, "%s.pcm", getenv("MOCK_LOG")); pcm = fopen(p, "wb"); aq = malloc(1 << 22); }
+    fprintf(lg(), "sound opened %d %d %d\n", want->freq, want->channels, want->samples); adev = 2; aq_n = aq_at = 0; aq_t = anow(); return adev;
+}
+void SDL_PauseAudioDevice(uint32_t d, int p) { aq_t = anow(); }
+void SDL_CloseAudioDevice(uint32_t d) { aplay(); fprintf(lg(), "sound closed, %d left\n", (int)(aq_n - aq_at)); adev = going = 0; fflush(pcm); }
+int SDL_QueueAudio(uint32_t d, const void *p, uint32_t n) { aplay(); if (!aq_n) { if (going) fprintf(lg(), "sound ran out\n"); aq_t = anow(); } going = 1; memcpy(aq + aq_n, p, n); aq_n += n; return 0; }
+uint32_t SDL_GetQueuedAudioSize(uint32_t d) { aplay(); return aq_n - aq_at; }
+void SDL_ClearQueuedAudio(uint32_t d) { aplay(); aq_n = aq_at = 0; going = 0; }
+void SDL_MixAudioFormat(int16_t *d, const int16_t *s, uint16_t f, uint32_t n, int v) { for (uint32_t i = 0; i < n / 2; i++) d[i] += s[i] * v / 128; }
+typedef struct { int n; int16_t b[1 << 17]; } AStream;
+void *SDL_NewAudioStream(uint16_t f, uint8_t c, int r, uint16_t f2, uint8_t c2, int r2) { return r == 32000 && r2 == 48000 ? calloc(1, sizeof(AStream)) : 0; }
+int SDL_AudioStreamPut(AStream *s, const int16_t *p, int n) { for (int i = 0; i < n / 4 * 3 / 2; i++) { s->b[s->n * 2] = p[i * 2 / 3 * 2]; s->b[s->n++ * 2 + 1] = p[i * 2 / 3 * 2 + 1]; } return 0; }
+int SDL_AudioStreamGet(AStream *s, void *p, int n) { int k = s->n * 4 < n ? s->n * 4 : n; memcpy(p, s->b, k); memmove(s->b, (char *)s->b + k, s->n * 4 - k); s->n -= k / 4; return k; }
+void SDL_FreeAudioStream(void *s) { free(s); }

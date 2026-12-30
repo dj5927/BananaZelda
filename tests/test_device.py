@@ -254,6 +254,61 @@ for c in list(pad.keys):
     do(c, 0)
 assert not pad.game and not keys.down and not keys.active
 del b.input.devices[pad.r]
+# the menus' music, by the clock: it fades in, goes round, and gives the speaker back before a game
+import array
+import time
+from smz3 import sound
+mock = ctypes.CDLL(lib)
+
+
+def heard():
+    v = array.array("h", open(tmp + "/log.pcm", "rb").read())
+    return [max(map(abs, v[i:i + 960]), default=0) for i in range(0, len(v), 960)]      # each hundredth of a second
+
+
+def until(what, seconds=5):
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        time.sleep(.01)
+    assert what()
+
+
+m = a.sound = sound.Player()
+a.settings["menu_music"] = 3
+a.tick(0)
+until(lambda: m.device)
+assert m.count == 3200000, m.count                              # 40 bars, to the sample
+m.at = m.count - sound.SLICE * 30                               # round the end within the first second
+time.sleep(1.2)
+assert m.at < sound.RATE * 2 and not m.silent.is_set()
+t = time.monotonic()
+assert m.hold() and m.device == 0 and time.monotonic() - t < .6     # a game starts
+h = heard()
+assert max(h[:3]) < max(h[20:100]) and max(h[-1:]) < 600 < max(h[-30:-10]), h
+mock.mock_busy(1)                                               # the emulator still has it: it is tried again
+m.free()
+time.sleep(.3)
+assert m.silent.is_set()
+mock.mock_busy(0)
+until(lambda: m.device)
+a.settings["menu_music"] = 0                                    # turned off: nobody is kept from the speaker
+a.tick(0)
+until(m.silent.is_set)
+a.settings["menu_music"] = 1
+a.tick(0)
+until(lambda: m.device)
+real, m._route = m._route, lambda: "headphones"                 # they are put in: opened anew
+n = open(tmp + "/log").read().count("sound opened")
+until(lambda: open(tmp + "/log").read().count("sound opened") > n)
+t = time.monotonic()
+m.close()
+assert m.silent.is_set() and time.monotonic() - t < .6
+until(lambda: not m.thread.is_alive())
+none = sound.Player("/nothing.wav")                             # no file: silence, and nothing waits for it
+none.want(2)
+until(lambda: none.dead)
+assert none.hold()
+assert "ran out" not in open(tmp + "/log").read()
 b.close()
 log = open(tmp + "/log").read()
 assert "lease 202 %d" % top.crtc in log and "LEASED" not in log and "unknown" not in log, log
