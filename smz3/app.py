@@ -18,6 +18,8 @@ from . import (
 from .ui import (BLACK, BLUE, BOTH, DARK, DIM, FAINT, GOLD, GREEN, H, INK, LINE, METROID, ORANGE, PANEL, RAISED, RED,
                  W, ZELDA)
 
+SHADES = 10                 # of its red
+PULSE = 1.1                 # seconds from one red to the next while a boss keeps one waiting
 NEWS = 3.0                  # seconds an item found shows on the status line
 SLIDE = 0.28                # seconds the row of buttons takes to slide away
 DPAD = {544: (0, -1), 545: (0, 1), 546: (-1, 0), 547: (1, 0)}
@@ -94,6 +96,10 @@ class App:
         self.atlas = mapview.Atlas(self)
         backend.image("glyphs", *ui.glyph_sheet(), bottom=True)
         backend.image("veil", 1, 1, bytes((12, 15, 18, 205)), bottom=True)
+        backend.image("alarm", 160, 120 * SHADES, b"".join(bytes((255, 16, 24, 26 + 9 * i)) * (160 * 120) for i in range(SHADES)),
+                      bottom=True)
+        backend.image("alarm.edge", W, 10 * SHADES, b"".join(bytes((255, 16, 24, 60 + 21 * i)) * (W * 10) for i in range(SHADES)),
+                      bottom=True)
         for pack in ("theme.pack", "title.pack"):
             with open(os.path.join(ui.HERE, "data", pack), "rb") as f:
                 for name, p in mapmaker.unpack(f.read()).items():
@@ -289,7 +295,7 @@ class App:
                     self.settings["voyage"] and self.game_up and isinstance(self.screen, RoomScreen):
                 self.voyage, self.dirty = voyage.Voyage(to, now), True
                 if self.worn:                       # the page stays as it was last seen, all that moved on it, too
-                    still = [o for o in self.over if o[0] != "v"]
+                    still = [o for o in self.over if o[0] != "v" and not (o[0] == "i" and o[1].startswith("alarm"))]
                     self.canvas.tops = [(None, self.worn, lambda c: c.ops.extend(still), False)]
                     self.canvas.on_top(self._voyage)
                     self.over_due = now
@@ -466,6 +472,8 @@ class App:
         c.th = self.worn = self.theme()
         c.image(c.th.back, (0, 0, W // 2, H // 2), 0, 0, W, H)
         self.screen.draw(c)
+        if self.game_up:
+            c.on_top(self._alarm)
         if self.voyage:
             c.on_top(self._voyage)
         if self.launch:
@@ -499,6 +507,19 @@ class App:
         waited = self.backend.present(t.ops if t else None, c.ops, self.over, t.over() if t else ()) or 0
         self._next_above()
         self.cost += (time.monotonic() - start - waited - self.cost) / 8
+
+    def _alarm(self, c):
+        """red that comes and goes over the page, stronger along its edge, for as long as a boss keeps them waiting"""
+        if self.game_up and self.room and self.room.waking and self.settings["bosses"]:
+            i = round((1 - math.cos(self.now * 2 * math.pi / PULSE)) / 2 * (SHADES - 1))
+            for k in range(16):             # (each in its own size: SDL has its quick way for that)
+                c.image("alarm", (0, 120 * i, 160, 120), k % 4 * 160, k // 4 * 120, 160, 120)
+            for y in (0, H - 10):
+                c.image("alarm.edge", (0, 10 * i, W, 10), 0, y, W, 10)
+            for x in (0, W - 10):
+                for y in range(10, H - 10, 115):
+                    c.image("alarm", (0, 120 * min(i + 4, SHADES - 1), 10, 115), x, y, 10, 115)
+            self.animate(.06)
 
     def _voyage(self, c):
         if self.voyage and self.voyage.draw(c, self.now):
@@ -3103,7 +3124,9 @@ class Settings(Rows):
             ("World effect", "On" if a.settings["voyage"] else "Off", lambda: self.switch("voyage"),
              "This screen shows the way to another world or area"),
             ("Trap warnings", "On" if a.settings["traps"] else "Off", lambda: self.switch("traps"),
-             "Red on Metroid's map: you could get stuck")]
+             "Red on Metroid's map: you could get stuck"),
+            ("Boss warnings", "On" if a.settings["bosses"] else "Off", lambda: self.switch("bosses"),
+             "This screen pulses red until you can act again")]
 
     def name(self, t):
         self.app.set("name", t)

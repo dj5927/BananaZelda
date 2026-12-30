@@ -17,6 +17,7 @@ from . import ending, game, logic, net, where, zebes
 POLL = 3.0          # seconds between looks at the session
 TICK = 0.25         # and at the game's memory
 AT_ONCE = 4         # items one may take between two looks; more are a save that was loaded
+ALARM = 1.2         # a boss's word holds that long, should the next one not come
 WALK = 0.06         # and at where the player is, while the map shows
 
 
@@ -89,6 +90,7 @@ class Room:
         self.outdoors = None                # the last one on the world's map
         self._side = None                   # (not known yet: g["side"] is the one they were in when last seen)
         self.watched = False                # the map shows
+        self.alarm = None                   # when last a boss kept them waiting
         self.news = collections.deque(maxlen=200)       # items found, said once each on the panel
         self.told = set()
         self.seen = self.had = None         # what is taken in the game: at the last look, and at the last two
@@ -102,6 +104,12 @@ class Room:
         self.loops = set()
         self.login_lock = threading.Lock()
         self.mail_lock = threading.Lock()
+
+    @property
+    def waking(self):
+        """a boss comes, changes or goes down just now, and they have to wait for it"""
+        at = self.alarm                     # (another thread sets it)
+        return at is not None and time.monotonic() - at < ALARM
 
     @property
     def side(self):
@@ -368,6 +376,7 @@ class Room:
         self.trouble_at = 0.0
         self.linked = False
         self.credits = None
+        self.alarm = None
         self.emu = emu
 
     def _game_loop(self):
@@ -543,6 +552,12 @@ class Room:
     def _cross(self, emu, side, world, more=None):
         """tells when they leave for another world or area by themselves; by a state or a new start _land() does. more:
         as where.ask() tells it"""
+        if side == "b":
+            new = more and not self.waking
+            self.alarm = time.monotonic() if more else None
+            if new:
+                self.changed()
+            return
         self._way(emu, side, world, more)
         if side == "z" and more is not None and world in (None, int(more)):     # (outdoors the two must agree)
             self.flag = more

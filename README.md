@@ -54,6 +54,8 @@ Store's installed, take the port's two out of `roms/ports`.
 - Each elevator to another area says where it goes, and so do the tunnels into Maridia; tap its arrow or the name to see the map there.
 - **Red stripes** and a **!** mark a Metroid room you could get stuck in with the items you have; tap the sign for what
   it takes to get out. It knows the rooms that lock or drop you, not every jump (Settings, Trap warnings).
+- While a boss of either game wakes up, changes or goes down and you can only wait, the touch screen **pulses
+  red**. It stops as soon as you can act again (Settings, Boss warnings).
 - On either game's game over screen and where you choose a start, the map is gray; tap it to look at it all the same.
 - When you find an item, get one or send one, a **banner** with it runs across the touch screen (Settings, Item fanfare).
 - On the way to another world a **tunnel** fills the touch screen: between the two games, and between the Light and the
@@ -91,8 +93,8 @@ Store's installed, take the port's two out of `roms/ports`.
   game's map, and tap that to come back; the arrow button returns to you.
 - The **eye** beside the gear is shut until you press it. Open, the map shows the item that lies at each spot, out of
   the seed's spoiler log, gray once it is taken; one for another player has the first letter of their name on it, in a
-  colour for each. A cave, house or dungeon with one or two shows them; with more it stays a place, with how many are
-  left. A tap tells where and what it is. The eye keeps to what the map is set to show: with **Reachable**, only what
+  colour for each. A cave, house or dungeon where one or two are left shows them; with more it stays a place, with how many
+  are left. A tap tells where and what it is. The eye keeps to what the map is set to show: with **Reachable**, only what
   you can get now is told. It is remembered for each game; a race seed keeps its secrets.
 - **Hints**: **Get a hint** says who should look where next, without
   what is there: a place they can get to, with something the seed can't be finished without. It keeps to the step of the

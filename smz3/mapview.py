@@ -891,6 +891,8 @@ class MapView:
             if not self._seen(c, x, y, 18):
                 continue
             told = self.told_of(ids)
+            if len(ids) > 2 and show != OPEN:       # (of many, those taken don't count)
+                told = [i for i in told if i not in self.done]
             if led:                     # (it is there in any case; in another's world lies something else)
                 told = ids if self.shown_of[1] == (self.room.world or 0) else ()
             secret = self._items(told, ids)
@@ -903,6 +905,8 @@ class MapView:
                     r, q = (13, 11) if big else (11, 11) if sm else (9, 8)
                     c.rect(x - r - 1, y - q - 1, r * 2 + 2, q * 2 + 2, BLACK, 4)
                     c.rect(x - r, y - q, r * 2, q * 2, color, 4)
+            if eye and show == OPEN:
+                left = len(told)
             if secret:                  # the eye is open
                 self._item(c, x, y, secret, big, color if show == CAN and not led else None)
             elif dim and not closed and not (place and big):      # something is there, but not for them yet
@@ -915,7 +919,7 @@ class MapView:
             else:
                 n = (2 if sm else 0 if big else 4) + (1 if closed else 0)
                 c.image("map.marks", (n * MARKS, 0, MARKS, MARKS), x - 9, y - 9, MARKS, MARKS)
-            if eye and not big and left and len(ids) > 2 and not (dim and not closed):
+            if eye and not big and left and len(ids) > 2 and not secret and not (dim and not closed):
                 t = str(left)           # (on the small map only with the eye open, where the others show what they have)
                 w = len(t) * 6 + 5
                 c.rect(x + 10 - w, y, w, 11, BLACK, 3)
@@ -940,15 +944,16 @@ class MapView:
                                                 (show != CAN or i in now))]
 
     def _items(self, ids, every):
-        """with the eye open, what lies at a mark: [(icon, whose if not theirs, whether it is taken)]; nothing where there
-        are more than two, or it isn't known yet. every: all that is at the mark; no icon: one still out of reach"""
-        there = self.items() if len(every) <= 2 else None
+        """with the eye open, what lies at a mark: [(icon, whose if not theirs, whether it is taken)]; nothing where that
+        would be more than two, or it isn't known yet. ids: those to tell of; every: all that is at the mark; no icon: the
+        other of two, still out of reach"""
+        there = self.items() if len(ids) <= 2 else None
         if not there or not ids or not self.app.sheet("icons"):
             return []
         own, out = self.room.world or 0, []
         for i in every:
             if i not in ids:
-                if self.app.settings["map_show"] == CAN and i not in self.done:
+                if len(every) == 2 and self.app.settings["map_show"] == CAN and i not in self.done:
                     out.append((None, None, False))
                 continue
             name, whose = there.get(i, ("", own))

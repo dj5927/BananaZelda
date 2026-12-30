@@ -1,7 +1,7 @@
 """Where the player is, out of the running game's memory, and which map that is on."""
 import struct
 
-from . import ending
+from . import bosses, ending
 from .mapmaker import PLACES, is_out, mask
 
 SPECIAL = {0x80: (0, 10, 12)}       # the grove of the Master Sword; the others lie by the waterfall
@@ -15,20 +15,27 @@ _caves = {}                         # cave room -> [(place, its cells)]
 _parts, _cells = {}, {}
 
 ASKS = (0x7E0010, 0x92), (0x7E010C, 3), (0x7E0998, 2), (0x7E079B, 9), (0x7E0AF6, 6)        # all that read() reads
-MORE = (0x7EF3CA, 1), (0x7E0E18, 1), (0x7E078D, 2)    # and tell(): the Dark World's flag, what an
-# elevator does, the door they go through
+MORE = (0x7EF3CA, 1), (0x7E0E18, 1), (0x7E078D, 2), bosses.ENEMY, bosses.BEATEN, bosses.SPRITES      # and tell():
+# the Dark World's flag, what an elevator does, the door they go through, the bosses
 
 
 def ask(emu, flag, tell=None):
     """read() with one question to the emulator; flag: where the save RAM says which game it is.
     tell: hears it too, before anybody is in sight there, and which of Zelda's worlds is about: tell("z", 1, whether
     they are in the Dark World, or None); tell("s", None, the room they leave by its elevator, or the door they
-    are in, as zebes.RIDES has them, or None)"""
+    are in, as zebes.RIDES has them, or None); before that tell("b", None, whether a boss keeps them waiting)"""
     parts = list(emu.sram_parts(flag, 2))
     got = emu.read_all(parts + list(ASKS + MORE))
     game = b"".join(got[p] for p in parts)
     if tell and game in (b"\0\0", b"\xff\xff"):
         b, dark, lift = got[ASKS[0]], got[MORE[0]][0], got[MORE[1]][0]
+        area = got[ASKS[3]][4]
+        if game[0]:
+            waits = got[ASKS[2]] == b"\x08\0" and area < 6 and bosses.busy(got[bosses.ENEMY], got[bosses.BEATEN][area])
+        else:                           # (in a dungeon, or while somebody speaks there)
+            waits = (b[0] == 0x07 or b[0] == 0x0E and b[1] == 2 and got[ASKS[1]][0] == 0x07) and \
+                bosses.busy_in_zelda(got[bosses.SPRITES])
+        tell("b", None, waits)
         if game[0]:
             state, = struct.unpack("<H", got[ASKS[2]])
             tell("s", None, struct.unpack_from("<H", got[ASKS[3]])[0] if state == 8 and lift == 1 else

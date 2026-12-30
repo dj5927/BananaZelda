@@ -59,7 +59,7 @@ entry = {
         "no Triforce (Japan, 1.0) in roms/snes on the card. Making, joining and sharing seeds needs Wi-Fi. Games, saves and "
         "settings stay in the card's smz3 folder if the app is removed. An unofficial fan project, not made by samus.link or "
         "Nintendo. Made by %s for the RG DS (free software, MIT)." % a.name),
-    "icon": "apps/%s/icon-2.png" % ID,
+    "icon": "apps/%s/icon.png" % ID,
     "screenshots": ["apps/%s/screen-%s.png" % (ID, n) for n in ("collage", "summary", "activity-2")],
     "devices": ["rgds"], "requires": {"bananaos": "0.8.1"},
     "release": {"github": a.github, "tag_prefix": "v", "asset": "BananaSMZ3-{version}.zip"},

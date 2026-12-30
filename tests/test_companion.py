@@ -1742,6 +1742,99 @@ class Play(unittest.TestCase):
         no, idle, now = (False, False), (True, False), (False, True)
         self.assertEqual(seen, [no] * 4 + [idle] * 4 + [now, now, idle, now])     # (without the way there, too)
 
+    def test_a_boss_of_zelda_that_keeps_one_waiting(self):
+        """each as it was seen in the running game: (kind, what it does, since, state, armor)"""
+        m = bytearray(0x20000)
+        e = type("E", (), {"sram_parts": lambda s, o, n: [(0x1000000, n)], "read_all": lambda s, p: {
+            (at, n): b"\0\0" if at == 0x1000000 else bytes(m[at - 0x7E0000:][:n]) for at, n in p}})()
+
+        def red(*things, module=(7, 0), under=0):
+            m[0xD80:0xEC0] = bytes(0x140)
+            m[0x10], m[0x11], m[0x10C] = module + (under,)
+            for i, thing in enumerate(things):
+                for at, v in zip((0xE20, 0xD80, 0xDB0, 0xDD0, 0xE60), thing + (0, 0, 9, 0)[len(thing) - 1:]):
+                    m[at + i] = v
+            got = []
+            where.ask(e, game.GAME_FLAG, lambda side, world, more=None: side == "b" and got.append(more))
+            return got[0]
+        ice = (0xA3, 5, 0, 9, 0x40)
+        for waits in (
+                [(0x53, 0, 0, 9, 0x40)] * 6, [(0x54,), (0x54, 1)], [(0x7A, 1)], [(0x7A, 10, 0x78)], [(0x88, 1, 0x70)],
+                [(0xD6, 0)], [(0xCE, 0, 1)], [(0x8C, 3, 0, 9, 0x40)], [ice], [(0xA2, 2)],
+                [(0xCB, 0, 0x60, 9, 0x40), (0xCC,), (0xCD,)], [(0xCB, 0xFF, 0x60, 9, 0x40)], [(0xCB, 0x80, 0x50, 9, 0x40)],
+                [(0x92, 3, 3, 6)], [(0xBD, 0, 0, 4)], [(0x53, 0, 0, 6)]):
+            self.assertTrue(red(*waits), waits)
+            self.assertFalse(red(*waits, module=(9, 0)), waits)     # out of doors these are other things
+        for fights in (
+                [], [(0x53,)] * 6, [(0x54, 1, 0x70), (0x54,)], [(0x09,)], [(0x7A, 3, 0x58)], [(0x92,)],
+                [(0x88, 2, 0x70)], [(0xD6, 1)], [(0xCE, 0, 2), (0xCE,)], [(0x8C, 3, 0, 9, 0x40), (0x8D,)], [(0x8C, 5)],
+                [(0xA3, 0, 0, 9, 0x40)], [(0xA2, 1)], [(0xBD, 0, 0, 9, 0x40)], [(0xCB, 0, 0x60, 9, 0x40), (0xCC, 2), (0xCD,)],
+                [(0xCB, 1, 0x50, 9, 0x40)], [(0x53, 0, 0, 6), (0x53,)], [(0x41, 0, 0, 6)]):
+            self.assertFalse(red(*fights), fights)
+        self.assertTrue(red((0xD6,), module=(0x0E, 2), under=7))    # he speaks
+        self.assertFalse(red((0xD6,), module=(0x0E, 1), under=7))   # the menu
+
+    def test_a_boss_that_keeps_one_waiting(self):
+        """the panel pulses red from the moment it wakes to the one the fight begins, and again as it goes down"""
+        m = bytearray(0x20000)
+        put = lambda at, v: struct.pack_into("<H", m, at, v)
+        game_is = [b"\xff\xff"]
+        e = type("E", (), {"sram_parts": lambda s, o, n: [(0x1000000, n)], "read_all": lambda s, p: {
+            (at, n): game_is[0] if at == 0x1000000 else bytes(m[at - 0x7E0000:][:n]) for at, n in p}})()
+        a, r, room = screen()
+        a.game_up = True
+
+        def red():
+            where.ask(e, game.GAME_FLAG, lambda *now: now[0] == "b" and room._cross(e, *now))
+            a.tick(0)
+            a.draw_over()
+            self.assertEqual(room.waking, any(o[:2] == ("i", "alarm") for o in a.over))
+            return room.waking
+        put(0x998, 8)
+        put(0x79B, 0x9804)
+        self.assertFalse(red())
+        put(0xF78, 0xEEFF)                                  # the Bomb Torizo sits there with its item
+        put(0xF92, 0xB885)
+        self.assertFalse(red())
+        put(0xF92, 0xB88F)                                  # taken: it wakes
+        self.assertTrue(red())
+        a.set("bosses", False)
+        a.tick(0)
+        a.draw_over()
+        self.assertFalse(any(o[:2] == ("i", "alarm") for o in a.over))
+        a.set("bosses", True)
+        put(0x998, 0x0F)                                    # the pause screen
+        self.assertFalse(red())
+        put(0x998, 8)
+        game_is[0] = b"\0\0"                                # the other game's memory means something else
+        self.assertFalse(red())
+        game_is[0] = b"\xff\xff"
+        self.assertTrue(red())
+        room.alarm -= 2                                     # no word from the game any more
+        self.assertFalse(room.waking)
+        put(0xF92, 0xB9C8)                                  # it walks
+        self.assertFalse(red())
+        put(0xF92, 0xB1D4)                                  # it falls apart, until the door opens
+        self.assertTrue(red())
+        m[0xD828] = 4
+        self.assertFalse(red())
+        for boss, area, at, waits, fights in (
+                (0xE2BF, 1, 0xFA8, (0xC865, 0xC924, 0xAC4D), (0xAEA4, 0xAEC4, 0xBBEA)),
+                (0xE4BF, 3, 0xFB2, (0xD4A9, 0xD596), (0xD4A8, 0xD5E7, 0xD82A)),
+                (0xDE3F, 4, 0xFA8, (0x871B, 0x878B), (0x87F4, 0x8A90)),
+                (0xE17F, 2, 0xFA8, (0xA377, 0xA478), (0xB2F3, 0xB321)),
+                (0xDF3F, 1, 0xF92, (0xE6CB, 0xE6D3), (0xE6E3, 0xE719)),
+                (0xF293, 4, 0xFAE, (0x9878,), (0x989D, 0x99E4)),
+                (0xDDBF, 2, 0xFA8, (2, 0x40), (0, 0x58)),
+                (0xEF7F, 2, 0xF92, (0xC9EA, 0xCACA), (0xC9E0, 0xD269)),
+                (0xEC7F, 5, 0xFA8, (0x8829, 0x8F33, 0xB91A, 0xC1F0, 0xAEE1), (0x87E1, 0xB605, 0xB87D, 0xC24E, 0xB3B5))):
+            put(0xF78, boss)
+            m[0x79F] = area
+            for words_, want in ((waits, True), (fights, False)):
+                for w in words_:
+                    put(at, w)
+                    self.assertEqual(red(), want, (hex(boss), hex(w)))
+
     def test_the_game_is_watched_through_a_death(self):
         a, r, room = screen()
         spot = {"g": "z", "w": 0, "x": 50, "y": 120}
@@ -2486,6 +2579,25 @@ class Play(unittest.TestCase):
                     self.assertEqual(kinds, ["icons"] * len(z[4]), z[3])
                 else:
                     self.assertEqual((kinds, [o[3] for o in c.ops if o[0] == "t"]), (["glyphs"], [str(len(z[4]))]), z[3])
+        z = next(z for z in mapview.PLACES["z"] if z[5] and len(z[4]) == 5)     # of five: what the filter leaves counts
+        r.treasures = {k: ("Lamp", own) for k in game.LOCATIONS}
+
+        def five(show, done, now=()):
+            a.settings["map_show"], m.done, room.reach = show, set(z[4][:done]), (set(now), set())
+            out = []
+            for zoom in (False, True):
+                c = canvas()
+                m._marks(c, [(300, 200, z[3], z[4], z[5])], big=zoom)
+                out.append((sum(o[:2] == ("i", "icons") for o in c.ops), [o[3] for o in c.ops if o[0] == "t"]))
+            self.assertEqual(out[0], out[1])
+            return out[0]
+        for show in (0, 1):
+            self.assertEqual([five(show, n) for n in (2, 3, 4)], [(0, ["3"]), (2, []), (1, [])])
+        self.assertEqual((five(0, 5), five(1, 5)), ((0, []), (0, [])))
+        self.assertEqual([five(mapview.CAN, 1, z[4][:n]) for n in (1, 2, 3, 4)], [(0, []), (1, []), (2, []), (0, ["3"])])
+        self.assertEqual([five(mapview.OPEN, n) for n in (0, 1, 2, 3, 5)],
+                         [(0, []), (1, []), (2, []), (0, ["3"]), (0, ["5"])])
+        m.done = set()
         z = next(z for z in mapview.PLACES["z"] if z[5] and len(z[4]) == 2)
         a.settings["map_show"], room.reach = mapview.CAN, ({z[4][0]}, set())    # one of two in reach: a dot for the other
         c = canvas()
