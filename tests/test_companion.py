@@ -1893,18 +1893,19 @@ class Play(unittest.TestCase):
         bosses_ = b"\xff" * 8 + bytes(where.FLAGS[1] - 8)
         for hard in (False, True):
             none = rooms(held(hard, bosses_))
-            self.assertTrue({tower, tank, climb, kihunter, screwed} <= none)
+            self.assertTrue({tank, climb, kihunter, screwed} <= none)
             self.assertNotIn(screwed, rooms(held(hard, bosses_, ScrewAttack=1)))
-            self.assertEqual(rooms(held(hard, bosses_, Bombs=1)), {tower, tank})     # what Bombs don't open
+            self.assertEqual(rooms(held(hard, bosses_, Bombs=1)), {tank})            # what Bombs don't open
             self.assertEqual((held(hard, PowerBomb=0), held(hard, Morph=0)), ([], []))
             # where an enemy brings new ones: the Gauntlet, by the Etecoons, Kraid's, Ridley's, Shaktool's
+            self.assertNotIn(tower, none)               # (what opens its blocks opens its yellow door)
             self.assertFalse(none & {gauntlet, 0x9AD9, 0xA471, 0xB5D5, 0xD8C5, route.SHIP} | none & route.CLEAR)
         foes, ways.FOES = ways.FOES, {}
         try:
             self.assertTrue({gauntlet, 0x9AD9, 0xA471, 0xB5D5, 0xD8C5} <= rooms(held(flags=bosses_)))
         finally:
             ways.FOES = foes
-        self.assertNotIn(tower, rooms(held(flags=b"\xff" * where.FLAGS[1])))     # its yellow door stays open
+        self.assertNotIn(tower, rooms(held()) | rooms(held(flags=b"\xff" * where.FLAGS[1])))
         for room_, (area, x, y), squares in held(flags=bosses_):
             q = route.ROOMS[room_]
             self.assertTrue(q["a"] == area and q["x"] <= x < q["x"] + q["w"] and q["y"] <= y < q["y"] + q["h"], hex(room_))

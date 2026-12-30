@@ -315,6 +315,7 @@ SPENT = {(0x9E11, "i24"), (0xC98E, "i130")}
 # and two of Norfair's, where it stands for a way around; and two where Bombs do too, as only the rule for Hard has it
 SHIP = 0x91F8
 CLEAR, HARD = {0xCEFB, 0xAF72, 0xAE74}, {0xB4AD, 0xB40A}
+BLAST = {(0xA253, "2")}         # Red Tower's yellow door: the Power Bomb for the blocks beside it opens it too
 
 
 def short(state, flags=b""):
@@ -336,7 +337,8 @@ def short(state, flags=b""):
                     continue
                 if at[0] in HARD:
                     rules = [x[1] if isinstance(x, tuple) else x for x in rules]
-                more = int(not (at[0] == to[0] and at[0] in CLEAR or all(empty.ok(x) for x in rules if x not in beaten)))
+                free = at[0] in CLEAR if at[0] == to[0] else at in BLAST
+                more = int(not (free or all(empty.ok(x) for x in rules if x not in beaten)))
             on.setdefault(at, []).append((to, more))
             back.setdefault(to, []).append((at, more))
     cost, todo = {(SHIP, "0"): 0}, [((SHIP, "0"), 0)]
