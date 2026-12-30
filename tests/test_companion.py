@@ -770,6 +770,27 @@ class TitleScreen(unittest.TestCase):
             self.assertEqual(sizes[-5:], [1] * 5)
             self.assertGreater(sum(p != q for p, q in zip(light, light[1:])), 2)
 
+    def test_link_and_samus_become_the_dot_again(self):
+        a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
+        a.little = {"t.link", "t.samus"}
+        many = len(title.TOUR)
+        for where, name, cell in ((0, "t.link", title.LINK), (2, "t.samus", title.SAMUS)):
+            gone = next(k for k, p in enumerate(title.TOUR) if p[2] != where and title.TOUR[k - 1][2] == where)
+            sizes, light = [], []
+            for k in range(24, 0, -1):
+                c = ui.Canvas()
+                a.title.traveller(c, (gone - k + many + .95) / 30, (0, lambda y: 0, 0), False)
+                (o,) = [o for o in c.ops if o[1] == name]
+                sizes.append(o[8] / cell[0])
+                light.append(o[3] >= 6 * cell[1])
+            self.assertEqual(sizes[:5], [1] * 5)
+            self.assertLess(sizes[-1], .4)                              # small and all light as the door has them
+            self.assertTrue(light[-1] and not light[0])
+            c = ui.Canvas()
+            a.title.traveller(c, (gone + many + .05) / 30, (0, lambda y: 0, 0), True)
+            self.assertNotIn(name, [o[1] for o in c.ops])
+        self.assertEqual({p[3] for p in title.TOUR[274 - 18:274]}, {1})     # Link looks at the house
+
     def test_the_words_are_in_the_middle_of_their_box(self):
         said = []
 
@@ -989,6 +1010,7 @@ class TitleScreen(unittest.TestCase):
         q = launch.Quick(100)
         self.assertLess(q.ends + q.OPENS, 100.7)
         self.assertEqual([q.covers(t) for t in (100.1, 100.25, 100.4)], [False, True, False])
+        self.assertEqual([q.has_shut(t) for t in (100.1, 100.25, 100.4)], [False, True, True])     # (a slow moment)
         self.assertLess(3 * ui.menu_width("GETTING READY"), app.W - 60)
         for n in range(300):                                            # alone, the two stay in their box
             c = ui.Canvas()
@@ -1050,6 +1072,8 @@ class TitleScreen(unittest.TestCase):
         a, r, room = screen()
         room.where = {"g": "z", "w": 0, "x": 120, "y": 130}
 
+        a.emu.quiet_until = -9                                          # (the clock may have begun with this program)
+
         def looks(ago, **has):
             a.wait = a.launch = None
             room.idles, room.menu_at, room.credits = True, time.monotonic() - ago, None
@@ -1066,7 +1090,7 @@ class TitleScreen(unittest.TestCase):
         self.assertEqual(looks(2, idles=False, menu_at=None), (False, 2))
         a.emu.quiet_until = time.monotonic() + 1                        # a state is loading
         self.assertEqual(looks(2), (False, 2))
-        a.emu.quiet_until = 0
+        a.emu.quiet_until = -9
         a.game_up = False
         a.wait = a.launch = None
         self.assertFalse(a.started_over(time.monotonic()))

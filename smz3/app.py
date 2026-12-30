@@ -299,7 +299,7 @@ class App:
         if not s or s.room is not r:
             self.wait, self.dirty = None, True
             return
-        covered = not self.launch or self.launch.covers(now)
+        covered = not self.launch or self.launch.has_shut(now)
         if w.over:
             if covered:
                 self.wait, self.dirty = None, True
@@ -699,7 +699,7 @@ class App:
                 self.close_game()
             else:
                 e.reset()
-            self.did("play", "The game starts anew")
+            self.did("play", "Game reset")
         elif action == "panel":
             self.screen.tab(1)
         elif action == "quit":

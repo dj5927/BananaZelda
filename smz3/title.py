@@ -54,7 +54,7 @@ ZEBES_WAY = ((228, 315, 10), (217, 317), (), (208, 270, 26), (177, 261), (), (16
              (246, 217, 13), (276, 213), (), (249, 217), (232, 313, 14, -16), (222, 317))
 PACE, WALK, RUN = 165, 62, 84   # pixels a second: the dot, Link, Samus
 LINK, SAMUS = (14, 20, 17), (32, 32, 30)        # a cell of players.little()'s sheets, and how far down the feet are
-CHANGE = .6                     # seconds the dot takes to become one of them
+CHANGE = .6                     # seconds the dot takes to become one of them, and they to become the dot
 MIDDLE = 9, 0, 14               # how far above their feet the dot is, by where
 
 
@@ -93,6 +93,7 @@ def _tour(steps=30):
             if n < len(HYRULE_WAY):
                 stay(.55, (0, 0, 0))                    # (he looks at us)
             start = end
+    stay(CHANGE, (0, 1, 0))                             # (at the house's door, on his way in)
     dot = lambda *_: (1, 0, 0)
     ribbon = PATH[:PATH.index(KNOTS[-4]) + 1]           # (as far as the round door; the rest of it only fades away)
     ribbon = [DOOR] + ribbon + [RING]
@@ -291,11 +292,16 @@ class Title:
         since = 0
         while since < CHANGE * 30 and TOUR[(at - since - 1) % len(TOUR)][2] == where:
             since += 1
-        since = (since + k) / 30
+        since, until = (since + k) / 30, 1              # how long they have been there, and how long they still are
+        while until <= CHANGE * 30 and TOUR[(at + until) % len(TOUR)][2] == where:
+            until += 1
+        until = (until - k) / 30
         if name in self.app.little:
             w, h, feet = SAMUS if where else LINK
             if since < CHANGE:
                 return self.change(c, name, where, row, n, x, y, since)
+            if until < CHANGE:                          # (as they go in: the same backwards)
+                return self.change(c, name, where, row, n, x, y, until)
             c.image(name, (n * w, row * h, w, h), x - w / 2, round((y - feet) * 4) / 4, w, h, 2)
         else:                                           # (and in a world whose game isn't there)
             for i in range(4, -1, -1):

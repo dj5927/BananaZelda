@@ -41,6 +41,9 @@ class Launch:
             self.menu = not self.placed and room.menu_at is not None
             self.ends = max(now, self.began + LEAST)
 
+    def has_shut(self, now):
+        return now - self.began >= OPENS
+
     def covers(self, now):
         """whether nothing else is to be seen"""
         return now - self.began >= OPENS and (self.ends is None or now < self.ends + CRASH)
@@ -155,7 +158,11 @@ class Quick:
         pass
 
     def covers(self, now):
-        return self.began + self.SHUTS <= now < self.ends
+        return self.has_shut(now) and now < self.ends
+
+    def has_shut(self, now):
+        """whether it has covered all: from then on the page beneath may be another, however late that is noticed"""
+        return now >= self.began + self.SHUTS
 
     def draw(self, c, now):
         left = (now - self.ends) / self.OPENS

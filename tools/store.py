@@ -44,19 +44,23 @@ with zipfile.ZipFile(os.path.join(OUT, asset), "w", zipfile.ZIP_DEFLATED) as z:
 entry = {
     "id": ID, "name": "BananaSMZ3", "tile": "BananaSMZ3", "kind": "app", "developer": a.name, "genre": "Randomizer",
     "players": "1+", "releasedate": today.strftime("%Y%m%dT000000"), "accent": "#7a4bd0",
-    "summary": "[Community] SMZ3 multiworld through samus.link: the game on top, tracker, maps and controls below.",
+    "summary": "[Community] Two worlds. One quest. Super Metroid and A Link to the Past, shuffled into one adventure.",
     "description": (
-        "[Community] Play SMZ3, the Super Metroid and A Link to the Past combo randomizer, alone or in a multiworld with "
-        "others, with no computer. Make a seed with samus.link's options or join one with a code; the app builds the game "
-        "from your own two ROMs and starts it on the top screen. The touch screen has live maps that follow you, what you "
-        "can reach with your items, an item tracker, activity and messages, the spoiler log, save states, rewind, "
-        "fast forward, shaders and hotkeys you can change. No games are included: put your own Super Metroid (Japan, USA) "
-        "and Zelda no Densetsu: Kamigami no Triforce (Japan, 1.0) in roms/snes on the card. Games, saves and settings are "
-        "in the card's smz3 folder and stay there when the app is removed. Needs Wi-Fi to make, join and share seeds. An "
-        "unofficial client: not made by samus.link or Nintendo. Made by %s for the RG DS (free software, MIT); the Store "
-        "follows its releases." % a.name),
-    "icon": "apps/%s/icon.png" % ID,
-    "screenshots": ["apps/%s/screen-%s.png" % (ID, n) for n in ("top", "bottom", "activity")],
+        "[Community] Two legends. One adventure. Zebes and Hyrule have collided, and everything you need is scattered across "
+        "both. The Master Sword may lie deep in Norfair. The Morph Ball may wait in a chest in the Dark World. Step through a "
+        "door on one world, come out on the other, and hunt down Ganon and Mother Brain.\n\n"
+        "Go alone, or bring your friends: in a multiworld, their fate is hidden in your world, and yours in theirs. Forge a "
+        "seed with samus.link's options, or join one with a code. No computer needed: your handheld builds the game from "
+        "your own two ROMs and launches you straight in.\n\n"
+        "The game rules the top screen. Below lies your war room: living maps that follow your every step and show what you "
+        "can reach, an item tracker, hints, messages and finds as they happen, save states, rewind, fast forward, shaders, "
+        "MSU-1 music packs and hotkeys you can change.\n\n"
+        "Before you set out: no games are included. Put your own Super Metroid (Japan, USA) and Zelda no Densetsu: Kamigami "
+        "no Triforce (Japan, 1.0) in roms/snes on the card. Making, joining and sharing seeds needs Wi-Fi. Games, saves and "
+        "settings stay in the card's smz3 folder if the app is removed. An unofficial fan project, not made by samus.link or "
+        "Nintendo. Made by %s for the RG DS (free software, MIT)." % a.name),
+    "icon": "apps/%s/icon-2.png" % ID,
+    "screenshots": ["apps/%s/screen-%s.png" % (ID, n) for n in ("collage", "summary", "activity-2")],
     "devices": ["rgds"], "requires": {"bananaos": "0.8.1"},
     "release": {"github": a.github, "tag_prefix": "v", "asset": "BananaSMZ3-{version}.zip"},
     "package": {"root": ID, "dest": "/storage/.config/rocknixds/" + ID, "check": "smz3/__main__.py",
