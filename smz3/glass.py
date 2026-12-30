@@ -23,7 +23,8 @@ SHARDS = []                                 # [x, y, w, h in the picture, x, y i
 
 
 def stage(emu):
-    """"pane" while it is whole, "crack" or "burst", and the seconds since that began"""
+    """"pane" while it is whole, "crack" or "burst", and the seconds since that began; "" once that is over: what the room
+    does goes then, which can be seen a moment before the game's word for it"""
     got = emu.read_all(STEPS)
     which, step, left = (struct.unpack("<40H", got[p]) for p in STEPS)
     if TUNNEL in which:
@@ -32,7 +33,9 @@ def stage(emu):
             return "crack", max(0, LONG[0] - left[n]) / 60 if step[n] > CRACKS else 0
         if BURSTS <= step[n] < OVER:
             return "burst", max(0, LONG[1] - left[n]) / 60
-    return "pane", 0
+        if step[n] < CRACKS:
+            return "pane", 0
+    return "", 0
 
 
 def look(emu, state, room, door, y, broken):

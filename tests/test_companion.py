@@ -176,6 +176,7 @@ def screen(**settings):
     a.emu.proc = type("P", (), {"poll": lambda s: None, "stdin": None, "returncode": 0})()
     a.emu.send = lambda text: None
     a.atlas.world = True
+    a.atlas.areas = {n: (bytes(512 * 256 * 4), bytes(512 * 256 * 4), bytes(512 * 512 * 4)) for n in range(6)}
     a.atlas.start = lambda: None
     r = app.RoomScreen(a, room)
     a.push(r)
@@ -1781,8 +1782,8 @@ class Play(unittest.TestCase):
         room.where = spot
         a.dirty = True
         a.tick(0)
-        self.assertEqual([o[2:6] for o in a.canvas.ops if o[:2] == ("i", "map.v0")],
-                         [(184, 40, 24, 8), (248, 56, 16, 8), (504, 248, 8, 8)])
+        self.assertEqual(a.atlas.drawn[:2], (0, ((23, 5, 3), (31, 7, 2), (63, 31, 1))))
+        self.assertEqual([o[2:6] for o in a.canvas.ops if o[:2] == ("i", "map.area")], [(0, 0, 512, 256)])   # all as one
         kept = room.g["walked"]
         emu.zelda = True                                    # its memory means something else then
         room._walk(emu, dict(spot, x=24.4))
@@ -1794,6 +1795,27 @@ class Play(unittest.TestCase):
         self.assertEqual(room.g["walked"][0], "00" * 256)
         px = bytes((58, 38, 84, 255, 165, 255, 255, 255, 0, 0, 0, 0, 255, 0, 0, 255))
         self.assertEqual(mapview.seen(px), bytes((200, 48, 124, 255, 255, 255, 255, 255, 0, 0, 0, 0, 255, 0, 0, 255)))
+
+    def test_an_area_is_one_picture(self):
+        """the squares they have been in and those that would hold them lie exactly on it"""
+        a, r, room = screen()
+        n, got = 512 * 256, []
+        plain, pink, red, yellow = (b"".join(bytes((k, i & 255, i >> 8 & 255, i >> 16)) for i in range(n)) for k in (1, 2, 3, 4))
+        a.atlas.areas[1] = plain, pink, red + yellow
+        a.backend.image = lambda name, w, h, px, bottom=False: got.append((name, w, h, px))
+        ask = [(5, 6, 3), (63, 31, 1)], [(6, 6), (9, 0)], [(7, 6, 2, 2)]
+        self.assertEqual([a.atlas.area(1, *ask) for _ in range(3)], ["map.area"] * 3)
+        (name, w, h, px), = got                                         # made once
+        self.assertEqual((name, w, h, len(px)), ("map.area", 512, 256, len(plain)))
+        for i in range(n):
+            at = i % 512 // 8, i // 4096
+            kind = 3 if at in ((7, 6), (8, 6), (7, 7), (8, 7)) else 4 if at in ask[1] else 2 if at in ((5, 6), (63, 31)) else 1
+            if px[i * 4:i * 4 + 4] != bytes((kind,)) + plain[i * 4 + 1:i * 4 + 4]:
+                self.fail((at, kind))
+        a.atlas.area(1, ask[0], [], [])
+        self.assertEqual(len(got), 2)
+        del a.atlas.areas[2]
+        self.assertEqual(a.atlas.area(2, *ask), "map.s2")               # not read yet
 
     def test_rooms_that_would_hold_them(self):
         held = lambda area, flags=b"", **have: {t[0] for t in zebes.traps(have, flags, area)}
@@ -1830,7 +1852,7 @@ class Play(unittest.TestCase):
         look = lambda: (setattr(a, "dirty", True), a.tick(0), [h["key"] for h in a.canvas.hits])[2]
         keys = look()
         self.assertTrue({"trap:9b9d:5", "boss:kraid"} <= set(keys))
-        self.assertTrue(any(o[:2] == ("i", "map.r1") for o in a.canvas.ops))
+        self.assertIn((6, 5, 3, 1), a.atlas.drawn[3])
         self.assertEqual(sum(k.startswith("station:") for k in keys), sum(q[1] == 1 for q in zebes.STATIONS))
         for h in list(a.canvas.hits):                           # what each tells fits the bar
             if h["key"].split(":")[0] in ("trap", "boss", "station"):
@@ -1907,7 +1929,7 @@ class Play(unittest.TestCase):
             for _ in range(2):
                 a.dirty = True
                 a.tick(0)
-            return [o for o in a.canvas.ops if o[:2] == ("i", "map.r1") and o[3] >= 256], \
+            return list(a.atlas.drawn[2]), \
                 {h["key"]: h["fn"] for h in a.canvas.hits if h["key"].startswith("trap:")}
         low, signs = look(morph=1, pb=5, super=5, missile=5)
         self.assertTrue(low and {"trap:a4da:19", "trap:9f64:9"} <= set(signs))
@@ -3608,12 +3630,12 @@ class Play(unittest.TestCase):
                 return {p: bytes(d) for p, d in got.items()}
         e, word = E(), lambda n: struct.pack("<H", n)
 
-        def seen(state=8, id=glass.ROOM, door=0, y=0x180, broken=0, step=0xD4E6, left=1):
+        def seen(state=8, id=glass.ROOM, door=0, y=0x180, broken=0, step=0xD4E6, left=1, tunnel=glass.TUNNEL):
             """what the app makes of the game as it is then"""
             mem.clear()
             mem.update({0x7E0998: word(state), 0x7E079B: word(id) + bytes([0, 0, 4, 0, 11, 0, 17]), 0x7E078D: word(door),
                         0x7E0AF6: word(0x80) + word(0) + word(y), 0x7ED821: bytes([broken]),
-                        0x7E1C37 + 6: word(glass.TUNNEL), 0x7E1D27 + 6: word(step), 0x7EDE1C + 6: word(left)})
+                        0x7E1C37 + 6: word(tunnel), 0x7E1D27 + 6: word(step), 0x7EDE1C + 6: word(left)})
             where.ask(e, 0, lambda *now: now[0] == "g" and room._cross(e, *now))
             a.tick(0)
             return room.glass[0]
@@ -3660,6 +3682,8 @@ class Play(unittest.TestCase):
         a.glass.at, a.over_due = time.monotonic() - glass.FALLS, 0
         a.tick(0)
         self.assertEqual((a.glass, panes()), (None, []))
+        for gone in (dict(tunnel=0), dict(step=0xD517)):                # over, a moment before the game's word for it
+            self.assertEqual((seen(**gone), a.glass), ("", None), gone)
         self.assertEqual(seen(), "pane")                                # rewound: it is whole again, at once
         self.assertFalse(a.glass.moves(time.monotonic()))
         a.settings["voyage"] = False
@@ -6171,7 +6195,8 @@ class Soak(unittest.TestCase):
                         rnd, "randbytes") else bytes(rnd.randrange(256) for _ in range(n)))), at=time.time(), mail=2,
                         places=["0/216", "100/100"])
                     q.credits = None if q.credits else q.g["end"]
-                if room and a.game_up and room.gear and not toured and rnd.random() < 0.05:     # (not left to chance)
+                if room and a.game_up and not toured and rnd.random() < 0.05:       # (not left to chance)
+                    room.gear = True
                     room.start_tour()
                 if room and room.room.joined and room.room.seed and not a.game_up and rnd.random() < 0.3:
                     room.page = 0               # start the game and give it a moment

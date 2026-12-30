@@ -68,6 +68,7 @@ class Atlas:
         self.asked, self.bad = set(), set()
         self.loading = set()
         self.kept = collections.OrderedDict()       # name -> its size in memory
+        self.areas, self.drawn = {}, None           # Metroid's, for area(); what its picture shows
         self.jobs = queue.Queue()
         self.started = 0
 
@@ -162,8 +163,8 @@ class Atlas:
                     for n in ("z0", "z1"):
                         d[n] = d[n][:2] + (cloudless(d[n][2]),)
                     for n in range(6):
-                        d["v%d" % n] = d["s%d" % n][:2] + (seen(d["s%d" % n][2]),)
-                        d["r%d" % n] = d["s%d" % n][0], d["s%d" % n][1] * 2, striped(d["s%d" % n][2], n)
+                        px = d["s%d" % n][2]
+                        self.areas[n] = px, seen(px), striped(px, n)
                     self.app.post(lambda d=d: self._world(d))
                     continue
                 if job == "menus":
@@ -204,7 +205,25 @@ class Atlas:
     def _world(self, d):
         for n, p in d.items():
             self.app.backend.image("map." + n, *p, bottom=True)
-        self.world = True
+        self.world, self.drawn = True, None
+
+    def area(self, n, walked, yellow, red):
+        """an area's picture with the squares they have been in and those that would hold them, as one: scaled each by
+        itself, they came to lie a pixel off. walked: where.runs(); yellow: squares; red: boxes. -> its name"""
+        if n not in self.areas:
+            return "map.s%d" % n
+        what = n, tuple(walked), tuple(yellow), tuple(red)
+        if self.drawn != what:
+            px, pink, stripes = self.areas[n]
+            out = bytearray(px)
+            for boxes, of, low in ((((x, y, k, 1) for x, y, k in walked), pink, 0),
+                                   (((x, y, 1, 1) for x, y in yellow), stripes, len(px)), (red, stripes, 0)):
+                for x, y, w, h in boxes:
+                    for at in range((y * 4096 + x * 8) * 4, ((y + h) * 4096 + x * 8) * 4, 2048):
+                        out[at:at + w * 32] = of[low + at:low + at + w * 32]
+            self.app.backend.image("map.area", 512, 256, bytes(out), bottom=True)
+            self.drawn = what
+        return "map.area"
 
     def _menus(self, d):
         for n in ("z", "s", "bits"):
@@ -1663,21 +1682,12 @@ class MapView:
             if self.zoom:
                 c.rect(*c.clip_box, DARK)           # (then it covers all of its place: quicker to lay down)
             ox, oy = round(320 - (mx + 0.5) * 8 * s), round(top + h / 2 - (my + 0.5) * 8 * s)
-            c.image("map.s%d" % self.area, (0, 0, 512, 256), ox, oy, 512 * s, 256 * s)
-            for x, y, n in self._walked():
-                c.image("map.v%d" % self.area, (x * 8, y * 8, n * 8, 8), round(ox + x * 8 * s), round(oy + y * 8 * s),
-                        round(n * 8 * s), round(8 * s))
-            self._beyond(c, ox, oy, s)
             traps = self._traps()
             shorts = self._shorts(traps)
-            for a, x, y in sorted(set().union(*[t[2] for t in shorts])):
-                if a == self.area:
-                    left, up = round(ox + x * 8 * s), round(oy + y * 8 * s)
-                    c.image("map.r%d" % a, (x * 8, 256 + y * 8, 8, 8), left, up, round(ox + x * 8 * s + 8 * s) - left,
-                            round(oy + y * 8 * s + 8 * s) - up)
-            for _, _, (x, y, wide, high), _ in traps:
-                c.image("map.r%d" % self.area, (x * 8, y * 8, wide * 8, high * 8), round(ox + x * 8 * s),
-                        round(oy + y * 8 * s), round(wide * 8 * s), round(high * 8 * s))
+            held = sorted((x, y) for a, x, y in set().union(*[t[2] for t in shorts]) if a == self.area)
+            c.image(self.app.atlas.area(self.area, self._walked(), held, [t[2] for t in traps]), (0, 0, 512, 256),
+                    ox, oy, 512 * s, 256 * s)
+            self._beyond(c, ox, oy, s)
             at = lambda x, y: (ox + (x * 8 + 4) * s, oy + (y * 8 + 4) * s)
             above, start = [], len(c.ops)
             if self.going:
