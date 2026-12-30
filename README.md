@@ -98,7 +98,8 @@ Store's installed, take the port's two out of `roms/ports`.
   you can get now is told. It is remembered for each game; a race seed keeps its secrets.
 - **Hints**: **Get a hint** says who should look where next, without
   what is there: a place they can get to, with something the seed can't be finished without. It keeps to the step of the
-  playthrough you are all at; press it again for the next one in that step. The seed's spoiler log is on
+  playthrough you are all at; press it again for the next one in that step. What others find for themselves
+  samus.link tells nobody, so one who has sent something from a later step is taken to be done with the earlier ones. The seed's spoiler log is on
   the same tab, shut until you ask for it. In the open log, a tap on an item shows its place on the zoomed map, in anyone's world.
 - **Items** opens on the game you are in and changes with it. Each game has its own menu there, drawn from your ROMs
   (gray until you have a thing; tap for its name). **Summary** counts what is

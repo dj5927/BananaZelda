@@ -61,6 +61,25 @@ class _World:
         self.has = {i for i in ids if sent - self.reach(lambda n: n != i)[0]} if sent else set()
         self.sure = self.reach(self.has.__contains__)[0]
 
+    def suppose(self, sent, when, mine):
+        """who sent things from a later step has most likely been through the earlier ones: their own there count as
+        found. when: a location of theirs -> its step; mine: (step, name) of all that is for them"""
+        left, far, had = {i for i in sent if i in self.can}, 0, None
+        for n in range(max((n for n, _ in mine), default=-1) + 2):
+            if not left:
+                break
+            have = [k for step, k in mine if step < n]
+            if len(have) == had:
+                continue
+            had = len(have)
+            # (with the keys the playthrough doesn't speak of)
+            now = _World(self.seed, {i: k for i, k in self.own.items() if "Key" in k and when[i] is None},
+                         collections.Counter(have)).can
+            if left & now:
+                left, far = left - now, n
+        self.has |= {i for i in self.own if when[i] is not None and when[i] < far}
+        self.sure = self.reach(self.has.__contains__)[0]
+
     def reach(self, takes=lambda i: True):
         """takes: whether they take what lies there for them -> (locations, inventory)"""
         have, seen = collections.Counter(self.got), set()
@@ -134,9 +153,10 @@ def needed(locations, spheres, states, worlds):
     return keep
 
 
-def find(locations, spheres, states, worlds, events, me, inv=None, can=None, done=(), need=None):
+def find(locations, spheres, states, worlds, events, me, inv=None, can=None, done=(), need=None, suppose=True):
     """-> the Hints for the step they are at, the best first. locations, spheres, states: the spoiler log's; worlds: a
-    Room's; events: all the ITEM_FOUND ones; me: this player's world, with their inventory(), what they can get now and what they have; need: needed()"""
+    Room's; events: all the ITEM_FOUND ones; me: this player's world, with their inventory(), what they can get now and what they have; need: needed();
+    suppose: what the others found for themselves in steps they are past counts as taken, while there is better to say"""
     items = {(l["worldId"], l["locationId"]): (l["itemWorldId"], game.ITEM_KEYS.get(l["itemId"], ""))
              for l in locations}
     names = {w["world"]: w["name"] for w in worlds}
@@ -167,6 +187,9 @@ def find(locations, spheres, states, worlds, events, me, inv=None, can=None, don
             p.can = p.sure = logic.State(seed, p.have).all() | set(can or ())
         else:
             p.prove({i for v, i in taken if v == w}, [i for i in own if when[w, i] is not None])
+            if suppose:
+                p.suppose({i for v, i in taken if v == w}, {i: when[w, i] for i in own},
+                          [(when[k], name) for k, (o, name) in items.items() if o == w and name and when[k] is not None])
     # what of the playthrough is still to be taken, and the step they are at: the first with such in it
     known = lambda w, owner: w != owner or w == me  # (what they found for themselves nobody is told)
     left = [(when[k], k) for k, (owner, name) in items.items() if k in need and k not in taken and name and
@@ -190,4 +213,8 @@ def find(locations, spheres, states, worlds, events, me, inv=None, can=None, don
             gain = gains[owner, name]
         # first what is there and in reach for certain, then what is if they have all of their own, then that
         out.append(((not sure, i not in p.sure, not gain, owner != me, -gain, n, w, i), Hint(w, i, owner, sure, n)))
-    return [h for _, h in sorted(out)]
+    out = [h for _, h in sorted(out)]
+    if suppose and not any(h.sure for h in out):    # nothing for certain: they may have missed something after all
+        out += [h for h in find(locations, spheres, states, worlds, events, me, inv, can, done, need, False)
+                if h not in out]
+    return out

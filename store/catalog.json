@@ -11,7 +11,7 @@
    "developer": "studleylemon",
    "genre": "Randomizer",
    "players": "1+",
-   "releasedate": "20261229T000000",
+   "releasedate": "20261230T000000",
    "accent": "#7a4bd0",
    "summary": "[Community] Two worlds. One quest. Super Metroid and A Link to the Past, shuffled into one adventure.",
    "description": "[Community] Two legends. One adventure. Zebes and Hyrule have collided, and everything you need is scattered across both. The Master Sword may lie deep in Norfair. The Morph Ball may wait in a chest in the Dark World. Step through a door on one world, come out on the other, and hunt down Ganon and Mother Brain.\n\nGo alone, or bring your friends: in a multiworld, their fate is hidden in your world, and yours in theirs. Forge a seed with samus.link's options, or join one with a code. No computer needed: your handheld builds the game from your own two ROMs and launches you straight in.\n\nThe game rules the top screen. Below lies your war room: living maps that follow your every step and show what you can reach, an item tracker, hints, messages and finds as they happen, save states, rewind, fast forward, shaders, MSU-1 music packs and hotkeys you can change.\n\nBefore you set out: no games are included. Put your own Super Metroid (Japan, USA) and Zelda no Densetsu: Kamigami no Triforce (Japan, 1.0) in roms/snes on the card. Making, joining and sharing seeds needs Wi-Fi. Games, saves and settings stay in the card's smz3 folder if the app is removed. An unofficial fan project, not made by samus.link or Nintendo. Made by studleylemon for the RG DS (free software, MIT).",
@@ -28,10 +28,10 @@
     "bananaos": "0.8.1"
    },
    "release": {
-    "url": "https://github.com/studleylemon/BananaSMZ3/releases/download/v2.0.12/BananaSMZ3-2.0.12.zip",
-    "version": "2.0.12",
-    "sha256": "13cc7c31644b29b5cede107092c14816e3ed2a47fac23ed5cb70efbc786cd9a3",
-    "size": 4578507
+    "url": "https://github.com/studleylemon/BananaSMZ3/releases/download/v2.0.13/BananaSMZ3-2.0.13.zip",
+    "version": "2.0.13",
+    "sha256": "04084798d1f7a615ce4077d5888b9134afd8c3ba3b073ed4f11b539c683452c4",
+    "size": 4579028
    },
    "package": {
     "root": "bananasmz3",

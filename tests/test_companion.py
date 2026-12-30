@@ -3933,6 +3933,29 @@ class Hints(unittest.TestCase):
         self.assertLess(max(count), 9)
         self.assertLessEqual(need, got)                             # nobody is stuck: all of it is taken
 
+    def test_steps_they_are_past(self):
+        """nobody is told what others find for themselves: who sent things from a later step is through the earlier"""
+        when = hints.steps_of(self.locs, self.steps, self.worlds)
+        need, gone, back = hints.needed(self.locs, self.steps, self.states, self.worlds), 0, 0
+        for me in (0, 1):
+            for upto in range(1, len(self.steps), 2):       # all of the steps before is taken
+                past = [(k, v) for k, v in self.items.items() if when[k] is not None and when[k] < upto]
+                events = [{"type": net.ITEM_FOUND, "location": game.location_index(i), "from": w, "to": o, "item": n}
+                          for (w, i), (o, _, n) in past if w != o]
+                old, new = (hints.find(self.locs, self.steps, self.states, self.worlds, events, me, need=need,
+                                       done={i for (w, i), _ in past if w == me}, suppose=s) for s in (False, True))
+                sure = lambda hs: {h for h in hs if h.sure}
+                self.assertEqual(sure(old), sure(new))
+                first = [h for h in old if h.step == 0 and not h.sure]
+                if not sure(old):                           # they may have missed something after all
+                    self.assertLessEqual(set(old), set(new))
+                    back += len(first)
+                elif upto > 5:
+                    self.assertFalse([h for h in new if h.step == 0])
+                    gone += len(first)
+        self.assertGreater(gone, 9)
+        self.assertGreater(back, 9)
+
     def test_the_page(self):
         a, r, room = screen()
         room.worlds, room.world, room.others, room.events = self.worlds, 0, {}, {}
