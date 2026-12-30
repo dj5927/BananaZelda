@@ -139,11 +139,12 @@ _WALKS = ((1, 0), ((3, 1, 0), (4, 1, 0), (3, 1, 0), (4, 1, 1))), ((2, 0), ((1, 2
 _MOVES = (1, (0,)), (9, range(10)), (0x19, range(1, 9))             # stands, runs, spins
 
 
-def little(sm, z3):
-    """-> {name: (w, h, RGBA)}: t.link and t.samus, of each game that is there; the lower half is them in white"""
-    rom, out = _Own(sm, z3), {}
+def little(sm, z3, built=None, only=None):
+    """-> {name: (w, h, RGBA)}: t.link and t.samus, of each game that is there; the lower half is them in white.
+    built: a seed's ROM (open), which has both games in it, in place of the two; only: one of the names"""
+    rom, out = _Rom(built) if built else _Own(sm, z3), {}
     for name, game, make, size, wide in (("t.link", z3, _walks, BIT[0], BITS[0]), ("t.samus", sm, _moves, BIT[1], BITS[1])):
-        if not game:
+        if not game and not built or only and name != only:
             continue
         try:
             rows = make(rom)

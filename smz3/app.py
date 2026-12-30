@@ -98,12 +98,18 @@ class App:
         self.sketching = False              # they are being made: all else is slower meanwhile
         self.little = set()                 # the title's little Link and Samus, out of the games that are there
         self.settled = False                # whether no more of them are to come
+        self.tried = []                     # which were made, or tried, and out of what
         self.looked = False                 # whether a look for the two games has ended since the start
         self.scanned = None                 # (files looked at, all of them) while it goes through the card
         self.pictures = {}                  # the little ones, kept on the card: there at once, and without their games
+        self.borrowed = set()               # those out of a seed's ROM: made again once their own game is there
         try:
             with open(os.path.join(store.folder, players.KEPT), "rb") as f:
-                self.pictures = {k: p for k, p in mapmaker.unpack(f.read()).items() if k in ("t.link", "t.samus")}
+                for k, p in mapmaker.unpack(f.read()).items():
+                    if k[1:] in (".link", ".samus"):
+                        self.pictures["t" + k[1:]] = p
+                        if k[0] == "b":
+                            self.borrowed.add("t" + k[1:])
         except (OSError, ValueError, struct.error, zlib.error):
             pass                            # (they are made again)
         for name, p in self.pictures.items():
@@ -753,6 +759,7 @@ class App:
 
         def some(found):
             self.store.roms = dict(self.store.roms, **found)
+            self.make_little()              # (not only once the whole card has been gone through)
 
         def done(found):
             self.finding, self.looked, self.store.roms = False, True, found
@@ -762,7 +769,7 @@ class App:
                 self.store.known = found
                 self.store.save()
             self.atlas.start()
-            self.work(self.draw_little, self.have_little, lambda text: self.have_little({}))    # (else a dot will do)
+            self.make_little()
             if again and len(found) == 2:
                 self.toast("Both games found", GREEN)
             elif again:
@@ -773,30 +780,64 @@ class App:
             self.alert(text)
         self.work(lambda: rom.find_games(self.folders, self.store.known, far, tell=lambda f: self.post(lambda: some(f))), done, fail)
 
-    def draw_little(self):
+    def make_little(self):
+        """the title's Link and Samus, those that aren't there yet: each out of its own game, else out of a built seed"""
+        if self.sketching:
+            return                              # (have_little looks again)
+        jobs = []
+        for name, k in (("t.link", "z3"), ("t.samus", "sm")):
+            if k in self.store.roms and (name not in self.little or name in self.borrowed):
+                jobs.append((name, k, self.store.roms[k]))
+            elif k not in self.store.roms and name not in self.little:
+                jobs.append((name, None, None))
+        jobs = [j for j in jobs if j not in self.tried]
+        if not jobs:
+            self.settled = True
+            return
         self.sketching = True
-        game = lambda k, name: None if "t." + name in self.little or k not in self.store.roms else \
-            rom.read_game(*self.store.roms[k])[1]
-        link = players.little(None, game("z3", "link"))
-        self.post(lambda: self.show_little(link))       # (the title waits for him)
-        return players.little(game("sm", "samus"), None)
+        self.tried += jobs
+        built = [g["rom"] for g in self.store.games.values() if g.get("rom")]
+        self.work(lambda: self.draw_little(jobs, built), self.have_little, self.have_little)
 
-    def have_little(self, d):
-        self.sketching, self.settled = False, True
-        new = set(self.pictures)
-        self.show_little(d)
-        if set(self.pictures) != new or d:
+    def draw_little(self, jobs, built):
+        for name, k, where in jobs:
             try:
-                mapmaker._keep(os.path.join(self.store.folder, players.KEPT), self.pictures)
-            except OSError as e:
-                print("title:", e)
+                if k:
+                    game = rom.read_game(*where)[1]
+                    made = players.little(game if k == "sm" else None, game if k == "z3" else None)
+                    self.post(lambda made=made: self.show_little(made))     # (the title waits for him)
+                    continue
+                for path in built:
+                    try:
+                        with open(path, "rb") as f:
+                            made = players.little(None, None, f, name)
+                    except OSError:
+                        continue
+                    if made:
+                        self.post(lambda made=made: self.show_little(made, True))
+                        break
+            except (OSError, KeyError, zipfile.BadZipFile, zlib.error, RuntimeError):
+                continue                        # (taken away meanwhile)
 
-    def show_little(self, d):
+    def have_little(self, _):
+        self.sketching = False
+        self.make_little()                      # (a game may have been found since)
+        self.settled = True
+
+    def show_little(self, d, borrowed=False):
+        """new pictures of them; kept on the card, each as soon as it is there"""
         for name, p in d.items():
             self.backend.image(name, *p)
             self.pictures[name] = p
+        self.borrowed = self.borrowed | set(d) if borrowed else self.borrowed - set(d)
         self.title.came(set(d) - self.little)
         self.little |= set(d)
+        if d:
+            try:
+                mapmaker._keep(os.path.join(self.store.folder, players.KEPT),
+                               {("b" if k in self.borrowed else "t") + k[1:]: p for k, p in self.pictures.items()})
+            except OSError as e:
+                print("title:", e)
 
     def missing(self):
         """the games that nobody has seen since the start: also those that are still looked for"""
@@ -1263,13 +1304,12 @@ class Home(Screen):
             c.hits = [h for h in c.hits if h["box"][1] < 144]
             c.areas = []
             c.image("veil", (0, 0, 1, 1), 16, 148, W - 32, 260)
-            c.frame(110, 214, W - 220, 128)
-            c.menu(W / 2, 232, "Scanning for your games", "g", "c", W - 250)
+            c.frame(110, 224, W - 220, 108)
+            c.menu(W / 2, 243, "Scanning for your games", "g", "c", W - 250)
             at, n = a.scanned or (0, 0)
-            c.text(W / 2, 262, "%d of %d ROM files checked" % (at, n) if n else "Checking your two source games", 16, INK, 0, "c")
-            c.rect(140, 294, W - 280, 8, BLACK, 3)
-            c.rect(140, 294, (W - 280) * at / max(1, n), 8, GOLD, 3) if at else None
-            c.text(W / 2, 312, "Your games open when it is done.", 14, DIM, 0, "c")
+            c.text(W / 2, 273, "%d of %d ROM files checked" % (at, n) if n else "Checking your two source games", 16, INK, 0, "c")
+            c.rect(140, 305, W - 280, 8, BLACK, 3)
+            c.rect(140, 305, (W - 280) * at / max(1, n), 8, GOLD, 3) if at else None
         for theme, x, k, name, fn in ((METROID, 12, "settings", "Settings", lambda: a.enter(METROID, Settings(a))),
                                       (BOTH, 220, "credits", "Credits", lambda: a.enter(BOTH, Credits(a))),
                                       (ZELDA, 428, "exit", "Exit", self.leave)):

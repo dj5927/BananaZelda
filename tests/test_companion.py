@@ -852,17 +852,19 @@ class TitleScreen(unittest.TestCase):
         a.store.roms = {"sm": ("sm", None), "z3": ("z3", None)}
         read, make, asked = app.rom.read_game, players.little, []
         app.rom.read_game = lambda k, _: ("", k)
+        a.work = lambda fn, done, fail: done(fn())
         players.little = lambda sm, z3: asked.append((sm, z3)) or {"t.link" if z3 else "t.samus": (1, 1, bytes(4))}
         try:
-            rest = a.draw_little()
+            a.make_little()
         finally:
             app.rom.read_game, players.little = read, make
         self.assertEqual(asked, [(None, "z3"), ("sm", None)])
-        (show,) = posted
-        show()
-        self.assertEqual((a.little, a.settled), ({"t.link"}, False))
-        a.have_little(rest)
-        self.assertEqual((a.little, a.settled), ({"t.link", "t.samus"}, True))
+        self.assertEqual((a.little, a.settled, a.sketching), (set(), True, False))
+        posted[0]()
+        self.assertEqual((a.little, sorted(a.pictures)), ({"t.link"}, ["t.link"]))
+        self.assertEqual(app.App(store.Store(a.store.folder), Null(), emu.Emulator(), []).little, {"t.link"})    # kept already
+        posted[1]()
+        self.assertEqual(a.little, {"t.link", "t.samus"})
 
     def test_every_start_looks_for_the_games_itself(self):
         class Sums:                                     # two files that pass for the games
@@ -926,9 +928,10 @@ class TitleScreen(unittest.TestCase):
         a = app.App(store.Store(keep), Null(), emu.Emulator(), [])
         self.assertEqual(a.little, set())
         a.show_little({"t.link": (1, 1, b"abcd")})
-        a.have_little({"t.samus": (1, 1, b"efgh")})
+        a.show_little({"t.samus": (1, 1, b"efgh")}, True)
         a = app.App(store.Store(keep), Null(), emu.Emulator(), [])      # no game is there any more
         self.assertEqual((a.little, a.pictures["t.link"]), ({"t.link", "t.samus"}, (1, 1, b"abcd")))
+        self.assertEqual(a.borrowed, {"t.samus"})                       # (made again out of her own game when it is there)
         end = time.monotonic() + 9
         while not a.settled and time.monotonic() < end:
             a.tick(.01)
@@ -936,6 +939,29 @@ class TitleScreen(unittest.TestCase):
         with open(os.path.join(keep, players.KEPT), "wb") as f:
             f.write(b"broken")
         self.assertEqual(app.App(store.Store(keep), Null(), emu.Emulator(), []).little, set())
+
+    def test_the_little_ones_out_of_a_built_seed(self):
+        keep, real, asked = tempfile.mkdtemp(), players.little, []
+        path = os.path.join(keep, "seed.sfc")
+        with open(path, "wb") as f:
+            f.write(b"both")
+
+        def little(sm, z3, built=None, only=None):
+            asked.append((built and built.read(), only))
+            return {only: (1, 1, b"abcd")} if built else {}
+        players.little = little
+        try:
+            s = store.Store(keep)
+            s.games["f" * 32] = {"rom": path}
+            s.games["e" * 32] = {"rom": path + ".gone"}
+            a = app.App(s, Null(), emu.Emulator(), [])                  # neither game on the card
+            end = time.monotonic() + 9
+            while (a.finding or a.sketching or not a.settled) and time.monotonic() < end:
+                a.tick(.01)
+        finally:
+            players.little = real
+        self.assertEqual(asked, [(b"both", "t.link"), (b"both", "t.samus")])     # once each, not again and again
+        self.assertEqual((a.little, a.borrowed), ({"t.link", "t.samus"},) * 2)
 
     def test_the_bars_fill_once_and_wait(self):
         a = app.App(store.Store(tempfile.mkdtemp()), Null(), emu.Emulator(), [])
@@ -949,7 +975,13 @@ class TitleScreen(unittest.TestCase):
         self.assertIsNone(k.over)
         self.assertEqual(far, sorted(far))                              # never back, never from the start again
         self.assertEqual(far[-1], 296)
-        k.step(121, [], True)
+        still = []
+        for n in range(60):                                             # full: not a thing in it moves any more
+            c = ui.Canvas()
+            a.title.check(c, k, 121 + n / 20, 21 + n / 20)
+            still.append(c.ops)
+        self.assertTrue(all(o == still[0] for o in still))
+        k.step(125, [], True)
         self.assertTrue(k.good)
 
     def test_the_scan_says_how_far_it_is(self):
