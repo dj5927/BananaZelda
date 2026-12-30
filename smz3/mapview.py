@@ -302,7 +302,22 @@ NIGHT, STEPS = "#000001", 3             # the dark around the circle, and how hi
 # all there; and what no way through a door takes
 DUSK, WAITS, DAWN, LOST = .3, .6, .3, 4
 LANDED = "landed"                       # what is chosen after stairs were tapped: the spot they lead to
+_entries = {}
 WAYS = {"up": "stairs_up", "down": "stairs_down", "hole": "pit", "warp": "warptile", "out": "door", "door": "door"}
+
+def entries():
+    """a mark on a world that leads in somewhere -> the door it stands on: (its number in where.ENTRANCES, where.find()'s
+    answer for the room behind it, (world, x, y))"""
+    if not _entries:
+        for z in PLACES["z"]:
+            if z[5]:
+                n = min((n for n, w in enumerate(where.ENTRANCES) if w[0] == z[0]), default=None,
+                        key=lambda n: abs(where.ENTRANCES[n][1] - 1 - z[1]) + abs(where.ENTRANCES[n][2] - 1 - z[2]))
+                if n is not None:
+                    w = where.ENTRANCES[n]
+                    _entries[z[3]] = n, where.find({"room": w[3], "x": w[4], "y": w[5]}), tuple(w[:3])
+    return _entries
+
 
 class MapView:
     def __init__(self, app, room):
@@ -315,7 +330,7 @@ class MapView:
         self.loads = 0                              # states loaded, when last looked at
         self.stood = None                           # me(), when last looked at
         self.was = None                             # the map the player was on
-        self.near = None                            # the zoom while they are indoors; None: outside, the setting's
+        self.near = False                           # the zoom in a place, all of it at first; that of the other maps is the setting's
         self.middle, self.per = (0, 0), (1, 1)
         try:
             self.close = min(CLOSE[1], max(CLOSE[0], float(app.settings["map_close"])))
@@ -481,13 +496,11 @@ class MapView:
             self.app.dirty = True
         if here and here != self.was:       # somewhere new: the map goes there too
             self.dawn = self.dawn if door else None
+            if not self.was or self.was[0] != "in":
+                self.near = False                   # (all of a place at first, and on from one to the next as it was)
             if here[0] == "in" and self.was and self.was[0] == "z" and self.outdoors():
                 self.entered = here[1], self.outdoors()
             self.was, self.follow, self.cam, self.chosen = here, True, None, None
-            if here[0] != "in":
-                self.near = None                    # (as it was before they went in)
-            elif self.near is None:
-                self.near = False                   # all of the place at first
         if self.follow:
             self._go()
         old, self.stood = self.stood, me
@@ -497,12 +510,18 @@ class MapView:
 
     # -- what is tapped ----------------------------------------------------
 
-    def open(self, place):
-        me = self.me()
+    def open(self, place, by=None):
+        """by: the mark on a world it is opened by; then where its door leads shows first, though the treasure may lie in
+        another room"""
+        me, way = self.me(), entries().get(by)
+        floor = PLACES["start"].get(place, 0)
+        if way and not (me and me[0][:2] == ("in", place)):
+            place, floor = way[1][:2]
+            self.entered = place, way[2]
         self.look()
         self.chosen = None
-        self.view, self.inside, self.picking = "z", place, False
-        self.floor = me[0][2] if me and me[0][:2] == ("in", place) else PLACES["start"].get(place, 0)
+        self.view, self.inside, self.picking, self.near = "z", place, False, False
+        self.floor = me[0][2] if me and me[0][:2] == ("in", place) else floor
 
     def game(self, view):
         if view == self.view == "z":
@@ -518,7 +537,10 @@ class MapView:
         o, me, place = self.outdoors(), self.me(), self.inside
         self.inside, self.picking, self.chosen = None, False, None
         self.look()
-        z = next((z for z in PLACES["z"] if z[5] == place), None)
+        ways = entries()
+        those = [z for z in PLACES["z"] if z[5] and (z[5] == place or z[3] in ways and ways[z[3]][1][0] == place)]
+        door = self.entered[1] if self.entered and self.entered[0] == place else None
+        z = next((z for z in those if z[3] in ways and ways[z[3]][2] == door), those[0] if those else None)
         if z and not (me and me[0][:2] == ("in", place)):
             self.show(z)
             self.app.note(z[3])            # (where it is that was looked into)
@@ -610,7 +632,7 @@ class MapView:
             self.show(z)
             self.app.note(z[3])
         else:
-            self.open(z[5] if z else name)
+            self.open(z[5] if z else name, z[3] if z else name)
 
     # -- the way to a treasure ---------------------------------------------
 
@@ -776,7 +798,7 @@ class MapView:
 
     def spot(self, name, ids, place, sm):
         if place:
-            self.open(place)
+            self.open(place, name)
         one = len(ids) == 1 or not place
         self.target, self.chosen = None, tuple(ids) if one else None
         self.app.dirty = True
@@ -884,10 +906,10 @@ class MapView:
 
     @property
     def zoom(self):
-        return self.app.settings["map_zoom"] if self.near is None else self.near
+        return self.near if self.view == "z" and self.inside is not None else self.app.settings["map_zoom"]
 
     def set_zoom(self, on):
-        if self.near is None:
+        if self.view != "z" or self.inside is None:
             self.app.set("map_zoom", on)
         else:
             self.near = on
@@ -1051,7 +1073,7 @@ class MapView:
             x, y = round(x), round(y)
             if not self._seen(c, x, y, 18):
                 continue
-            self.marked.append((x, y, place))
+            self.marked.append((x, y, name))
             told = self.told_of(ids)
             if len(ids) > 2 and show != OPEN:       # (of many, those taken don't count)
                 told = [i for i in told if i not in self.done]
@@ -1503,14 +1525,22 @@ class MapView:
         c.rect(x + 2, y + 2, w - 4, h - 4, INK if c.pressed == key else c.th.raised, 3)
 
     def _entrances(self, c, k, at, s):
-        """the doors and holes on a world where no mark shows that leads in there"""
+        """the doors and holes on a world, but for those with a mark that leads in there; beside it where they are close"""
+        ways = entries()
+        own = {ways[name][0] for _, _, name in self.marked if name in ways}
         for n, (world, wx, wy, room, x, y, e) in enumerate(where.ENTRANCES):
             a, b = map(round, at(wx, wy))
-            if world != k or not self._seen(c, a, b, 12):
+            if world != k or n in own or not self._seen(c, a, b, 12):
                 continue
             to = where.find({"room": room, "x": x, "y": y})
-            if any(p == to[0] and abs(px - a) + abs(py - b) < 14 * s for px, py, p in self.marked):
+            px, py = next(((px, py) for px, py, name in self.marked if name in ways and (       # (of the same place)
+                ways[name][1][0] == to[0] or where.ENTRANCES[ways[name][0]][3] == room)), (-99, -99))
+            dx, dy = a - px, b - py
+            far = max(abs(dx), abs(dy))
+            if far < 8:                             # (under it: closer in they part)
                 continue
+            if far < 22:
+                a, b = (px + (22 if dx > 0 else -22), b) if abs(dx) > abs(dy) else (a, py + (22 if dy > 0 else -22))
             key = "in:%d" % n
             self._tag(c, key, a - 10, b - 10, 20, 20)
             if self.app.sheet("icons"):
@@ -1537,7 +1567,7 @@ class MapView:
             return
         place, floor, x, y = to
         if door:
-            self.entered = place, door
+            self.entered, self.near = (place, door), False
         label = where.floors(place)[floor]["l"]
         self.look()
         self.inside, self.floor, self.cam, self.chosen, self.landed = place, floor, [x, y], LANDED, (place, floor, x, y)

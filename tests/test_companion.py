@@ -2511,6 +2511,72 @@ class Play(unittest.TestCase):
         self.assertEqual((m.inside, m.world, m.target[3]), (None, 0, "Way out of Eastern Palace"))
         self.assertEqual(ways(), [])
 
+    def test_a_mark_opens_where_its_door_leads(self):
+        a, r, room = screen(map_zoom=True, map_show=1, tools=False)
+        m, ways = r.map, mapview.entries()
+        for z in mapview.PLACES["z"]:
+            if not z[5]:
+                continue
+            n, (place, floor, x, y), door = ways[z[3]]
+            self.assertLessEqual(abs(door[1] - 1 - z[1]) + abs(door[2] - 1 - z[2]), 2, z)       # it stands on its door
+            m.spot(z[3], z[4], z[5], False)
+            self.assertEqual((m.inside, m.floor), (place, floor), z)
+            if z[3] not in ("Kakariko Tavern",):            # (whose mark is at the back)
+                self.assertTrue(any(w[2] == "out" and door in where.doors(w[3]) for w in
+                                    where.ways(where.floors(place)[floor])), z)
+            a.dirty = True
+            a.tick(0)
+            m.leave()                                       # and back to the same mark
+            self.assertEqual(list(m.target[:4]), z[:4])
+        # the chest of the house with the chickens is behind its other door
+        z = next(z for z in mapview.PLACES["z"] if z[3] == "Chicken House")
+        m.choose(z[3], z)
+        self.assertNotEqual(m.inside, "Chicken House")
+        door = next(w for w in where.ways(where.floors(m.inside)[0]) if w[2] == "door")
+        m.go_way("door", door[3])
+        self.assertEqual(m.inside, "Chicken House")
+        self.assertTrue(m.locate(z[4][0], 0))               # and shown at once where it is looked for
+        self.assertEqual(m.inside, "Chicken House")
+        # all four ways into Desert Palace: one is its mark, the others lie around it
+        for close in (2., 3.5, 5.):
+            m.view, m.inside, m.world, m.follow, m.cam, m.close, m.near = "z", None, 0, False, [40, 196], close, False
+            a.dirty = True
+            a.tick(0)
+            hits = {h["key"]: a.canvas.box(h) for h in a.canvas.hits}
+            mid = lambda k: (hits[k][0] + hits[k][2] / 2, hits[k][1] + hits[k][3] / 2)
+            mark, by = mid("m:Desert Palace"), {w[6]: "in:%d" % n for n, w in enumerate(where.ENTRANCES) if 9 <= w[6] <= 12}
+            self.assertNotIn(by[9], hits)
+            for e, k, way in ((10, 0, 1), (11, 0, -1), (12, 1, -1)):
+                self.assertGreater((mid(by[e])[k] - mark[k]) * way, 17)
+
+    def test_the_worlds_keep_their_zoom(self):
+        """whatever it is in a place, and whichever way one comes back out"""
+        fairy, first = where.find({"room": 0x115, "x": 48, "y": 60}), (1, 28, 205)
+        for world in (True, False):
+            for place in (True, False):
+                a, r, room = screen(map_zoom=world)
+                m = r.map
+                m.close = 3.5
+                room.where = room.outdoors = {"g": "z", "w": 0, "x": 211, "y": 165}
+                m._shown = lambda: False
+                a.dirty = True
+                a.tick(0)
+                for really in (True, False):                # they are in there; or it is looked into, by its button
+                    if really:
+                        room.where = {"g": "z", "room": 0x115, "x": 48, "y": 60}
+                        a.dirty = True
+                        a.tick(0)
+                    else:
+                        m.go_way("in", fairy, (0, 211, 165))
+                    self.assertEqual((m.inside, m.zoom), (fairy[0], False))
+                    for back in (lambda: m.go_way("out", first), m.leave, m.whole, lambda: m.game("s")):
+                        m.view, m.inside = "z", fairy[0]
+                        m.set_zoom(place)
+                        self.assertEqual((m.zoom, a.settings["map_zoom"]), (place, world))
+                        back()
+                        self.assertEqual((m.zoom, a.settings["map_zoom"], m.close), (world, world, 3.5))
+                    m.game("z")
+
     def test_out_of_a_cave_with_many_doors(self):
         a, r, room = screen(map_zoom=True)
         m = r.map
@@ -2563,7 +2629,7 @@ class Play(unittest.TestCase):
         tap(a, "way:%d" % [w[2] for w in m.ways[1]].index("door"))
         self.assertEqual((m.inside, a.note_text), (east[0], "Death Mountain Return Cave"))
 
-        a.settings["map_zoom"], a.settings["map_show"], m.near = True, 2, None      # no marks: a button on every one
+        a.settings["map_zoom"], a.settings["map_show"], m.near = True, 2, False     # no marks: a button on every one
         m.look()
         m.inside, m.world, m.cam = None, 0, [101, 38]
         self.assertFalse(m.marked)
