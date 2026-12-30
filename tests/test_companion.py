@@ -975,9 +975,8 @@ class TitleScreen(unittest.TestCase):
         w.step(161, "", True, room, 5)
         room.idles = True
         self.assertIsNone(w.step(900, "", True, room, 5))               # as long as they like
-        self.assertEqual(w.words("", room), ("Start Game", ""))
+        self.assertIsNone(w.words("", room))
         room.resting = where.PICK
-        self.assertEqual(w.words("", room)[1], "Choose where to start on the top screen")
         room.idles, room.entered = False, 901
         self.assertEqual(w.step(901, "", True, room, 5), "enter")
         self.assertEqual(w.step(901, "", True, room, 6), "end")         # by a slot: they are there at once
@@ -990,8 +989,14 @@ class TitleScreen(unittest.TestCase):
         q = launch.Quick(100)
         self.assertLess(q.ends + q.OPENS, 100.7)
         self.assertEqual([q.covers(t) for t in (100.1, 100.25, 100.4)], [False, True, False])
-        for large in ("Getting Ready", "Almost There", "Start Game"):
-            self.assertLess(3 * ui.menu_width(large.upper()), app.W - 60)
+        self.assertLess(3 * ui.menu_width("GETTING READY"), app.W - 60)
+        for n in range(300):                                            # alone, the two stay in their box
+            c = ui.Canvas()
+            w.draw(c, 100 + n / 7, 50, 306, None)
+            self.assertFalse([o for o in c.ops if o[0] == "t" or o[1] == "letters"])
+            for o in c.ops:
+                if o[0] == "i" and o[1].startswith("em."):
+                    self.assertTrue(o[6] >= 18 and o[6] + o[8] <= 622 and o[7] >= 56 and o[7] + o[9] <= 350, o)
 
     def test_a_reset_waits_and_then_enters(self):
         a, r, room = screen()
@@ -1013,8 +1018,7 @@ class TitleScreen(unittest.TestCase):
         a.tick(0)
         a.tick(0)
         self.assertIsNone(a.launch)
-        self.assertTrue([o for o in a.over if o[0] == "i" and o[1] == "letters"])
-        self.assertNotIn("", words(a))
+        self.assertEqual(len([o for o in a.over if o[0] == "i" and o[1] in ("em.s", "em.z")]), 2)
         self.assertIn("slot_up", [h["key"] for h in a.canvas.hits])
         self.assertNotIn("places", [h["key"] for h in a.canvas.hits])
         room.where, room.idles, room.crossing = None, True, "s"
@@ -1077,7 +1081,7 @@ class TitleScreen(unittest.TestCase):
         a.tick(0)
         a.tick(0)
         self.assertTrue(a.wait and a.wait.shown)
-        self.assertTrue([o for o in a.over if o[0] == "i" and o[1] == "letters"])
+        self.assertEqual(len([o for o in a.over if o[0] == "i" and o[1] in ("em.s", "em.z")]), 2)
         room.idles, room.menu_at, room.entered = False, None, time.monotonic()
         a.tick(0)
         self.assertIsInstance(a.launch, launch.Launch)                  # and once they start their file: into the world

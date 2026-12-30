@@ -4,7 +4,7 @@ is. Then they run into one another, and it opens on the map. That is for the way
 starts at its title screen has a short turn of the tunnel, and a page that waits until they have chosen their file."""
 import math
 
-from . import title, ui, voyage, where
+from . import title, ui, voyage
 from .ui import BLACK, BOTH, H, W
 
 OPENS, LEAST, CRASH, ENDS = 0.5, 2.2, 0.35, 1.05    # seconds: covering all; at least until it ends; both running together; ending
@@ -192,17 +192,17 @@ class Wait:
         return None
 
     def words(self, busy, room):
-        """-> (large, small or "")"""
+        """-> (large, small), or None: the game's own menu says it all, and the line above where they may start"""
         if self.up is None:
             return "Getting Ready", busy or "One moment"
-        if room.resting == where.PICK:
-            return "Almost There", "Choose where to start on the top screen"
-        return "Start Game", ""
+        return None
 
     def draw(self, c, now, y, h, words):
         """what moves on its page, in the box between y and y + h"""
         mid, up, t = W / 2, y + round(h * .37), now - self.began
         c.th = BOTH
+        if not words:
+            return self._alone(c, t, y, h)
         for k in range(16):                             # what the two give off runs into the middle
             u, side = (t * .3 + k / 16) % 1, 1 if k % 2 else -1
             title.glow(c, mid + side * 150 * (1 - u) ** 1.2, up + math.sin(k * 2.4 + u * 5) * 26 * (1 - u),
@@ -213,6 +213,33 @@ class Wait:
             title.glow(c, x, b, title.GOLD if side > 0 else title.LIME, .6 + .2 * math.sin(t * 3 + side))
             c.image(name, (0, 0, 22, 20), round(x - 44), round(b - 40), 88, 80)
         large, small = words
-        ui.big(c, W // 2, y + round(h * (.64 if small else .68)), large, "g", 3)
-        if small:
-            c.text(W / 2, y + round(h * .88), small, 17, ui.INK, 0, "c", W - 60)
+        ui.big(c, W // 2, y + round(h * .64), large, "g", 3)
+        c.text(W / 2, y + round(h * .88), small, 17, ui.INK, 0, "c", W - 60)
+
+    @staticmethod
+    def _alone(c, t, y, h):
+        """the two by themselves, in all of the box: what they give off runs into a core between them"""
+        mid, up = W / 2, y + h / 2
+        for k in range(60):                             # six arms on each side, five sparks in each
+            u, side = (t * .22 + k // 12 / 5 + k // 2 % 6 * .137) % 1, 1 if k % 2 else -1
+            wide, turn = (1 - u) ** 1.1, k // 2 % 6 * math.pi / 3 + (u * 2 + t * .15) * side
+            a = mid + side * 205 * wide + math.cos(turn) * 84 * wide
+            b = up + math.sin(turn) * 118 * wide
+            title.glow(c, a, b, title.GOLD if side > 0 else title.LIME, .25 + .7 * u, k % 3 > 0)
+            size = 2 + round(3 * u)
+            c.rect(round(a) - size // 2, round(b) - size // 2, size, size, "#FFF3B8" if side > 0 else "#D8FFB0")
+        beat = 1 + .1 * math.sin(t * 3)
+        for k in range(8):
+            angle = t * 1.6 + k * math.pi / 4
+            title.glow(c, mid + math.cos(angle) * 24, up + math.sin(angle) * 24, title.WHITE if k % 2 else title.CYAN, .9)
+        for a, color in ((34, "#2FB4FF"), (26, "#A5F0FF"), (17, "#FFFFFF")):
+            a = round(a * beat)
+            c.rect(round(mid) - a, round(up) - a, 2 * a, 2 * a, color, a // 2)
+        for side, name in ((-1, "em.s"), (1, "em.z")):
+            big = 7.6 * (1 + .04 * math.sin(t * 1.7 + side))
+            x, b, a, n = mid + side * 198, up + 12 * math.sin(t * 1.4 + side), round(22 * big), round(20 * big)
+            for k in range(6):
+                angle = k * math.pi / 3 + t * .8 * side
+                title.glow(c, x + math.cos(angle) * 60, b + math.sin(angle) * 52, title.GOLD if side > 0 else title.LIME,
+                           .55 + .3 * math.sin(t * 3 + k))
+            c.image(name, (0, 0, 22, 20), round(x - a / 2), round(b - n / 2), a, n)

@@ -45,8 +45,9 @@ Store's installed, take the port's two out of `roms/ports`.
 - It also shows your ship, the save, map, energy and missile stations and the four bosses; tap one for its name.
 - **Pixel-perfect picture** (Settings, Emulator) shows each of the game's pixels as an even block. The picture is
   sharper but smaller, with a border around it.
-- A game that starts at its title screen, or that you reset (here or in RetroArch's menu), has a **Start Game** page there until you have chosen your
-  file; then it takes you to the map. Play goes right on where you left off if the game was saved as you closed it.
+- While a game is at its title screen, after a start or a reset (here or in RetroArch's menu), the Metroid and the
+  Triforce have the map's place. Once you start your file it takes you to the map. Play goes right on where you left off
+  if the game was saved as you closed it.
 - What each boss still has to give **flashes** on both maps as in the games: pendants, crystals with their numbers and
   boss tokens. Tap one for its name; it goes once you have it. With keysanity it shows once you have found that
   dungeon's map.
