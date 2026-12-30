@@ -1,5 +1,6 @@
 """The drawing list and the widgets. Screens draw on a 640x480 canvas; a backend turns the list
 into pixels (SDL on the device, a web page on a computer)."""
+import functools
 import json
 import math
 import os
@@ -79,6 +80,7 @@ class Metrics:
 _metrics = {}
 
 
+@functools.lru_cache(8192)
 def width(text, size, bold=0):
     if bold not in _metrics:
         _metrics[bold] = Metrics(FONTS[bold])

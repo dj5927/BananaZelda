@@ -131,12 +131,13 @@ class Emulator:
         self.proc = None
         self.lock = threading.RLock()   # one question to RetroArch at a time
         self.write_lock = threading.Lock()
-        self.replies = queue.Queue()
+        self.replies = queue.SimpleQueue()
         self.held = set()
+        self.holding = threading.Event()        # something is held: _hold() needn't look for it all the time
         self.wram = self.sram = None
         self.slot = 0                   # the one chosen; RetroArch's own (at) is stepped after it
         self.at = 0
-        self.keys = queue.Queue()       # key presses, sent one after another by one thread
+        self.keys = queue.SimpleQueue()       # key presses, sent one after another by one thread
         self.fast = self.paused = False
         self.quiet_until = 0.0          # no mailbox work before this: a state is loading, or the game rewinds
         self.loads, self.loaded_at = 0, -9.0    # states loaded so far, and when the last one was
@@ -217,8 +218,8 @@ class Emulator:
             raise EmuError("RetroArch didn't start: %s" % e.strerror)
         self.slot, self.at, self.fast, self.paused, self.wram, self.sram = 0, 0, False, False, None, None
         self.held.clear()
-        self.replies = queue.Queue()
-        self.keys = queue.Queue()
+        self.replies = queue.SimpleQueue()
+        self.keys = queue.SimpleQueue()
         threading.Thread(target=self._press, args=(self.proc, self.keys), daemon=True).start()
         threading.Thread(target=self._read, args=(self.proc, self.replies), daemon=True).start()
         threading.Thread(target=self._hold, args=(self.proc,), daemon=True).start()
@@ -271,7 +272,9 @@ class Emulator:
                     self.quiet_until = time.monotonic() + 0.7
                 time.sleep(0.008)
             else:
-                time.sleep(0.02)
+                self.holding.clear()
+                if not self.held:               # (else it came just before)
+                    self.holding.wait(0.5)
 
     def stop(self, wait=8.0):
         proc = self.proc
@@ -348,7 +351,7 @@ class Emulator:
             r = self.ask("READ_CORE_MEMORY %x %d" % (at, size), "READ_CORE_MEMORY %x " % at)
             if not r or r[0] == "-1" or len(r) != size:
                 raise EmuError("memory %x can't be read" % at)
-            out += bytes(int(x, 16) for x in r)
+            out += _bytes(r)
         return out
 
     def read_all(self, parts):
@@ -357,7 +360,7 @@ class Emulator:
                         ["READ_CORE_MEMORY %x " % p[0] for p in parts])
         if any(len(r) != p[1] for r, p in zip(got, parts)):
             raise EmuError("memory can't be read")
-        return {p: bytes(int(x, 16) for x in r) for p, r in zip(parts, got)}
+        return {p: _bytes(r) for p, r in zip(parts, got)}
 
     def write(self, addr, data):
         for i in range(0, len(data), 512):
@@ -425,6 +428,7 @@ class Emulator:
     def hold(self, key, down):
         if down:
             self.held.add(key)
+            self.holding.set()
         else:
             self.held.discard(key)
 
@@ -446,6 +450,13 @@ class Emulator:
 
     def message(self, text):
         self.send("SHOW_MSG " + " ".join(text.split()))
+
+
+def _bytes(words):
+    try:
+        return bytes.fromhex(" ".join(words))
+    except ValueError:                          # (not two digits each)
+        return bytes(int(x, 16) for x in words)
 
 
 def _b(v):

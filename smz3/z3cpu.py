@@ -6,7 +6,7 @@ def _t(s):
     for l in s.strip().split('\n'):
         n,*r=l.split()
         for p in r:
-            c,m=p.split(':'); OPS[int(c,16)]=(n,m)
+            c,m=p.split(':'); OPS[int(c,16)]=(n,m,n in('LDX','LDY','STX','STY','CPX','CPY'))
 _t('''ORA 01:ix 03:s 05:d 07:il 09:# 0D:a 0F:l 11:iy 12:i 13:sy 15:dx 17:ily 19:ay 1D:ax 1F:lx
 AND 21:ix 23:s 25:d 27:il 29:# 2D:a 2F:l 31:iy 32:i 33:sy 35:dx 37:ily 39:ay 3D:ax 3F:lx
 EOR 41:ix 43:s 45:d 47:il 49:# 4D:a 4F:l 51:iy 52:i 53:sy 55:dx 57:ily 59:ay 5D:ax 5F:lx
@@ -43,6 +43,8 @@ BRA 80:r
 BRL 82:rl''')
 IMP=dict(zip([0x08,0x0B,0x18,0x1B,0x28,0x2B,0x38,0x3B,0x48,0x4B,0x58,0x5A,0x5B,0x68,0x78,0x7A,0x7B,0x88,0x8A,0x8B,0x98,0x9A,0x9B,0xA8,0xAA,0xAB,0xB8,0xBA,0xBB,0xC8,0xCA,0xD8,0xDA,0xE8,0xEA,0xEB,0xF8,0xFA],
  'PHP PHD CLC TCS PLP PLD SEC TSC PHA PHK CLI PHY TCD PLA SEI PLY TDC DEY TXA PHB TYA TXS TXY TAY TAX PLB CLV TSX TYX INY DEX CLD PHX INX NOP XBA SED PLX'.split()))
+# a branch: which flag it looks at, and what that has to be
+WHEN={'BPL':(N,0),'BMI':(N,N),'BVC':(V,0),'BVS':(V,V),'BCC':(C,0),'BCS':(C,C),'BNE':(Z,0),'BEQ':(Z,Z),'BRA':(0,0)}
 class Cpu:
     def __init__(s,rom):
         s.rom=rom; s.w=bytearray(0x20000); s.sram=bytearray(0x8000); s.vram=bytearray(0x10000); s.cg=bytearray(512)
@@ -93,7 +95,13 @@ class Cpu:
                 for i in range(n):
                     s.wr(dst+pat[i%len(pat)],s.rd(bk|src&0xFFFF))
                     if not mode&8: src+=1
-    def r16(s,a): return s.rd(a)|s.rd(a+1)<<8
+    def r16(s,a):
+        b=a>>16; o=a&0xFFFF
+        if o<0xFFFF:            # (both bytes lie side by side)
+            if b==0x7E or b==0x7F: a&=0x1FFFF; w=s.w; return w[a]|w[a+1]<<8
+            if o>=0x8000: d=s.rom; a=((b&0x7F)<<15|o&0x7FFF)%len(d); return d[a]|d[a+1]<<8
+            if o<0x1FFF and (b&0x7F)<0x40: w=s.w; return w[o]|w[o+1]<<8
+        return s.rd(a)|s.rd(a+1)<<8
     def push(s,v): s.w[s.s]=v&255; s.s=s.s-1&0xFFFF
     def pull(s): s.s=s.s+1&0xFFFF; return s.w[s.s]
     def push2(s,v): s.push(v>>8); s.push(v)
@@ -105,9 +113,9 @@ class Cpu:
     def addr(s,m):
         pc=s.pc; k=s.k; r=s.rd
         if m in('a','ax','ay'):
-            v=r(k|pc)|r(k|pc+1)<<8; s.pc+=2; return (s.db<<16|v)+(s.x if m=='ax' else s.y if m=='ay' else 0)&0xFFFFFF
+            v=s.r16(k|pc); s.pc+=2; return (s.db<<16|v)+(s.x if m=='ax' else s.y if m=='ay' else 0)&0xFFFFFF
         if m in('l','lx'):
-            v=r(k|pc)|r(k|pc+1)<<8|r(k|pc+2)<<16; s.pc+=3; return v+(s.x if m=='lx' else 0)&0xFFFFFF
+            v=s.r16(k|pc)|r(k|pc+2)<<16; s.pc+=3; return v+(s.x if m=='lx' else 0)&0xFFFFFF
         v=r(k|pc); s.pc+=1
         if m=='s': return s.s+v&0xFFFF
         if m=='sy': return (s.db<<16|s.r16(s.s+v))+s.y&0xFFFFFF
@@ -159,13 +167,13 @@ class Cpu:
                 s.a=0xFFFF; s.pc+=2
             else: raise RuntimeError('op %02x at %06x'%(op,k|pc-1))
         s.count+=n; s.s=s0; return n
-    def ex(s,n,m):
+    def ex(s,n,m,ix):
         if m=='r':
-            v=s.rd(s.k|s.pc); s.pc+=1; v-=(v&128)*2; p=s.p
-            if n=='BRA' or {'BPL':not p&N,'BMI':p&N,'BVC':not p&V,'BVS':p&V,'BCC':not p&C,'BCS':p&C,'BNE':not p&Z,'BEQ':p&Z}[n]: s.pc=s.pc+v&0xFFFF
+            v=s.rd(s.k|s.pc); s.pc+=1; f,q=WHEN[n]
+            if s.p&f==q: v-=(v&128)*2; s.pc=s.pc+v&0xFFFF
             return
         if m=='rl': v=s.r16(s.k|s.pc); s.pc=s.pc+2+v&0xFFFF; return
-        ix=n in('LDX','LDY','STX','STY','CPX','CPY'); w=not s.p&(X if ix else M); mk=0xFFFF if w else 0xFF
+        w=not s.p&(X if ix else M); mk=0xFFFF if w else 0xFF
         if m=='A': a=None; v=s.a&mk
         elif m[0]=='#': a=s.k|s.pc; s.pc+=2 if w else 1; v=s.r16(a) if w else s.rd(a)
         else:
@@ -178,11 +186,11 @@ class Cpu:
             else: s.a=v if w else s.a&0xFF00|v
             return
         if n[:2]=='ST':
-            v={'STA':s.a,'STX':s.x,'STY':s.y,'STZ':0}[n]; s.wr(a,v&255)
+            v=s.a if n=='STA' else 0 if n=='STZ' else s.x if n=='STX' else s.y; s.wr(a,v&255)
             if w: s.wr(a+1,v>>8)
             return
         if n in('CMP','CPX','CPY'):
-            q=({'CMP':s.a,'CPX':s.x,'CPY':s.y}[n]&mk)-v; s.p=s.p&~C|(C if q>=0 else 0); s.nz(q&mk,w); return
+            q=((s.a if n=='CMP' else s.x if n=='CPX' else s.y)&mk)-v; s.p=s.p&~C|(C if q>=0 else 0); s.nz(q&mk,w); return
         A=s.a&mk
         if n in('ORA','AND','EOR','ADC','SBC'):
             if n=='ORA': q=A|v

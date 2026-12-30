@@ -5072,6 +5072,39 @@ class Play(unittest.TestCase):
         self.assertFalse([k for k in keys() if k.startswith("m:")])
 
 
+class Quick(unittest.TestCase):
+    def test_memory_in_words(self):
+        self.assertEqual(emu._bytes("00 0A ff 7F".split()), b"\x00\x0a\xff\x7f")
+        self.assertEqual(emu._bytes("0 A ff 7".split()), b"\x00\x0a\xff\x07")
+        self.assertEqual(emu._bytes("1 2".split()), b"\1\2")               # (two digits, but not of one byte)
+        self.assertRaises(ValueError, emu._bytes, ["no", "descriptor"])
+
+    def test_what_is_held_is_sent_at_once(self):
+        e, sent = emu.Emulator(), []
+        proc = type("P", (), {"poll": lambda s: None if e.on else 0})()
+        e.on, e.send = True, lambda k: sent.append((k, time.monotonic()))
+        t = threading.Thread(target=e._hold, args=(proc,), daemon=True)
+        t.start()
+        for _ in range(3):
+            time.sleep(0.1)                 # (it rests)
+            self.assertEqual(sent, [])
+            start = time.monotonic()
+            e.hold("REWIND", True)
+            time.sleep(0.1)
+            e.hold("REWIND", False)
+            self.assertLess(sent[0][1] - start, 0.03)
+            self.assertGreater(len(sent), 4)
+            time.sleep(0.03)
+            sent.clear()
+        e.on = False
+        t.join(2)
+        self.assertFalse(t.is_alive())
+
+    def test_the_ribbon_at_any_height(self):
+        for y in list(title.GIVES) + [0, 150.25, 400]:
+            self.assertEqual(title.GIVES.get(y, title.ease((y - 143) / 142)), title.ease((y - 143) / 142))
+
+
 class Maps(unittest.TestCase):
     def test_clouds(self):
         cloud, land, white = (bytes.fromhex(c) for c in ("dee7f7ff", "4abd39ff", "ffffffff"))
@@ -5085,6 +5118,23 @@ class Maps(unittest.TestCase):
         px = mapview.only(b"\xff" * (128 * 128 * 4), 128, {(0, 0), (1, 0), (5, 3)})
         self.assertEqual(px.count(b"\xff"), 3 * 2 * 2 * 4)
         self.assertEqual(px[(6 * 128 + 10) * 4:][:8], b"\xff" * 8)
+
+    @unittest.skipUnless(os.environ.get("SMZ3_ROMS"), "needs the two games")
+    def test_the_quick_floor(self):
+        """it leaves all as the game's own loop does"""
+        z3 = rom.read_game(*rom.find_games([os.environ["SMZ3_ROMS"]])["z3"])[1]
+        rooms, quick, took = mapmaker.Rooms(z3), mapmaker._floor_fast, []
+        look = lambda c: (bytes(c.w), c.a, c.x, c.y, c.d, c.db, c.p, c.s, c.k, c.pc)
+        for room in (0x01, 0x1C, 0x55, 0x104, 0x11E):
+            got = []
+            for fast in (lambda c: took.append(quick(c)) or took[-1], lambda c: False):
+                mapmaker._floor_fast = fast
+                try:
+                    got.append(look(rooms.load(room, mapmaker.PLACES["main"][room])))
+                finally:
+                    mapmaker._floor_fast = quick
+            self.assertEqual(*got)
+        self.assertIn(True, took)
 
     @unittest.skipUnless(os.environ.get("SMZ3_ROMS"), "needs the two games")
     def test_the_real_games(self):

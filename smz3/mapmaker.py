@@ -15,7 +15,7 @@ import sys
 import zlib
 
 from . import icons, rom, ui
-from .z3cpu import I, M, X, Cpu
+from .z3cpu import C, D_, I, M, N, V, X, Z, Cpu
 
 VERSION = "3"               # of the pictures: a folder of its own for each
 SIZES = (384, 192, 128, 64)     # a room's pictures: 6, 3, 2 and 1 pixels a tile
@@ -290,7 +290,7 @@ _SIX = [(b + i, p, b + j, q) for b in (0, 4) for i, p, j, q in _FOUR]
 
 
 class Rooms:
-    LOAD, TILES, COLORS, UNPACK = 0x01873A, 0x00E1DB, 0x1BEE74, 0x00E7DE
+    LOAD, TILES, COLORS, UNPACK, FLOOR = 0x01873A, 0x00E1DB, 0x1BEE74, 0x00E7DE, 0x018A44
     MOVING, SETS = 0x00D377, 0x1002E     # water and the like: their tiles are loaded apart; which ones, by $0AA1
 
     def __init__(self, z3):
@@ -307,7 +307,7 @@ class Rooms:
                       (0x22, x + 0x78), (0x20, y + 0x78)):
             struct.pack_into("<H", w, at, v)
         w[0x1B], w[0xAA1] = 1, main
-        c.db, c.p = 0, M | X | I
+        c.db, c.p, c.hooks[self.FLOOR] = 0, M | X | I, _floor_fast
         c.call(self.LOAD)
         return c
 
@@ -379,6 +379,28 @@ def _unpack_fast(c):
     at = (w[0] | w[1] << 8 | w[2] << 16) & 0x1FFFF
     w[at:at + len(d)] = d
     c.setp(c.p | X)
+    c.pc = c.pull2() + 1 & 0xFFFF
+    return True
+
+
+def _floor_fast(c):
+    """in place of the game's own loop that lays the floor ($018A44), most of what it does in load(): eight tiles for each
+    of two rows, as often as A says"""
+    w, x = c.w, 0x9B52 + c.x
+    if c.p & (M | X | D_) or c.d or not 0 < c.a < 0x1000 or x > 0xFFF0:
+        return False                                    # (the slow way is always right)
+    at = [w[n] | w[n + 1] << 8 | w[n + 2] << 16 for n in range(0xBF, 0xD7, 3)]
+    if any(not 0x7E0000 <= a <= 0x7FFFFF - 0x10102 for a in at) or c.y + c.a * 8 + 0x200 > 0xFFFF:
+        return False
+    pairs = [struct.pack("<H", c.r16(c.db << 16 | x + n * 2)) for n in range(8)]
+    for y in range(c.y, c.y + c.a * 8, 8):
+        for a, pair in zip(at, pairs):
+            a = a + y & 0x1FFFF
+            w[a:a + 2] = w[a + 0x100:a + 0x102] = pair
+    last = c.y + c.a * 8 + 0x1F8                        # what the subtraction at its end leaves of the flags
+    c.y = c.a = c.y + c.a * 8
+    w[0x0A:0x0C] = w[4:6] = b"\0\0"
+    c.p = c.p & ~(N | C | V) | Z | (V if last & ~c.a & 0x8000 else 0)
     c.pc = c.pull2() + 1 & 0xFFFF
     return True
 
@@ -461,18 +483,21 @@ def main(where, z3_path, z3_member, sm_path, sm_member):
                     first.remove(r)
                 first.insert(0, r)
             idle = not first and not todo
+        news = bool(first)                      # (nobody waits for what was there before: that isn't told of)
         r = first.pop(0) if first else todo.pop(0)
         if r in failed or not 0 <= r < len(PLACES["main"]):
             say("failed", "%x" % r)
             continue
         if not all(os.path.exists(room_file(where, r, b)) for b in (0, 1)):
+            news = True
             try:
                 make_room(rooms, where, r, PLACES["main"][r])
             except (RuntimeError, IndexError, ValueError, struct.error) as e:
                 failed.add(r)
                 say("failed", "%x" % r, e)
                 continue
-        say("room", "%x" % r)
+        if news:
+            say("room", "%x" % r)
 
 
 if __name__ == "__main__":

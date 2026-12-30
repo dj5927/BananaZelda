@@ -134,6 +134,7 @@ def ease(v):
 
 
 TOUR = _tour()
+GIVES = {y: ease((y - 143) / 142) for y in range(RIBBON[1] - 6, RIBBON[1] + RIBBON[3] + 7)}      # the ribbon, by height
 
 
 def leap(v):
@@ -252,7 +253,7 @@ class Title:
 
     def worlds(self, c, t, now):
         up, low = 4 * math.sin(t * 1.1), 4 * math.sin(t * 1.1 + 2.2)
-        sway = lambda y: round((up + (low - up) * ease((y - 143) / 142)) * 4) / 4
+        sway = lambda y: round((up + (low - up) * (GIVES[y] if y in GIVES else ease((y - 143) / 142))) * 4) / 4
         x, y, w, h = RIBBON
         start = y - 5                                   # the ribbon gives: bands of it, each as far as its height asks
         while start < y + h + 5:

@@ -39,7 +39,7 @@ class Store:
     def save(self):
         with self.lock:
             data = json.dumps({"settings": self.settings, "hotkeys": self.hotkeys, "roms": self.known,
-                               "games": self.games}, indent=1)
+                               "games": self.games})        # (with indent Python would write it by itself: ten times slower)
             tmp = self.path + ".new"
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(data)
