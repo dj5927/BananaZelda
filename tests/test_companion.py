@@ -6198,6 +6198,9 @@ class Soak(unittest.TestCase):
                 if room and a.game_up and not toured and rnd.random() < 0.05:       # (not left to chance)
                     room.gear = True
                     room.start_tour()
+                if room and room.room.seed and rnd.random() < 0.05 and not any(k[0] is app.Share for k in seen):
+                    a.push(app.Share(a, room.room))
+                    room = None
                 if room and room.room.joined and room.room.seed and not a.game_up and rnd.random() < 0.3:
                     room.page = 0               # start the game and give it a moment
                     room.play()
