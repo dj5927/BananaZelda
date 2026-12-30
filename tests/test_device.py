@@ -371,6 +371,8 @@ for away in (True, False):
     y = round(390 * b.painters[1].k) + b.painters[1].dy
     red = [s[y * bottom.w * 4:(y + 1) * bottom.w * 4].count(b"\x00\x00\xff\xff") for s in last]
     assert red == sorted(red, reverse=away) and max(red) > 300, red
+pw, ph, px = b.photo()                                          # a screenshot is what the panel shows
+assert (pw, ph, px) == (bottom.w, bottom.h, pic(bottom))
 # the app opens out of the dark and closes into it: each step has the finished picture within a circle, and nothing around it
 a.game_up, a.stack = False, a.stack[:1]
 for closes in (False, True):

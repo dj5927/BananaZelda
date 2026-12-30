@@ -1902,6 +1902,43 @@ class Play(unittest.TestCase):
                         there = ends[1 - end]
                         self.assertEqual((r.map.view, r.map.area, r.map.cam), ("s", there[0], list(there[1:3])))
 
+    def test_a_screenshot_has_the_touch_screen_too(self):
+        shown = []
+
+        class Panels(Null):
+            hold = False
+
+            def present(self, top, bottom, over=(), above=()):
+                if self.hold:
+                    shown.append([o[3] for o in list(bottom) + list(over) if o[0] == "t"])
+
+            def photo(self):
+                return 2, 1, bytes((3, 2, 1, 255, 30, 20, 10, 255))         # (blue first)
+        a, r, room = screen()
+        a.backend = Panels()
+        folder = os.path.join(a.store.game_folder(room.guid), "screenshots")
+        for page in (0, 1):                                                 # of any page, and none of them says so
+            r.page = page
+            a.act("screenshot")
+            self.assertFalse([w for w in shown[-1] if "Screenshot" in w])
+            end = time.monotonic() + 5
+            while not (os.path.isdir(folder) and [f for f in os.listdir(folder) if f.endswith(".png")]) and time.monotonic() < end:
+                a.tick(.01)
+            found = os.listdir(folder)
+            self.assertEqual(len(found), 1, found)
+            self.assertRegex(found[0], r"^touch-screen-\d{6}-\d{6}\.png$")
+            with open(os.path.join(folder, found[0]), "rb") as f:
+                self.assertEqual(ui.read_png(f.read()), (2, 1, bytes((1, 2, 3, 255, 10, 20, 30, 255))))
+            os.remove(os.path.join(folder, found[0]))
+        said = []
+        a.alert = said.append
+        with unittest.mock.patch.object(app.ui, "write_png", side_effect=OSError(28, "No space left")):
+            a.act("screenshot")
+            end = time.monotonic() + 5
+            while not said and time.monotonic() < end:
+                a.tick(.01)
+        self.assertIn("No space left", said[0])
+
     def test_the_row_slides_between_two_pictures(self):
         said = []
 

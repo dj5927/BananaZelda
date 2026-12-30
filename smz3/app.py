@@ -893,6 +893,7 @@ class App:
             self.hot = None
         elif action == "screenshot":
             e.press("SCREENSHOT")
+            self.photo()
             self.flash("screenshot")
             self.did("shot", "Screenshot saved")
         elif action == "fps":
@@ -921,6 +922,31 @@ class App:
         elif action == "quit":
             self.close_game()
         self.dirty = True
+
+    def photo(self):
+        """the touch screen as a picture, beside the ones RetroArch takes of the game"""
+        b = self.backend
+        if not self.room or not hasattr(b, "photo"):
+            return
+        if not self.held(time.monotonic()):     # (without the button that took it, or word of the one before)
+            self.hot, b.hold = None, True
+            self.flashes.clear()
+            try:
+                self.draw()
+            finally:
+                b.hold = False
+        w, h, px = b.photo()
+        folder = os.path.join(self.store.game_folder(self.room.guid), "screenshots")
+        name = time.strftime("touch-screen-%y%m%d-%H%M%S")
+
+        def write():
+            data = ui.write_png(w, h, px)
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, name)
+            with open(path + ".part", "wb") as f:
+                f.write(data)
+            os.replace(path + ".part", path + ".png")
+        self.work(write)
 
     def shader_name(self):
         now = self.settings["shader"] if self.shader_on else ""
@@ -3407,8 +3433,8 @@ class Share(Screen):
     def draw(self, c):
         self.header(c)
         draw_code(c, self.code, 16, 66, 260)
-        c.para(296, 70, W - 312, "Friends scan this with a phone or computer, or type the code into their own "
-               "BananaSMZ3 under Join with a code.", 18)
+        c.para(296, 70, W - 312, "Friends with BananaSMZ3 type this code in under Join a game. A phone can scan it, to join in a "
+               "browser.", 18)
         c.text(296, 226, "samus.link/multiworld/", 17, DIM)
         c.frame(12, 346, W - 24, 70)
         c.mid(W / 2, 346, 70, net.slug(self.room.guid), 26, GOLD, 1, "c")

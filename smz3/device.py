@@ -1247,6 +1247,12 @@ class Backend:
         pixels, pitch = self.pictures[1]
         return C.create_string_buffer(C.string_at(pixels, pitch * self.painters[1].h), pitch * self.painters[1].h)
 
+    def photo(self):
+        """-> (w, h, blue green red and a fourth byte for each pixel) of the bottom panel's picture"""
+        p, pitch = self.painters[1], self.pictures[1][1]
+        raw = self.keep().raw
+        return p.w, p.h, raw if pitch == p.w * 4 else b"".join(raw[y * pitch:y * pitch + p.w * 4] for y in range(p.h))
+
     def sweep(self, old, seconds, away, lines, rests=None):
         """from old to the bottom panel's last picture: a row of buttons slides out to the right, or in from there. lines:
         where the map begins, the row, and what is below it; where the row ends. rests: a box that doesn't go with the map"""

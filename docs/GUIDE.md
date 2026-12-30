@@ -6,9 +6,10 @@ Everything the app does, part by part. New here? Start with the [README](../READ
 
 - The little Link and Samus on the **title screen** look as in the game you played last, with your chosen sprites. Before
   your first game they are the originals.
-- **New game** has every option samus.link offers, for one player or a multiworld of 2 to 16, and the players' names. **Join with a code** takes the 22
+- **New game** has every option samus.link offers, for one player or a multiworld of 2 to 16, and the players' names. **Join a game** takes the 22
   characters at the end of a samus.link/multiworld address.
-- The top screen shows a QR code for the others. They can use BananaSMZ3 or the website.
+- The top screen shows a QR code and the code itself for the others. A device with a camera can scan it, to join in a
+  browser. The RG DS has no camera: in BananaSMZ3 they choose **Join a game** and type the code in.
 - **Play** fetches your patch, builds the ROM from your two games and starts it. Later starts work offline.
 - While you play, the **Play** tab shows how the item exchange is doing and each item found, a save slot (up and down),
   and buttons to save, load, rewind, speed up, pause and take a screenshot. The gear has everything else.
@@ -42,14 +43,15 @@ Everything the app does, part by part. New here? Start with the [README](../READ
   World effect).
 - When the **flute's bird** takes you somewhere, it swoops across the touch screen too, and the map turns to where you land
   behind it (Settings, World effect).
-- While you walk through Maridia's **Glass Tunnel** its glass covers the touch screen too. When a Power Bomb breaks the
-  tunnel, that glass cracks and shatters with it (Settings, World effect).
+- There are a few **easter eggs** to find. Keep an eye on the touch screen as you play.
 - In the **Dark World** the app's colors turn to a dark teal, too.
 - The arrow at the right end of the **row of buttons** slides it out of the way, and the maps get larger; it brings the
   row back too. The hotkeys go on working.
 - The status line turns **gold** for what a hotkey does: about 3 seconds for a state, a slot or a screenshot, and for as
   long as it lasts when you rewind, fast forward or pause. RetroArch's own words over the game are off, and with them
   the FPS counter and the chat there (Settings, Top screen messages brings them back from the next start).
+- A **screenshot** is two pictures, one of the game and one of the touch screen. They are in `smz3/games` on the card, in
+  the game's own folder, under `screenshots`. The hotkey takes them on any page while a game runs.
 - The battery and the settings are at the top of every tab. The battery is at the left (at the right on the pages before a game), with a bolt while it charges; it turns orange at 20% and red at 10%.
 - The colours are those of the game you are in: green in A Link to the Past, purple in Super Metroid.
 - Its **map** follows you, in both games, into dungeons and caves too: Link or Samus stands where you are, as they look
@@ -127,7 +129,7 @@ Hotkeys, all changeable under Hotkeys (F is the function button):
 | F + L2 | Rewind (hold) | F + X | RetroArch menu |
 | F + R2 | Fast forward | F + Start | Close the game |
 | F + Select | Screenshot | F + Y | FPS counter |
-| F + Down | Next page | | |
+| F + Down | Next tab | | |
 
 Press F first, then the other button. Buttons already held for the game don't count, and only one hotkey works at a time.
 The FPS counter needs **Settings > Top screen messages** on.

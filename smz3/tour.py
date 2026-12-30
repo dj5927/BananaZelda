@@ -46,7 +46,7 @@ def steps(s):
                       "The first goes back in time. It is off now: Emulator, under the gear, turns it on. ") +
             ("Hold the second to go faster" if a.settings["ff_hold"] else "The second goes faster until you tap it again") +
             ", and the third pauses.", (328, 362, 204, 60))
-        add("Screenshot", "The camera takes a picture of the game.", (538, 362, 64, 60))
+        add("Screenshot", "The camera takes a picture of both screens.", (538, 362, 64, 60))
         add("More room", "The arrow puts these buttons away, so that the map is larger. Tap it again to have them back.", "tools")
     add("Items", "Zelda and Metroid show what you have: tap an item to read its name. Summary counts what is found, and "
         "Checks lists every spot by area." + (" Keys has the keys of each dungeon." if s.keysanity else ""),

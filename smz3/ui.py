@@ -554,6 +554,16 @@ def glyph_sheet():
 
 # ---- PNG, for samus.link's sprite sheets -----------------------------------
 
+def write_png(w, h, px):
+    """px: as a panel has it, blue green red and a fourth byte -> the file"""
+    rgb = bytearray(w * h * 3)
+    for k in range(3):
+        rgb[k::3] = px[2 - k::4]
+    chunk = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(
+        b"".join(b"\0" + rgb[y * w * 3:(y + 1) * w * 3] for y in range(h)), 6)) + chunk(b"IEND", b"")
+
+
 def read_png(data):
     """8-bit RGBA or RGB, not interlaced -> (width, height, RGBA bytes)"""
     if data[:8] != b"\x89PNG\r\n\x1a\n":

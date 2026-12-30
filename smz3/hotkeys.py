@@ -9,7 +9,7 @@ ACTIONS = [
     ("slot_down", "Previous slot", (F, 546)), ("rewind", "Rewind (hold)", (F, 312)),
     ("fast", "Fast forward", (F, 313)), ("shader", "LCD shader on/off", (F, 305)),
     ("shader_next", "Next shader", (F, 544)), ("pause", "Pause", (F, 304)), ("screenshot", "Screenshot", (F, 314)),
-    ("fps", "FPS counter", (F, 308)), ("menu", "RetroArch menu", (F, 307)), ("panel", "Next page", (F, 545)),
+    ("fps", "FPS counter", (F, 308)), ("menu", "RetroArch menu", (F, 307)), ("panel", "Next tab", (F, 545)),
     ("reset", "Reset the game", ()), ("mute", "Mute", ()), ("slowmo", "Slow motion (hold)", ()),
     ("quit", "Close the game", (F, 315))]
 # what a race leaves out: by racetime.gg's rules for SMZ3 nothing that only an emulator can do

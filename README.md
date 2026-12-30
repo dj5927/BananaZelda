@@ -3,8 +3,10 @@
 **Super Metroid and A Link to the Past, shuffled into one adventure, on your Anbernic RG DS.**
 
 Play the [SMZ3](https://samus.link) randomizer in **single player**, or in **online multiworld games for up to 16 players**
-through samus.link. The game runs on the top screen; maps, items, hints and chat are on the touch screen below. No computer
-is needed to make, join or play a game.
+through samus.link. The game runs on the top screen; maps, items, hints and chat are on the touch screen below.
+
+**New to Super Metroid, A Link to the Past, or both?** Many of the app's features are designed to make SMZ3 more
+approachable, such as live maps that show what you can reach, hints, and warnings for rooms you could get stuck in.
 
 ![The two worlds, joined by a ribbon of light](docs/images/title.png)
 
@@ -65,7 +67,12 @@ The Store keeps all of Banana OS's apps and gains BananaSMZ3, with its updates.
    - **Join a game:** type the code from the end of a friend's samus.link address.
 4. Press **Play**. The app builds your game and starts it. The next time, it starts without Wi-Fi too.
 
-In a multiworld, friends scan the QR code on the top screen to join, with BananaSMZ3 or in a browser at samus.link.
+In a multiworld, friends can join in two ways:
+
+- **With BananaSMZ3 on another handheld:** they choose **Join a game** and type in your code. It is under
+  **Share the code**, behind the gear.
+- **In a browser:** they scan the QR code on the top screen with a phone or another device that has a camera, and join at
+  samus.link.
 
 The first time, the maps take a few minutes to draw. You can play meanwhile. New to the app? Tap **Tutorial** on the touch
 screen while the game is at its title screen.
@@ -85,6 +92,8 @@ You can use one pack for both games, or a different one for each. It needs a see
 ## Features
 
 **Play**
+- No computer needed: your handheld builds the game from your own two ROMs
+- Start a game again without Wi-Fi once it has been built
 - Single player, and online multiworld for up to 16 players on samus.link, in the app or in a browser
 - Every samus.link seed option, on the handheld
 - Items sent and received while you play, safe with save states and rewind
@@ -94,6 +103,7 @@ You can use one pack for both games, or a different one for each. It needs a see
 
 **Maps**
 - Live maps of both games that follow you, with dungeons and caves
+- Pinch or use the slider to zoom Zelda's maps
 - What you can reach now, by samus.link's own rules for your seed
 - A route to any Super Metroid item
 - Warps between the games, elevators, save stations, bosses and their prizes
@@ -101,6 +111,7 @@ You can use one pack for both games, or a different one for each. It needs a see
 
 **Help along the way**
 - A tutorial of the touch screen
+- Automatic tracking: items and finds update as you play, with nothing to mark by hand
 - Item trackers for both games, and counts by area
 - Hints that say who should look where next, without saying what is there
 - The full spoiler log, hidden until you ask for it (race seeds stay locked)
@@ -108,7 +119,7 @@ You can use one pack for both games, or a different one for each. It needs a see
 - A red pulse while a boss wakes up and you can only wait
 
 **Emulator**
-- Save states, rewind, fast forward, pause and screenshots, by touch or hotkey
+- Save states, rewind, fast forward, pause and screenshots of both screens, by touch or hotkey
 - Shaders and a pixel-perfect picture
 - Hotkeys you can change
 
@@ -117,6 +128,7 @@ You can use one pack for both games, or a different one for each. It needs a see
 - MSU-1 music packs
 - Colors that change with the game you are in
 - Effects for traveling between worlds and by flute, and banners for items
+- A few easter eggs: keep an eye on the touch screen as you play
 
 The [full guide](docs/GUIDE.md) explains each of these.
 
@@ -132,7 +144,7 @@ F is the function button. Change any of them under **Settings > Hotkeys**.
 | F + L2 | Rewind (hold) | F + X | RetroArch menu |
 | F + R2 | Fast forward | F + Start | Close the game |
 | F + Select | Screenshot | F + Y | FPS counter |
-| F + Down | Next page | | |
+| F + Down | Next tab on the touch screen | | |
 
 Press F first, then the other button. Buttons already held for the game don't count, and only one hotkey works at a time.
 The FPS counter needs **Settings > Top screen messages** on.
@@ -159,6 +171,8 @@ Your games, saves and settings are in the card's `smz3` folder, and stay there i
 - **Banana OS:** JorreFog, jesussaves-ai, marlupatrocinio and [everyone who helps](https://github.com/Bananalinux/BananaLinux)
 - **Emulation:** the BananaSNES, Snes9x, RetroArch and libretro teams
 - **Sprites:** their authors, named in the game's own credits
+
+I (studleylemon) created the title art by hand years ago, and I'm happy to be able to bring it to life in BananaSMZ3.
 
 BananaSMZ3 is not affiliated with any of these fine people. I am a major admirer of their work.
 
