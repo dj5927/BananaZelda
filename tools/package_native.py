@@ -10,7 +10,7 @@ import shutil
 from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 from package_zelda import FILES, ROOT
 
-EXTRA=["smz3/native_prepare.py","README_NATIVE_KR.md","native-wide/headless_extract.py","native-wide/README.md","native-wide/include/libretro.h","native-wide/build_native.py",
+EXTRA=["smz3/native_prepare.py","README.md","README_NATIVE_KR.md","native-wide/headless_extract.py","native-wide/README.md","native-wide/include/libretro.h","native-wide/build_native.py",
        "native-wide/native_core.c","native-wide/jpkr_render.inc","native-wide/jpkr_hud.inc","native-wide/native_state.inc","native-wide/native_items.inc","native-wide/prepare_jpkr_assets.py"]
 EXTRACTOR_FILES=[
     "LICENSE.txt","PROVENANCE.md","compile_music.py","compile_resources.py",
@@ -35,7 +35,7 @@ def main():
     engine=a.upstream/"app/jni/src"
     prefix="bananazelda-native/"
     files=[(ROOT/"BananaZeldaNative.sh","BananaZeldaNative.sh")]
-    files.extend((ROOT/name,prefix+name) for name in FILES+EXTRA)
+    files.extend((ROOT/name,prefix+name) for name in FILES+EXTRA if name not in ("README_KR.md","launch.sh"))
     files.extend([(a.core,prefix+"cores/bananazelda_native_libretro.so"),
                   (engine/"LICENSE.txt",prefix+"native-wide/LICENSE-upstream.txt"),
                   (engine/"third_party/opus-1.3.1-stripped/COPYING",prefix+"native-wide/LICENSE-opus.txt")])

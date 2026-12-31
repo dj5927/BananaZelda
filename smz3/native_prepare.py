@@ -87,7 +87,7 @@ def convert(usa, jp, directory):
                         "--output", str(out)], check=True)
         if not verified_profile(out):
             raise zelda_rom.RomError("Generated data does not match the verified Test8 profile; not launching")
-        with out.open("rb") as f:
+        with out.open("r+b") as f:
             os.fsync(f.fileno())
         destination = directory/"zelda3_jpkr.dat"
         os.replace(out, destination)
