@@ -282,10 +282,6 @@ class Companion:
                 traceback.print_exc()
 
     def action(self, key, pressed=True):
-        if self.native_core and key in ("save", "load", "slot_up", "slot_down"):
-            if pressed:
-                self.toast("Native: in-game save only (SRAM)")
-            return
         if key == "rewind":
             if pressed:
                 self.toast("되감기는 시험판에서 비활성화되어 있습니다")

@@ -31,7 +31,7 @@ def main():
     rtl=(src/"zelda_rtl.c").read_text(encoding="utf8")
     if rtl.count("void ZeldaWriteSram() {")!=2:raise SystemExit("unexpected engine write paths")
     rtl=rtl.replace("void ZeldaWriteSram() {","void ZeldaWriteSram() { return; // SRAM owned by frontend")
-    rtl_path=a.out/"zelda_rtl_native.c";rtl_path.write_text(rtl,encoding="utf8")
+    rtl_path=a.out/"zelda_rtl_native.c";rtl_path.write_text(rtl+"\n"+(ROOT/"native_state.inc").read_text(encoding="utf8"),encoding="utf8")
     files=[f for f in sorted(src.glob("*.c")) if f.name not in
            {"main.c","opengl.c","glsl_shader.c","second_screen.c","zelda_rtl.c","dump_state.c","messaging.c"}]
     messaging=(src/"messaging.c").read_text(encoding="utf8")

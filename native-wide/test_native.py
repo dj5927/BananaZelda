@@ -97,6 +97,19 @@ def main():
             if after["pos"] and after["pos"]!=before["pos"]:break
         print("gameplay",before["pos"],"->",after["pos"],"frames",frames,flush=True)
         assert after["playing"] and before["pos"]!=after["pos"]
+        if os.getenv("NATIVE_TEST_STATE"):
+            lib.retro_serialize_size.restype=C.c_size_t
+            lib.retro_serialize.argtypes=[C.c_void_p,C.c_size_t];lib.retro_serialize.restype=C.c_bool
+            lib.retro_unserialize.argtypes=[C.c_void_p,C.c_size_t];lib.retro_unserialize.restype=C.c_bool
+            n=lib.retro_serialize_size();assert 0<n<1024*1024
+            state=C.create_string_buffer(n);assert lib.retro_serialize(state,n)
+            original=snap()["pos"];step(90,[5]);moved=snap()["pos"];assert original!=moved
+            corrupt=C.create_string_buffer(state.raw);corrupt[n-1]=bytes([corrupt.raw[n-1]^1])
+            assert not lib.retro_unserialize(corrupt,n) and snap()["pos"]==moved
+            assert lib.retro_unserialize(state,n) and snap()["pos"]==original
+            step(90,[5]);assert snap()["pos"]==moved
+            assert lib.retro_unserialize(state,n) and snap()["pos"]==original
+            print("PASS native state roundtrip, corruption rejection, deterministic movement",n,flush=True)
         capture("gameplay")
         if os.getenv("NATIVE_CAPTURE_DIR"):
             pulse(3,90);capture("inventory");pulse(3,90)

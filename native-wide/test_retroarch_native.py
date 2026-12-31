@@ -24,11 +24,12 @@ def main():
             "stdin_cmd_enable":"true","network_cmd_enable":"false","cheevos_enable":"false",
             "config_save_on_exit":"false","savestate_auto_save":"false","savestate_auto_load":"false",
             "savefile_directory":tmp,"savestate_directory":tmp,"system_directory":tmp,
+            "savestate_file_compression":"false","sort_savestates_enable":"false","sort_savestates_by_content_enable":"false",
             "screenshot_directory":tmp,"core_options_path":str(p/"options.cfg"),
             "fastforward_ratio":"1.0","video_shader_enable":"false"
         }.items())+"\n")
         env=dict(os.environ,HOME=tmp,XDG_CONFIG_HOME=tmp,XDG_RUNTIME_DIR=tmp)
-        proc=subprocess.Popen(["qemu-aarch64","-L",root,ra,"--config",str(cfg),"-L",core,data],
+        proc=subprocess.Popen(["qemu-aarch64","-L",root,"-E","LD_LIBRARY_PATH=/lib:/usr/lib",ra,"--config",str(cfg),"-L",core,data],
                               cwd=tmp,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT,text=True,bufsize=1)
         lines=queue.Queue()
@@ -57,6 +58,19 @@ def main():
             print("RA read:",result,"process:",proc.poll(),flush=True)
             if not result or "-1" in result:raise RuntimeError("RetroArch native WRAM read not verified")
             print("PASS real RetroArch command/memory bridge",flush=True)
+            if os.getenv("NATIVE_TEST_STATE"):
+                proc.stdin.write("SAVE_STATE\n");proc.stdin.flush()
+                deadline=time.monotonic()+8
+                state=None
+                while time.monotonic()<deadline:
+                    state=next((x for x in p.rglob("*.state") if x.stat().st_size>270000),None)
+                    if state:break
+                    time.sleep(.2)
+                if not state or b"BZJPKR01" not in state.read_bytes():raise RuntimeError("native RA state not generated")
+                proc.stdin.write("LOAD_STATE\n");proc.stdin.flush();time.sleep(1)
+                after=request("READ_CORE_MEMORY 7e0010 2","READ_CORE_MEMORY 7e0010 ")
+                if not after or "-1" in after:raise RuntimeError("state load bridge failed")
+                print("PASS RA SAVE_STATE / LOAD_STATE file",state.stat().st_size,after,flush=True)
         finally:
             if proc.poll() is None:
                 try:proc.stdin.write("QUIT\n");proc.stdin.flush();proc.wait(timeout=4)

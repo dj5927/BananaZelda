@@ -30,6 +30,11 @@ static retro_input_state_t input_state;
 static bool loaded, used;
 bool g_ss_hide_hud = false;
 static uint8 *asset_buf;
+static size_t state_payload;
+static uint64 profile_hash;
+extern size_t NativeStatePayloadSize(void);
+extern bool NativeStateSave(void *,size_t);
+extern bool NativeStateLoad(const void *,size_t);
 static unsigned width = 398, height = 224, render_flags, extra = 71;
 static float aspect = 16.0f / 9.0f;
 static uint32 pixels[(256 + 2 * kPpuExtraLeftRight) * 240];
@@ -77,6 +82,8 @@ static bool load_assets(const struct retro_game_info *g) {
         if(off>size || n>size-off) goto bad;
         g_asset_ptrs[i]=asset_buf+off; g_asset_sizes[i]=(uint32)n; off+=n;
     }
+    profile_hash=14695981039346656037ULL;
+    for(size_t i=0;i<size;i++)profile_hash=(profile_hash^asset_buf[i])*1099511628211ULL;
     return true;
 bad:
     free(asset_buf);asset_buf=NULL;
@@ -161,6 +168,7 @@ bool retro_load_game(const struct retro_game_info *g) {
     ZeldaSetLanguage(lang);
     expose_maps();
     loaded=used=true;
+    state_payload=(lang && !strcmp(lang,"jpkr"))?NativeStatePayloadSize():0;
     fprintf(stderr,"BananaZelda Native: %ux%u; language %s\n",width,height,lang?lang:"en");
     return true;
 }
@@ -199,8 +207,25 @@ size_t retro_get_memory_size(unsigned id){
 }
 void retro_cheat_reset(void){}
 void retro_cheat_set(unsigned i,bool e,const char *s){(void)i;(void)e;(void)s;}
-// Cross-engine state slots cannot be loaded into this experimental frontend.
-// SRAM is exposed to RetroArch, but native savestates are deliberately disabled until validated.
-size_t retro_serialize_size(void){return 0;}
-bool retro_serialize(void *data,size_t size){(void)data;(void)size;return false;}
-bool retro_unserialize(const void *data,size_t size){(void)data;(void)size;return false;}
+// Native JP-KR states have their own version, profile and view binding.
+#define STATE_HEADER 32u
+static void wr32(uint8 *p,uint32 v){for(unsigned i=0;i<4;i++)p[i]=(uint8)(v>>(i*8));}
+static uint32 crc32(const uint8 *p,size_t n){uint32 c=0xffffffff;while(n--){c^=*p++;for(unsigned j=0;j<8;j++)c=(c>>1)^((0u-(c&1))&0xedb88320u);}return ~c;}
+size_t retro_serialize_size(void){return loaded&&state_payload?STATE_HEADER+state_payload:0;}
+bool retro_serialize(void *data,size_t size){
+    if(!data||!state_payload||size!=retro_serialize_size())return false;
+    uint8 *p=data;
+    if(!NativeStateSave(p+STATE_HEADER,state_payload))return false;
+    memcpy(p,"BZJPKR01",8);wr32(p+8,(uint32)profile_hash);wr32(p+12,(uint32)(profile_hash>>32));
+    wr32(p+16,(uint32)state_payload);wr32(p+20,width);wr32(p+24,height);wr32(p+28,crc32(p+STATE_HEADER,state_payload));
+    return true;
+}
+bool retro_unserialize(const void *data,size_t size){
+    if(!data||!state_payload||size!=retro_serialize_size())return false;
+    const uint8 *p=data;
+    if(memcmp(p,"BZJPKR01",8)||u32le(p+8)!=(uint32)profile_hash||u32le(p+12)!=(uint32)(profile_hash>>32)||
+       u32le(p+16)!=state_payload||u32le(p+20)!=width||u32le(p+24)!=height||u32le(p+28)!=crc32(p+STATE_HEADER,state_payload))return false;
+    bool ok=NativeStateLoad(p+STATE_HEADER,state_payload);
+    if(ok){g_zenv.ppu->extraLeftRight=extra;ZeldaSetWidescreenEdgeMode(extra?1:0);}
+    return ok;
+}

@@ -110,6 +110,7 @@ class MockEmu:
         self.commands=[]
     def start(self,path,folder,opts,fd):
         self.commands.append(("start",path,fd))
+        self.opts=opts
         self.running=True
     def read_all(self,parts):
         return fake_parts()
@@ -149,6 +150,22 @@ class CompanionTests(unittest.TestCase):
         self.c.input(("key",311,False))
         self.c.input(("key",316,False))
         self.assertIn("save",self.emu.commands)
+    def test_native_geometry_and_controls(self):
+        from types import SimpleNamespace
+        for w,h,view in ((640,480,"4:3"),(1080,1920,"16:9")):
+            self.backend.display=SimpleNamespace(panels=[SimpleNamespace(w=w,h=h)])
+            self.c.native_assets=Path(self.temp.name)/"jpkr.dat"
+            self.c.native_core=Path(self.temp.name)/"native.so"
+            self.c.start()
+            self.assertEqual(self.emu.opts["native_view"],view)
+            self.assertEqual(self.emu.opts["native_core"],str(self.c.native_core))
+            self.assertEqual(self.emu.commands[-1][1],str(self.c.native_assets))
+            self.c.action("save")
+            self.assertIn("save",self.emu.commands)
+            self.c.stop_reading.set()
+            self.emu.stop()
+            self.c.thread.join(timeout=1)
+            self.c.stop_reading.clear()
     def test_two_press_load(self):
         self.c.safe("load")
         self.assertNotIn("load",self.emu.commands)

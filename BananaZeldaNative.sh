@@ -5,6 +5,7 @@ export ZELDA_DATA="${ZELDA_DATA:-/data/zelda-companion-native}"
 mkdir -p "$ZELDA_DATA" || exit 1
 LOG="$ZELDA_DATA/companion.log"
 [ ! -f "$LOG" ] || mv -f "$LOG" "$LOG.old"
+echo "BananaZelda Native JP-KR Test 2" > "$LOG"
 if [ ! -f content/zelda.sfc ] || [ ! -f content/zelda3_jpkr.dat ] || [ ! -f cores/bananazelda_native_libretro.so ]; then
     echo "Missing local JP-KR ROM, native assets, or native core." > "$LOG"
     exit 1

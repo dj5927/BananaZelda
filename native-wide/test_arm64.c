@@ -59,6 +59,9 @@ typedef void (*setinput_t)(retro_input_state_t);
 typedef bool (*load_t)(const struct retro_game_info*);
 typedef void *(*mem_t)(unsigned);
 typedef size_t (*size_tfn)(unsigned);
+typedef size_t (*serialize_size_t)(void);
+typedef bool (*serialize_t)(void*,size_t);
+typedef bool (*unserialize_t)(const void*,size_t);
 int main(int argc,char **argv){
   if(argc!=3)return 2;
   void *lib=dlopen(argv[1],RTLD_NOW);
@@ -69,6 +72,7 @@ int main(int argc,char **argv){
   LOAD(retro_init,vvoid) LOAD(retro_deinit,vvoid) LOAD(retro_unload_game,vvoid)
   LOAD(retro_load_game,load_t) LOAD(retro_get_memory_data,mem_t) LOAD(retro_get_memory_size,size_tfn)
   LOAD(retro_run,vvoid)
+  LOAD(retro_serialize_size,serialize_size_t) LOAD(retro_serialize,serialize_t) LOAD(retro_unserialize,unserialize_t)
   run=retro_run;
   retro_set_environment(env);retro_set_video_refresh(video);
   retro_set_audio_sample(audio);retro_set_audio_sample_batch(batch);
@@ -89,6 +93,20 @@ int main(int argc,char **argv){
   step(90,1u<<4);
   unsigned ax=word(ram,0x22),ay=word(ram,0x20);
   if(bx==ax&&by==ay)return 7;
+  size_t statesize=retro_serialize_size();
+  if(statesize){
+    uint8_t *state=malloc(statesize);
+    if(!state || !retro_serialize(state,statesize))return 9;
+    step(90,1u<<5);unsigned cx=word(ram,0x22),cy=word(ram,0x20);
+    if(cx==ax&&cy==ay)return 10;
+    state[statesize-1]^=1;
+    if(retro_unserialize(state,statesize)||word(ram,0x22)!=cx||word(ram,0x20)!=cy)return 11;
+    state[statesize-1]^=1;
+    if(!retro_unserialize(state,statesize)||word(ram,0x22)!=ax||word(ram,0x20)!=ay)return 12;
+    step(90,1u<<5);
+    if(word(ram,0x22)!=cx||word(ram,0x20)!=cy||!retro_unserialize(state,statesize))return 13;
+    free(state);printf("PASS state restore %zu bytes\n",statesize);
+  }
   step(19,1u<<7);step(180,1u<<5);
   unsigned module=ram[0x10];
   size_t nz=0;uint8_t *sram=retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
