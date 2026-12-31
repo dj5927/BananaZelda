@@ -22,6 +22,7 @@ class NativeLaunchTests(unittest.TestCase):
             cfg=(Path(folder)/'companion.cfg').read_text()
             child=proc.call_args.kwargs['env']
             self.assertIn(f'savefile_directory = "{saves}"',cfg)
+            self.assertIn('input_player1_analog_dpad_mode = "1"',cfg)
             self.assertEqual(proc.call_args.kwargs['pass_fds'],(23,))
             if duo:
                 for key,value in {'video_rotation':'1','video_context_driver':'kms','video_fullscreen_x':'1080',

@@ -33,3 +33,8 @@ See original upstream source and licenses: [KR1](https://github.com/drillerboys-
 The native code retains USA layouts in title/file selection/copy/erase/name entry. Those specific modules now read a separate, locally extracted matching graphics bank from the user's USA ROM; every JP-KR graphics sheet remains in the first bank. The title and save-file menus are temporarily English rather than broken. JP-KR dialogue, Link assets and gameplay graphics remain from the Passion Pay ROM. This is not a complete JP-native UI port.
 
 Duo Lite direct leased RetroArch now uses the stock firmware's GLES/KMS 1080x1920 rotation=1 and its separate Ozone/OSD portrait environment. The RG DS path is unchanged. Test 4 shares the known Test 3 profile's battery SRAM directory, but its save states use a separate full asset hash. In-game save remains the safest transfer method.
+
+### Test 5: title merge and analog input
+The fast scanline PPU loses most logo pixels at the intro fade/sword merge even with the USA-compatible UI bank and in 4:3. Use the engine's per-pixel reference renderer only in intro phases 5 and 6. Extend the matching solid backdrop into the wide margins without stretching the title. The normal gameplay renderer is unchanged. Local QA checks all 900 intro frames in each of the three view modes: other intro phases remain byte-identical, and the affected logo area stays visible throughout the previously broken interval.
+
+The native launcher applies the firmware's left-stick-as-D-pad setting by default, and the native core independently supports raw left analog callbacks. Physical D-pad wins per axis; 40% deadzone; right analog unused. Test 5 uses the exact Test 4 data profile and the same save/state directories and serialization format.

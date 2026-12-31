@@ -199,7 +199,7 @@ class Emulator:
                 f.write('bananazelda_native_view = "%s"\n' % options.get("native_view", "16:9"))
             cfg.update(savestate_auto_save="false", savestate_auto_load="false", rewind_enable="false",
                        video_scale_integer="false", aspect_ratio_index="22", video_shader_enable="false",
-                       core_options_path=opt_path)
+                       core_options_path=opt_path, input_player1_analog_dpad_mode="1")
         if options.get("integer") and options.get("border"):        # (its file, and the panel's size)
             cfg.update(border.settings(*options["border"]))
         # the hotkeys are the companion's: one bound in RetroArch's own settings too would work twice

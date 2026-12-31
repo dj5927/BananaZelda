@@ -190,9 +190,49 @@ void retro_run(void) {
     if(!loaded)return;
     if(input_poll)input_poll();
     unsigned mask=0;
-    if(input_state)for(unsigned b=0;b<12;b++)if(input_state(0,RETRO_DEVICE_JOYPAD,0,b))mask|=1u<<b;
+    if(input_state) {
+        for(unsigned b=0;b<12;b++) if(input_state(0,RETRO_DEVICE_JOYPAD,0,b)) mask|=1u<<b;
+        // The original SNES uses a digital D-pad. Read the left stick as
+        // digital directions as well, even when the frontend does not map it.
+        // Physical D-pad takes precedence on each axis; neutral stick drift
+        // below 0.40 of full scale never generates a direction.
+        const unsigned horizontal=(1u<<RETRO_DEVICE_ID_JOYPAD_LEFT)|(1u<<RETRO_DEVICE_ID_JOYPAD_RIGHT);
+        const unsigned vertical=(1u<<RETRO_DEVICE_ID_JOYPAD_UP)|(1u<<RETRO_DEVICE_ID_JOYPAD_DOWN);
+        int x=input_state(0,RETRO_DEVICE_ANALOG,RETRO_DEVICE_INDEX_ANALOG_LEFT,RETRO_DEVICE_ID_ANALOG_X);
+        int y=input_state(0,RETRO_DEVICE_ANALOG,RETRO_DEVICE_INDEX_ANALOG_LEFT,RETRO_DEVICE_ID_ANALOG_Y);
+        if(!(mask&horizontal)) {
+            if(x < -13107) mask|=1u<<RETRO_DEVICE_ID_JOYPAD_LEFT;
+            else if(x > 13107) mask|=1u<<RETRO_DEVICE_ID_JOYPAD_RIGHT;
+        }
+        if(!(mask&vertical)) {
+            if(y < -13107) mask|=1u<<RETRO_DEVICE_ID_JOYPAD_UP;
+            else if(y > 13107) mask|=1u<<RETRO_DEVICE_ID_JOYPAD_DOWN;
+        }
+    }
     ZeldaRunFrame((int)mask);
-    ZeldaDrawPpuFrame((uint8*)pixels,width*4,render_flags);
+    unsigned flags=render_flags;
+    // Intro fade/sword merge switches main/subscreen composition midway.
+    // The fast whole-line PPU loses most logo pixels at that switch even
+    // at 4:3. Its per-pixel reference path renders those same registers
+    // correctly. Scope the fallback to the two intro phases; no gameplay
+    // or regular title/menu frame uses the slower renderer.
+    bool title_merge=main_module_index==0 && (submodule_index==5 || submodule_index==6);
+    if(title_merge) flags&=~kPpuRenderFlags_NewRenderer;
+    ZeldaDrawPpuFrame((uint8*)pixels,width*4,flags);
+    if(title_merge && extra) {
+        // The reference renderer draws only native 256px. These two intro
+        // phases have a solid backdrop/flash; extend the *matching* border
+        // color into the existing margins without stretching the logo.
+        for(unsigned y=0;y<height;y++) {
+            uint32 *row=pixels+y*width;
+            uint32 color=row[extra];
+            if(color!=row[extra+255]) continue;
+            for(unsigned x=0;x<extra;x++) {
+                row[x]=color;
+                row[extra+256+x]=color;
+            }
+        }
+    }
     if(video_cb)video_cb(pixels,width,height,width*4);
     ZeldaRenderAudio(samples,735,2);
     if(batch_cb)batch_cb(samples,735);

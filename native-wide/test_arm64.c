@@ -24,10 +24,19 @@ static bool env(unsigned cmd, void *data) {
   }
   return cmd==RETRO_ENVIRONMENT_SET_PIXEL_FORMAT||cmd==RETRO_ENVIRONMENT_SET_VARIABLES;
 }
+static unsigned title_min_coverage=~0u;
 static void video(const void *data,unsigned width,unsigned height,size_t stride) {
   if(!data)return;
   frames++; w=width;h=height;pitch=stride;
   if(w==398 && h==224) {
+    if(frames>=632 && frames<=664) {
+      unsigned coverage=0;
+      for(unsigned y=50;y<152;y++) {
+        const uint32_t *p=(const uint32_t*)((const uint8_t*)data+y*stride);
+        for(unsigned x=71+32;x<71+224;x++)coverage+=(p[x]&0xffffff)!=0;
+      }
+      if(coverage<title_min_coverage)title_min_coverage=coverage;
+    }
     unsigned en=0,cn=0;
     for(unsigned y=40;y<h;y+=4) {
       const uint32_t *p=(const uint32_t *)((const uint8_t*)data+y*stride);
@@ -43,7 +52,13 @@ static void video(const void *data,unsigned width,unsigned height,size_t stride)
 static void audio(int16_t l,int16_t r){(void)l;(void)r;audioframes++;}
 static size_t batch(const int16_t *p,size_t n){(void)p;audioframes+=n;return n;}
 static void poll(void){}
-static int16_t input(unsigned p,unsigned d,unsigned i,unsigned k){(void)d;(void)i;return p==0&&k<12&&((buttons>>k)&1);}
+static int16_t analog_x,analog_y;
+static int16_t input(unsigned p,unsigned d,unsigned i,unsigned k){
+  if(p!=0)return 0;
+  if(d==RETRO_DEVICE_ANALOG && i==RETRO_DEVICE_INDEX_ANALOG_LEFT)
+    return k==RETRO_DEVICE_ID_ANALOG_X?analog_x:k==RETRO_DEVICE_ID_ANALOG_Y?analog_y:0;
+  return d==RETRO_DEVICE_JOYPAD&&k<12&&((buttons>>k)&1);
+}
 static void (*run)(void);
 static void step(unsigned n,uint16_t mask){buttons=mask;for(unsigned i=0;i<n;i++)run();buttons=0;}
 static void pulse(unsigned k){step(2,1u<<k);step(90,0);}
@@ -84,6 +99,8 @@ int main(int argc,char **argv){
      retro_get_memory_size(RETRO_MEMORY_SAVE_RAM)!=0x2000||!wrammap)return 5;
   step(720,0);
   if(w!=398||h!=224||pitch!=1592||audioframes!=frames*735)return 6;
+  if(title_min_coverage<=6000 || title_min_coverage==~0u)return 17;
+  printf("PASS ARM64 title merge minimum visible pixels %u\n",title_min_coverage);
   unsigned keys[]={3,3,3,8,8,8,8,8,8,3,3,3};
   for(unsigned i=0;i<12;i++){pulse(keys[i]);if(ram[0x10]==7||ram[0x10]==9||ram[0x10]==14)break;}
   step(900,0);
@@ -105,6 +122,14 @@ int main(int argc,char **argv){
     if(!retro_unserialize(state,statesize)||word(ram,0x22)!=ax||word(ram,0x20)!=ay)return 12;
     step(90,1u<<5);
     if(word(ram,0x22)!=cx||word(ram,0x20)!=cy||!retro_unserialize(state,statesize))return 13;
+    analog_y=28000;step(90,0);analog_y=0;
+    if(word(ram,0x22)!=cx||word(ram,0x20)!=cy||!retro_unserialize(state,statesize))return 14;
+    // Below threshold must be equivalent to an idle stick.
+    step(90,0);unsigned nx=word(ram,0x22),ny=word(ram,0x20);
+    if(!retro_unserialize(state,statesize))return 15;
+    analog_x=8000;analog_y=-8000;step(90,0);analog_x=analog_y=0;
+    if(word(ram,0x22)!=nx||word(ram,0x20)!=ny||!retro_unserialize(state,statesize))return 16;
+    printf("PASS ARM64 raw left-stick and deadzone\n");
     free(state);printf("PASS state restore %zu bytes\n",statesize);
   }
   step(19,1u<<7);step(180,1u<<5);

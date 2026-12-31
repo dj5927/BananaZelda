@@ -29,6 +29,7 @@ def main():
     lib=C.CDLL(str(Path(sys.argv[1]).resolve()))
     view=sys.argv[3].encode() if len(sys.argv)>3 else b"16:9"
     buttons=set()
+    analog=[0,0]; right_analog=[0,0]
     frames=0; dim=None; last=None; audio_frames=0; maps=[]
     callbacks=[]
     def bind(name,typ,fn):
@@ -52,7 +53,11 @@ def main():
     bind("retro_set_environment",ENV,env);bind("retro_set_video_refresh",VIDEO,video)
     bind("retro_set_audio_sample",AUDIO,lambda l,r:None)
     bind("retro_set_audio_sample_batch",BATCH,audio);bind("retro_set_input_poll",POLL,lambda:None)
-    bind("retro_set_input_state",INPUT,lambda p,d,i,k:int(p==0 and k in buttons))
+    def input_state(p,d,i,k):
+        if p!=0:return 0
+        if d==5 and k in (0,1):return (analog if i==0 else right_analog)[k]
+        return int(d==1 and k in buttons)
+    bind("retro_set_input_state",INPUT,input_state)
     lib.retro_load_game.argtypes=[C.POINTER(Info)];lib.retro_load_game.restype=C.c_bool
     lib.retro_get_memory_data.argtypes=[C.c_uint];lib.retro_get_memory_data.restype=C.c_void_p
     lib.retro_get_memory_size.argtypes=[C.c_uint];lib.retro_get_memory_size.restype=C.c_size_t
@@ -110,6 +115,25 @@ def main():
             step(90,[5]);assert snap()["pos"]==moved
             assert lib.retro_unserialize(state,n) and snap()["pos"]==original
             print("PASS native state roundtrip, corruption rejection, deterministic movement",n,flush=True)
+            # Compare raw libretro analog callbacks with exact D-pad movement
+            # from the same restored native state, without frontend mapping.
+            def directions(keys=(),left=(0,0),right=(0,0)):
+                assert lib.retro_unserialize(state,n)
+                analog[:]=left;right_analog[:]=right
+                step(90,keys)
+                analog[:]=right_analog[:]=[0,0]
+                return snap()["pos"]
+            moved_count=0
+            for key,axis in ((4,(0,-28000)),(5,(0,28000)),(6,(-28000,0)),(7,(28000,0))):
+                digital=directions((key,));raw=directions(left=axis)
+                assert raw==digital,(key,digital,raw)
+                if raw!=original:moved_count+=1
+            assert moved_count>0
+            neutral=directions();assert directions(left=(8000,-8000))==neutral
+            assert directions(right=(28000,-28000))==neutral
+            assert directions((7,),left=(-28000,0))==directions((7,))
+            assert lib.retro_unserialize(state,n)
+            print("PASS raw left-stick movement, deadzone, D-pad priority, right stick ignored",moved_count,flush=True)
         capture("gameplay")
         if os.getenv("NATIVE_CAPTURE_DIR"):
             pulse(3,90);capture("inventory");pulse(3,90)
