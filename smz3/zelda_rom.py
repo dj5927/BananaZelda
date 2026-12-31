@@ -1,6 +1,7 @@
 """Standalone Zelda ROM identification; never patch or send the cartridge."""
 import hashlib
 import os
+import struct
 from pathlib import Path
 import tempfile
 import zipfile
@@ -103,3 +104,40 @@ def materialize(match, data_root):
             if os.path.exists(temp):
                 os.unlink(temp)
     return path, folder
+
+
+def native_identity(path):
+    """Accept only the locally generated JP-KR profile; reject USA-KR and malformed metadata."""
+    path = Path(path)
+    if not 748 <= path.stat().st_size <= 64*1024*1024:
+        raise RomError("Invalid native asset size")
+    b = path.read_bytes()
+    def packed(raw):
+        if len(raw) < 2:
+            raise ValueError("short array")
+        trailer = struct.unpack_from("<H", raw, len(raw)-2)[0]
+        n, w = trailer % 8192 + 1, 4 if trailer >= 8192 else 2
+        base = (n-1)*w
+        if base > len(raw)-2:
+            raise ValueError("array header")
+        off = [0] + list(struct.unpack_from("<"+str(n-1)+("I" if w==4 else "H"), raw)) + [len(raw)-2-base]
+        if off != sorted(off):
+            raise ValueError("array offsets")
+        return [raw[base+x:base+y] for x,y in zip(off,off[1:])]
+    try:
+        if b[:16] != b"Zelda3_v0     \n\0" or struct.unpack_from("<I", b, 80)[0] != 165:
+            raise ValueError("asset signature")
+        off=748+struct.unpack_from("<I",b,84)[0]
+        sizes=struct.unpack_from("<165I",b,88)
+        lang=None
+        for i,n in enumerate(sizes):
+            off=(off+3)&~3
+            if off+n>len(b):raise ValueError("asset bounds")
+            if i==96:lang=b[off:off+n]
+            off+=n
+        entries=[packed(part) for part in packed(lang)]
+        if len(entries)!=2 or entries[1]!=[b"jpkr",b"\x01\x01\x0a"]:
+            raise ValueError("not JP-KR profile")
+    except (ValueError,struct.error,TypeError) as e:
+        raise RomError("Native mode requires a valid Passion Pay JP-KR asset pack") from e
+    return hashlib.sha256(b).hexdigest()

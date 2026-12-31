@@ -1,0 +1,30 @@
+# BananaZelda Native JP-KR (experimental)
+
+This branch combines the BananaSMZ3 lower-screen companion with the portable native Zelda3 widescreen engine from drillerboys-beep/zelda-alttp-3ds v3.2-KR1 (commit 8241b3b608b538163c8814ea778bf17d35998109). No 3DS executable, 3DS emulator, or emulated SNES main CPU is used. The native engine retains its software PPU and audio implementation. The existing cartridge/Snes9x release is unchanged.
+
+## Required personal files
+
+- Clean USA ROM (SHA-1 6d4f10a8b10e10dbe624cb23cf03b88bb8252973) for the existing native engine's common resource format.
+- The exact user's Japanese-based Passion Pay Korean ROM, SHA-256 f29a5817980c56d64b217ad8b010b25b45093d215a8e82b68e12578a001aa311 (2 MiB, optional copier header accepted).
+
+The JP-KR converter extracts 395 original JP-KR dialogue messages, all 1024 compressed font records, 223 graphics sheets, and the Link tiles and palettes from that JP-KR cartridge. The US-native message indices include two extra cursor slots; these are derived from the original JP cursor messages. The separate USA-KR converter is an engineering control, not used in the JP-KR package or launcher. The native engine's remaining common resource tables and executable code are USA-based; JP regional game behavior and miscellaneous UI/credits require further validation. Do not call this an exact JP ROM emulator.
+
+## Build
+
+1. Obtain the pinned upstream source checkout; no bundled ROM, asset pack, music, or BPS download is required.
+2. Run the upstream snesrev/zelda3 asset extractor against **your own** clean USA cartridge: `python assets/restool.py -r PATH/usa.sfc -e`. The output is zelda3_assets.dat.
+3. Generate the personal JP-KR profile: `python native-wide/prepare_jpkr_assets.py --base PATH/zelda3_assets.dat --jp-rom PATH/jp-kr.sfc --output PATH/zelda3_jpkr.dat`.
+4. Build the libretro core with `native-wide/build_native.py --upstream PATH/kr1 --out PATH/build --cc TARGET_GCC --sdl-include TARGET_SDL_INCLUDE --sdl-lib TARGET_SDL_LIB`. Windows adds `--windows`; ARM64 uses the firmware toolchain and SDL2. The build uses a generated source copy, never modifies the pinned source, and leaves original ROMs and SRAM unchanged.
+
+For the experimental PortMaster-style launcher, place BananaZeldaNative.sh alongside a bananazelda-native folder containing the companion code. Put the local user-owned JP-KR cartridge at content/zelda.sfc, the locally generated asset pack at content/zelda3_jpkr.dat, and the ARM64 core at cores/bananazelda_native_libretro.so. The launcher verifies the original ROM and JP-KR profile and uses an isolated native save folder. It starts the game directly. Automatic 4:3/16:9 selection uses panel geometry; ZELDA_NATIVE_VIEW may explicitly request 4:3, 5:3, or 16:9.
+
+## Verification and limitations
+
+- Windows: actual JP-KR native boots, Korean dialogue, Link movement, native 398x224 widescreen exterior, 256x224 mode, and 128 KiB WRAM/8 KiB SRAM.
+- ARM64: cross-built against BananaOS Duo Lite's Buildroot toolchain; real ELF core under QEMU with firmware target libraries: 6093 frames, outdoor scene, non-black additional side content, movement, audio callback and SRAM data.
+- Actual firmware RetroArch headless process under QEMU recognized the native core and returned WRAM via the same READ_CORE_MEMORY command used by the lower companion.
+- Original JP-KR map extraction remains local; original non-native app tests pass.
+- No physical RGDS/Duo LCD, touch, controller, sustained FPS, audio hardware or firmware-specific display-rotation verification yet. Native immediate save/load and rewind are disabled until state handling is verified; normal in-game SRAM is separate from the existing emulated cartridge.
+- Do not upload user ROMs, generated data, game screenshots, or saves to GitHub.
+
+See original upstream source and licenses: [KR1](https://github.com/drillerboys-beep/zelda-alttp-3ds), [Zelda3](https://github.com/snesrev/zelda3), [libretro API header](https://github.com/libretro/RetroArch), and JP message-format reference [jpdasm](https://github.com/spannerisms/jpdasm). The JP converter and rendering glue were written for this project, using only the user's local patched cartridge for translation and graphics.

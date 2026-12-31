@@ -1,0 +1,206 @@
+/* Native Zelda3 libretro frontend for BananaZelda. No SNES or 3DS CPU
+ * emulation is attached. Engine: snesrev/zelda3 and drillerboys-beep v3.2-KR1.
+ * This glue is MIT; upstream engine and libretro header retain their notices. */
+#include "libretro.h"
+#include <SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "types.h"
+#include "config.h"
+#include "util.h"
+#include "assets.h"
+#include "features.h"
+#include "zelda_rtl.h"
+#include "audio.h"
+#include "spc_player.h"
+#include "snes/ppu.h"
+#include "snes/dma.h"
+#include "snes/dsp.h"
+
+const uint8 *g_asset_ptrs[kNumberOfAssets];
+uint32 g_asset_sizes[kNumberOfAssets];
+
+static retro_environment_t env_cb;
+static retro_video_refresh_t video_cb;
+static retro_audio_sample_t audio_cb;
+static retro_audio_sample_batch_t batch_cb;
+static retro_input_poll_t input_poll;
+static retro_input_state_t input_state;
+static bool loaded, used;
+bool g_ss_hide_hud = false;
+static uint8 *asset_buf;
+static unsigned width = 398, height = 224, render_flags, extra = 71;
+static float aspect = 16.0f / 9.0f;
+static uint32 pixels[(256 + 2 * kPpuExtraLeftRight) * 240];
+static int16 samples[735 * 2];
+static struct retro_memory_descriptor maps[2];
+
+MemBlk FindInAssetArray(int a, int idx) {
+    if (a < 0 || a >= kNumberOfAssets) return (MemBlk){0, 0};
+    return FindIndexInMemblk((MemBlk){g_asset_ptrs[a], g_asset_sizes[a]}, idx);
+}
+void NORETURN Die(const char *s) { fprintf(stderr, "Zelda native: %s\n", s); abort(); }
+// The native frontend calls audio and game logic serially on one thread.
+void ZeldaApuLock(void) {}
+void ZeldaApuUnlock(void) {}
+
+static uint32 u32le(const uint8 *p) {
+    return (uint32)p[0] | (uint32)p[1]<<8 | (uint32)p[2]<<16 | (uint32)p[3]<<24;
+}
+static bool load_assets(const struct retro_game_info *g) {
+    const uint8 sig[] = { kAssets_Sig };
+    const size_t header=88 + kNumberOfAssets * 4;
+    size_t size = g->size;
+    if (g->data && size && size <= 64u*1024u*1024u) {
+        asset_buf = malloc(size);
+        if (asset_buf) memcpy(asset_buf,g->data,size);
+    } else if (g->path) {
+        FILE *f=fopen(g->path,"rb");
+        if(!f) return false;
+        if(fseek(f,0,SEEK_END)!=0) {fclose(f);return false;}
+        long n=ftell(f);
+        if(n<=0 || n>64*1024*1024 || fseek(f,0,SEEK_SET)!=0){fclose(f);return false;}
+        size=(size_t)n;asset_buf=malloc(size);
+        if(!asset_buf || fread(asset_buf,1,size,f)!=size){fclose(f);free(asset_buf);asset_buf=NULL;return false;}
+        fclose(f);
+    }
+    if (!asset_buf || size < header || memcmp(asset_buf,sig,48)!=0 ||
+        u32le(asset_buf+80)!=kNumberOfAssets) goto bad;
+    size_t off = header;
+    uint32 keys=u32le(asset_buf+84);
+    if(keys>size-off) goto bad;
+    off+=keys;
+    for (unsigned i=0;i<kNumberOfAssets;i++) {
+        size_t n=u32le(asset_buf+88+4*i);
+        off=(off+3)&~(size_t)3;
+        if(off>size || n>size-off) goto bad;
+        g_asset_ptrs[i]=asset_buf+off; g_asset_sizes[i]=(uint32)n; off+=n;
+    }
+    return true;
+bad:
+    free(asset_buf);asset_buf=NULL;
+    memset(g_asset_ptrs,0,sizeof(g_asset_ptrs));
+    memset(g_asset_sizes,0,sizeof(g_asset_sizes));
+    return false;
+}
+
+static void configure_view(void) {
+    struct retro_variable v = {"bananazelda_native_view", NULL};
+    extra=71;height=224;aspect=16.0f/9.0f;
+    if (env_cb && env_cb(RETRO_ENVIRONMENT_GET_VARIABLE,&v) && v.value) {
+        if (!strcmp(v.value,"5:3")) {extra=72;height=240;aspect=5.0f/3.0f;}
+        else if (!strcmp(v.value,"4:3")) {extra=0;height=224;aspect=4.0f/3.0f;}
+    }
+    if(extra>kPpuExtraLeftRight)extra=kPpuExtraLeftRight;
+    width=256+2*extra;
+    g_config.extended_aspect_ratio=(uint8)extra;
+    g_config.extend_y=height==240;
+    g_config.features0=extra ? (kFeatures0_ExtendScreen64|kFeatures0_WidescreenVisualFixes) : 0;
+    g_wanted_zelda_features=g_config.features0;
+    render_flags=kPpuRenderFlags_NewRenderer | (height==240?kPpuRenderFlags_Height240:0);
+}
+
+static void expose_maps(void) {
+    memset(maps,0,sizeof(maps));
+    maps[0].flags=RETRO_MEMDESC_SYSTEM_RAM; maps[0].ptr=g_zenv.ram;
+    maps[0].start=0x7e0000;maps[0].len=0x20000;maps[0].addrspace="WRAM";
+    maps[1].flags=RETRO_MEMDESC_SAVE_RAM; maps[1].ptr=g_zenv.sram;
+    maps[1].start=0x1000000;maps[1].len=0x2000;maps[1].addrspace="SRAM";
+    struct retro_memory_map m={maps,2};
+    if(env_cb)env_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS,&m);
+}
+
+unsigned retro_api_version(void) { return RETRO_API_VERSION; }
+void retro_set_environment(retro_environment_t cb) {
+    env_cb=cb;
+    static const struct retro_variable options[]={
+        {"bananazelda_native_view","View (restart required); 16:9|5:3|4:3"},
+        {NULL,NULL}};
+    if(cb)cb(RETRO_ENVIRONMENT_SET_VARIABLES,(void*)options);
+}
+void retro_set_video_refresh(retro_video_refresh_t cb){video_cb=cb;}
+void retro_set_audio_sample(retro_audio_sample_t cb){audio_cb=cb;}
+void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb){batch_cb=cb;}
+void retro_set_input_poll(retro_input_poll_t cb){input_poll=cb;}
+void retro_set_input_state(retro_input_state_t cb){input_state=cb;}
+void retro_set_controller_port_device(unsigned port,unsigned dev){(void)port;(void)dev;}
+void retro_init(void) { SDL_InitSubSystem(SDL_INIT_TIMER); }
+void retro_deinit(void) { SDL_QuitSubSystem(SDL_INIT_TIMER); }
+void retro_get_system_info(struct retro_system_info *i) {
+    memset(i,0,sizeof(*i));i->library_name="BananaZelda Native Wide";
+    i->library_version="0.1-experimental";i->valid_extensions="dat";i->need_fullpath=false;
+}
+void retro_get_system_av_info(struct retro_system_av_info *i) {
+    memset(i,0,sizeof(*i));i->geometry.base_width=width;i->geometry.base_height=height;
+    i->geometry.max_width=256+2*kPpuExtraLeftRight;i->geometry.max_height=240;
+    i->geometry.aspect_ratio=aspect;i->timing.fps=60;i->timing.sample_rate=44100;
+}
+bool retro_load_game(const struct retro_game_info *g) {
+    if(used || !g || !load_assets(g)) return false;
+    enum retro_pixel_format format=RETRO_PIXEL_FORMAT_XRGB8888;
+    if(!env_cb || !env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT,&format)) {
+        free(asset_buf);asset_buf=NULL;return false;
+    }
+    memset(&g_config,0,sizeof(g_config));
+    g_config.audio_freq=44100;g_config.audio_channels=2;g_config.audio_samples=2048;
+    configure_view();
+    ZeldaInitialize();
+    g_zenv.ppu->extraLeftRight=extra;
+    ZeldaSetWidescreenEdgeMode(extra ? 1 : 0);
+    ZeldaEnableMsu(0);
+    // Base assets have English. Optional locally extracted Korean blocks add "ko".
+    const char *lang=NULL;
+    for(int i=0;i<64;i++){
+        MemBlk m=kDialogueMap(i);
+        if(!m.ptr)break;
+        MemBlk name=FindIndexInMemblk(m,0);
+        if(name.ptr && name.size==4 && !memcmp(name.ptr,"jpkr",4)){lang="jpkr";break;}
+        if(name.ptr && name.size==2 && !memcmp(name.ptr,"ko",2))lang="ko";
+    }
+    ZeldaSetLanguage(lang);
+    expose_maps();
+    loaded=used=true;
+    fprintf(stderr,"BananaZelda Native: %ux%u; language %s\n",width,height,lang?lang:"en");
+    return true;
+}
+bool retro_load_game_special(unsigned t,const struct retro_game_info *i,size_t n){(void)t;(void)i;(void)n;return false;}
+void retro_reset(void) {if(loaded)ZeldaReset(true);}
+void retro_run(void) {
+    if(!loaded)return;
+    if(input_poll)input_poll();
+    unsigned mask=0;
+    if(input_state)for(unsigned b=0;b<12;b++)if(input_state(0,RETRO_DEVICE_JOYPAD,0,b))mask|=1u<<b;
+    ZeldaRunFrame((int)mask);
+    ZeldaDrawPpuFrame((uint8*)pixels,width*4,render_flags);
+    if(video_cb)video_cb(pixels,width,height,width*4);
+    ZeldaRenderAudio(samples,735,2);
+    if(batch_cb)batch_cb(samples,735);
+    else if(audio_cb)for(unsigned i=0;i<735;i++)audio_cb(samples[2*i],samples[2*i+1]);
+    ZeldaDiscardUnusedAudioFrames();
+}
+void retro_unload_game(void) {
+    if(!loaded)return;
+    ZeldaShutdownPpuWorker();
+    // The experiment allows one game per process. Release owned engine allocations.
+    if(g_zenv.player){dsp_free(g_zenv.player->dsp);free(g_zenv.player);}
+    if(g_zenv.dma)dma_free(g_zenv.dma);
+    if(g_zenv.ppu)ppu_free(g_zenv.ppu);
+    free(g_zenv.sram);free(asset_buf);asset_buf=NULL;
+    memset(&g_zenv,0,sizeof(g_zenv));loaded=false;
+}
+unsigned retro_get_region(void){return RETRO_REGION_NTSC;}
+void *retro_get_memory_data(unsigned id){
+    if(!loaded)return NULL;
+    return id==RETRO_MEMORY_SYSTEM_RAM?g_zenv.ram:id==RETRO_MEMORY_SAVE_RAM?g_zenv.sram:NULL;
+}
+size_t retro_get_memory_size(unsigned id){
+    return !loaded?0:id==RETRO_MEMORY_SYSTEM_RAM?0x20000:id==RETRO_MEMORY_SAVE_RAM?0x2000:0;
+}
+void retro_cheat_reset(void){}
+void retro_cheat_set(unsigned i,bool e,const char *s){(void)i;(void)e;(void)s;}
+// Cross-engine state slots cannot be loaded into this experimental frontend.
+// SRAM is exposed to RetroArch, but native savestates are deliberately disabled until validated.
+size_t retro_serialize_size(void){return 0;}
+bool retro_serialize(void *data,size_t size){(void)data;(void)size;return false;}
+bool retro_unserialize(const void *data,size_t size){(void)data;(void)size;return false;}

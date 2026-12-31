@@ -177,6 +177,13 @@ class Emulator:
             "quit_press_twice": "false", "cheevos_enable": "false", "netplay_public_announce": "false",
             "network_cmd_enable": "false", "pause_nonactive": "false", "video_scale_integer":
                 _b(options.get("integer")), "auto_overrides_enable": "false", "auto_remaps_enable": "false"}
+        if options.get("native_core"):
+            opt_path = os.path.join(folder, "native-options.cfg")
+            with open(opt_path, "w") as f:
+                f.write('bananazelda_native_view = "%s"\n' % options.get("native_view", "16:9"))
+            cfg.update(savestate_auto_save="false", savestate_auto_load="false", rewind_enable="false",
+                       video_scale_integer="false", aspect_ratio_index="22", video_shader_enable="false",
+                       core_options_path=opt_path)
         if options.get("integer") and options.get("border"):        # (its file, and the panel's size)
             cfg.update(border.settings(*options["border"]))
         # the hotkeys are the companion's: one bound in RetroArch's own settings too would work twice
@@ -197,7 +204,9 @@ class Emulator:
             f.writelines('%s = "%s"\n' % kv for kv in cfg.items())
         env = dict(os.environ)
         if self.command is None:
-            core = find_core()
+            core = options.get("native_core") or find_core()
+            if options.get("native_core") and not os.path.isfile(core):
+                raise EmuError("Native core not found")
             if not core:
                 raise EmuError("BananaSNES isn't in this Banana OS image")
             args = ["retroarch"]

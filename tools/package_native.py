@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Create an experimental Native JP-KR PortMaster-style package.
+The public-capable ZIP contains source, the core and notices only.
+An optional private test folder contains the owner's original ROM and local profile.
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
+from package_zelda import FILES, ROOT
+
+EXTRA=["native-wide/README.md","native-wide/include/libretro.h","native-wide/build_native.py",
+       "native-wide/native_core.c","native-wide/jpkr_render.inc","native-wide/prepare_jpkr_assets.py"]
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--core",type=Path,required=True)
+    p.add_argument("--upstream",type=Path,required=True)
+    p.add_argument("--zip",type=Path,required=True)
+    p.add_argument("--private-dir",type=Path)
+    p.add_argument("--jp-rom",type=Path)
+    p.add_argument("--assets",type=Path)
+    a=p.parse_args()
+    if a.zip.exists():raise SystemExit("ZIP already exists")
+    if a.core.read_bytes()[:4]!=b"\x7fELF":raise SystemExit("expected Linux ARM64 core")
+    engine=a.upstream/"app/jni/src"
+    prefix="bananazelda-native/"
+    files=[(ROOT/"BananaZeldaNative.sh","BananaZeldaNative.sh")]
+    files.extend((ROOT/name,prefix+name) for name in FILES+EXTRA)
+    files.extend([(a.core,prefix+"cores/bananazelda_native_libretro.so"),
+                  (engine/"LICENSE.txt",prefix+"native-wide/LICENSE-upstream.txt"),
+                  (engine/"third_party/opus-1.3.1-stripped/COPYING",prefix+"native-wide/LICENSE-opus.txt")])
+    with ZipFile(a.zip,"x",ZIP_DEFLATED,compresslevel=9) as z:
+        for path,name in files:
+            b=path.read_bytes()
+            if path.suffix.lower() in (".py",".sh",".md",".txt",".c",".h",".inc"):b=b.replace(b"\r\n",b"\n")
+            info=ZipInfo(name,(2026,12,31,0,0,0));info.create_system=3
+            info.external_attr=(0o100755 if path.suffix in (".sh",".so") else 0o100644)<<16
+            z.writestr(info,b,compress_type=ZIP_DEFLATED,compresslevel=9)
+        assert z.testzip() is None
+        assert not any(n.endswith((".sfc",".smc",".dat",".srm",".state")) for n in z.namelist())
+    print("ROM-free ZIP:",a.zip,a.zip.stat().st_size)
+    if a.private_dir:
+        if not a.jp_rom or not a.assets:raise SystemExit("private folder requires both user-owned files")
+        if a.private_dir.exists():raise SystemExit("private folder already exists")
+        rom=a.jp_rom.read_bytes()
+        if len(rom)==0x200200:rom=rom[512:]
+        if hashlib.sha256(rom).hexdigest()!="f29a5817980c56d64b217ad8b010b25b45093d215a8e82b68e12578a001aa311":
+            raise SystemExit("wrong original JP-KR ROM")
+        import sys
+        sys.path.insert(0,str(ROOT))
+        from smz3.zelda_rom import native_identity
+        native_identity(a.assets)
+        a.private_dir.mkdir(parents=True)
+        with ZipFile(a.zip) as z:z.extractall(a.private_dir)
+        d=a.private_dir/prefix/"content";d.mkdir()
+        (d/"zelda.sfc").write_bytes(rom)
+        shutil.copyfile(a.assets,d/"zelda3_jpkr.dat")
+        print("Owner's private direct-run test folder:",a.private_dir)
+if __name__=="__main__":main()

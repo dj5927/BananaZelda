@@ -195,9 +195,11 @@ class MapCache:
 
 
 class Companion:
-    def __init__(self, backend, emulator, rom_path, folder):
+    def __init__(self, backend, emulator, rom_path, folder, native_assets=None, native_core=None, native_view="auto"):
         self.backend, self.emu = backend, emulator
         self.rom_path, self.folder = rom_path, folder
+        self.native_assets, self.native_core = native_assets, native_core
+        self.native_view = native_view
         self.quit = False
         self.tab = 0
         self.mode = "auto"
@@ -224,9 +226,15 @@ class Companion:
         self.draw(True)
         fd = self.backend.lease()
         try:
-            self.emu.start(str(self.rom_path), str(self.folder),
-                           dict(integer=False, rewind=False, ff_speed=2,
-                                resume=False, top_messages=True), fd)
+            options = dict(integer=False, rewind=False, ff_speed=2, resume=False, top_messages=True)
+            if self.native_core:
+                options["native_core"] = str(self.native_core)
+                view = self.native_view
+                if view == "auto":
+                    panel = self.backend.display.panels[0]
+                    view = "16:9" if max(panel.w,panel.h)/min(panel.w,panel.h) >= 1.65 else "4:3"
+                options["native_view"] = view
+            self.emu.start(str(self.native_assets or self.rom_path), str(self.folder), options, fd)
         except Exception:
             self.backend.unlease()
             raise
@@ -274,6 +282,10 @@ class Companion:
                 traceback.print_exc()
 
     def action(self, key, pressed=True):
+        if self.native_core and key in ("save", "load", "slot_up", "slot_down"):
+            if pressed:
+                self.toast("Native: in-game save only (SRAM)")
+            return
         if key == "rewind":
             if pressed:
                 self.toast("되감기는 시험판에서 비활성화되어 있습니다")
@@ -433,6 +445,9 @@ class Companion:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--rom", type=Path)
+    p.add_argument("--native-assets", type=Path, help="locally prepared JP-KR native asset pack")
+    p.add_argument("--native-core", type=Path, help="native libretro .so")
+    p.add_argument("--native-view", choices=("auto","16:9","5:3","4:3"), default="auto")
     p.add_argument("--data", default=os.environ.get("ZELDA_DATA", DATA))
     p.add_argument("--inspect", action="store_true", help="identify only; no writes or display")
     p.add_argument("--make-map", nargs=3, help=argparse.SUPPRESS)
@@ -445,12 +460,21 @@ def main():
         print(match[0], match[1], len(match[2]))
         return 0
     path, folder = zelda_rom.materialize(match, args.data)
+    if bool(args.native_assets) != bool(args.native_core):
+        p.error("--native-assets and --native-core must be provided together")
+    if args.native_assets:
+        if match[1] != zelda_rom.KR_SHA256 or not args.native_assets.is_file() or not args.native_core.is_file():
+            p.error("Native mode requires the verified JP-KR ROM, local assets and core")
+        native_sha = zelda_rom.native_identity(args.native_assets)
+        folder = Path(args.data) / "native" / native_sha
+        folder.mkdir(parents=True, exist_ok=True)
+
     set_fonts()
     from . import device
     backend = device.Backend()
     app = None
     try:
-        app = Companion(backend, emu.Emulator(), path, folder)
+        app = Companion(backend, emu.Emulator(), path, folder, args.native_assets, args.native_core, args.native_view)
         def stop(*_):
             app.quit = True
             backend.wake()
