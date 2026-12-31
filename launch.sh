@@ -1,14 +1,13 @@
 #!/bin/bash
-# BananaSMZ3 as an app from Banana OS's Store: its tile runs this. Games, saves and settings are in /data/smz3, the
-# place the Ports version uses too, so they stay when the app is updated or removed.
+# BananaZelda standalone app launcher, with independent data and saves.
 cd "$(dirname "$0")" || exit 1
-export SMZ3_DATA="${SMZ3_DATA:-/data/smz3}"
-mkdir -p "$SMZ3_DATA"
-LOG="$SMZ3_DATA/companion.log"
+export ZELDA_DATA="${ZELDA_DATA:-/data/zelda-companion}"
+mkdir -p "$ZELDA_DATA"
+LOG="$ZELDA_DATA/companion.log"
 [ -f "$LOG" ] && mv -f "$LOG" "$LOG.old"
-echo "BananaSMZ3 $(cat VERSION), from the Store" > "$LOG"
+echo "BananaZelda $(cat ZELDA_VERSION)" > "$LOG"
 # the clocks a Super Nintendo game and a port get: the Apps shelf's own ("balanced") are too slow for the game and the
 # maps together. The menu puts its own back when the app ends.
 banana-perf performance >> "$LOG" 2>&1
 echo "clocks: $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>/dev/null)" >> "$LOG"
-exec python3 -m smz3 >> "$LOG" 2>&1
+exec python3 -m smz3.zelda "$@" >> "$LOG" 2>&1

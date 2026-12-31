@@ -1,4 +1,6 @@
 # Made by others
+- BananaZelda is a derivative of studleylemon/BananaSMZ3 (MIT). Original copyright/attribution is retained.
+- NanumGothic Regular/Bold from Google Fonts (source commit 1c96438dec81b2b5078557d91315e31fb29b9462), SIL OFL 1.1; see smz3/fonts/NanumGothic-OFL.txt.
 
 - `smz3/data/zsm.ips.gz`, `smz3/data/zsm.v11.2.ips.gz` (the randomizer's base patches), `smz3/data/sprites.json` and
   `smz3/data/game.json` (item and location names) come from https://github.com/tewtal/SMZ3Randomizer, and

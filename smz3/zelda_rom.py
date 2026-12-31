@@ -1,0 +1,105 @@
+"""Standalone Zelda ROM identification; never patch or send the cartridge."""
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+import zipfile
+
+JP_MD5 = "03a63945398191337e896e5771f77173"
+KR_SHA256 = "f29a5817980c56d64b217ad8b010b25b45093d215a8e82b68e12578a001aa311"
+SIZES = (0x100000, 0x100200, 0x200000, 0x200200)
+EXTENSIONS = (".sfc", ".smc", ".zip")
+
+
+class RomError(Exception):
+    pass
+
+
+def identify(data):
+    if len(data) not in SIZES:
+        return None
+    if len(data) % 0x8000 == 512:
+        data = data[512:]
+    sha = hashlib.sha256(data).hexdigest()
+    if sha == KR_SHA256:
+        return "ko", sha, data
+    if len(data) == 0x100000 and hashlib.md5(data).hexdigest() == JP_MD5:
+        return "ja", sha, data
+    return None
+
+
+def candidates(path):
+    path = Path(path)
+    if path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(path) as archive:
+            for info in archive.infolist():
+                if (not info.is_dir() and info.file_size in SIZES and
+                        Path(info.filename).suffix.lower() in (".sfc", ".smc")):
+                    with archive.open(info) as member:
+                        match = identify(member.read(max(SIZES) + 1))
+                    if match:
+                        yield match
+    elif path.suffix.lower() in (".sfc", ".smc") and path.stat().st_size in SIZES:
+        with path.open("rb") as f:
+            match = identify(f.read(max(SIZES) + 1))
+        if match:
+            yield match
+
+
+def locate(paths):
+    """Choose the supported Korean version ahead of JP; duplicates share content identity."""
+    best = None
+    for path in paths:
+        try:
+            for match in candidates(path):
+                if match[0] == "ko":
+                    return match
+                best = best or match
+        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, NotImplementedError):
+            continue
+    if best is None:
+        raise RomError("No supported Zelda ROM (Japan 1.0 or verified Korean patch) found.")
+    return best
+
+
+def discover(roots):
+    seen = set()
+    paths = []
+    for root in roots:
+        for base, dirs, files in os.walk(root, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            real = os.path.realpath(base)
+            if real in seen:
+                dirs[:] = []
+                continue
+            seen.add(real)
+            paths.extend(Path(base, n) for n in files if Path(n).suffix.lower() in EXTENSIONS)
+    def rank(p):
+        name = p.name.lower()
+        return (not any(x in name for x in ("zelda", "triforce", "kamigami", "alttp", "젤다")),
+                p.suffix.lower() == ".zip", str(p).casefold())
+    return sorted(paths, key=rank)
+
+
+def materialize(match, data_root):
+    """Local per-content cache, including ZIP/headered inputs, with no mutation of source."""
+    lang, sha, data = match
+    folder = Path(data_root) / "games" / sha
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "zelda.sfc"
+    if path.exists():
+        current = path.read_bytes()
+        if hashlib.sha256(current).hexdigest() != sha:
+            raise RomError("Cached ROM has changed; preserve it and resolve the conflict.")
+    else:
+        fd, temp = tempfile.mkstemp(dir=folder, prefix="rom-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp, path)
+        finally:
+            if os.path.exists(temp):
+                os.unlink(temp)
+    return path, folder
