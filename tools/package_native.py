@@ -10,8 +10,15 @@ import shutil
 from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 from package_zelda import FILES, ROOT
 
-EXTRA=["native-wide/README.md","native-wide/include/libretro.h","native-wide/build_native.py",
+EXTRA=["smz3/native_prepare.py","README_NATIVE_KR.md","native-wide/headless_extract.py","native-wide/README.md","native-wide/include/libretro.h","native-wide/build_native.py",
        "native-wide/native_core.c","native-wide/jpkr_render.inc","native-wide/jpkr_hud.inc","native-wide/native_state.inc","native-wide/native_items.inc","native-wide/prepare_jpkr_assets.py"]
+EXTRACTOR_FILES=[
+    "LICENSE.txt","PROVENANCE.md","compile_music.py","compile_resources.py",
+    "decode_music.py","extract_music.py","extract_resources.py","sprite_sheet_info.py",
+    "sprite_sheets.py","tables.py","text_compression.py","util.py",
+]
+EXTRA += ["native-wide/asset_tools/"+name for name in EXTRACTOR_FILES]
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--core",type=Path,required=True)
@@ -22,7 +29,9 @@ def main():
     p.add_argument("--assets",type=Path)
     a=p.parse_args()
     if a.zip.exists():raise SystemExit("ZIP already exists")
-    if a.core.read_bytes()[:4]!=b"\x7fELF":raise SystemExit("expected Linux ARM64 core")
+    header=a.core.read_bytes()[:64]
+    if header[:6]!=b"\x7fELF\x02\x01" or header[18:20]!=b"\xb7\x00":
+        raise SystemExit("expected little-endian AArch64 ELF core")
     engine=a.upstream/"app/jni/src"
     prefix="bananazelda-native/"
     files=[(ROOT/"BananaZeldaNative.sh","BananaZeldaNative.sh")]
@@ -37,6 +46,9 @@ def main():
             info=ZipInfo(name,(2026,12,31,0,0,0));info.create_system=3
             info.external_attr=(0o100755 if path.suffix in (".sh",".so") else 0o100644)<<16
             z.writestr(info,b,compress_type=ZIP_DEFLATED,compresslevel=9)
+        directory=ZipInfo(prefix+"content/",(2026,12,31,0,0,0));directory.create_system=3
+        directory.external_attr=(0o40755<<16)|16
+        z.writestr(directory,b"")
         assert z.testzip() is None
         assert not any(n.endswith((".sfc",".smc",".dat",".srm",".state")) for n in z.namelist())
     print("ROM-free ZIP:",a.zip,a.zip.stat().st_size)
@@ -53,7 +65,7 @@ def main():
         native_identity(a.assets)
         a.private_dir.mkdir(parents=True)
         with ZipFile(a.zip) as z:z.extractall(a.private_dir)
-        d=a.private_dir/prefix/"content";d.mkdir()
+        d=a.private_dir/prefix/"content";d.mkdir(exist_ok=True)
         (d/"zelda.sfc").write_bytes(rom)
         shutil.copyfile(a.assets,d/"zelda3_jpkr.dat")
         print("Owner's private direct-run test folder:",a.private_dir)

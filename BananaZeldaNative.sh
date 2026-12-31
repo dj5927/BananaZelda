@@ -1,5 +1,5 @@
 #!/bin/sh
-# JP-KR native standalone launcher; preserve local ROM, assets, and save paths.
+# JP-KR native standalone launcher; takes only local user ROMs.
 export ZELDA_DATA="${ZELDA_DATA:-/data/zelda-companion-native}"
 LOG_DIR="${ZELDA_LOG_DIR:-/data/banana/logs}"
 LOG="$ZELDA_DATA/companion.log"
@@ -27,7 +27,7 @@ finish() {
     fi
     exit "$rc"
 }
-note 'JP-KR Test 8 launcher starting'
+note 'JP-KR Native 0.2.0 launcher starting'
 [ "$have_log" = 1 ] || { note "data directory not writable: $ZELDA_DATA"; finish 1; }
 BASE=$(CDPATH= cd "$(dirname "$0")" && pwd -P) || { note "cannot resolve launcher directory: $0"; finish 1; }
 note "launcher directory=$BASE; log=$LOG; menu log=$MENU_LOG"
@@ -38,13 +38,13 @@ fi
 note "hardware top=${BANANA_TOP:-unset} bottom=${BANANA_BOTTOM:-unset} rotation=${BANANA_TOP_ROTATION:-unset} touch=${BANANA_TOUCH:-unset}"
 cd "$BASE/bananazelda-native" || { note "missing game folder: $BASE/bananazelda-native"; finish 1; }
 missing=0
-for f in content/zelda.sfc content/zelda3_jpkr.dat cores/bananazelda_native_libretro.so smz3/zelda.py; do
+for f in cores/bananazelda_native_libretro.so smz3/zelda.py smz3/native_prepare.py native-wide/headless_extract.py; do
     if [ ! -f "$f" ]; then note "missing file: $f"; missing=1; fi
 done
 [ "$missing" = 0 ] || finish 1
 command -v python3 >/dev/null 2>&1 || { note "python3 executable not found"; finish 1; }
-note 'starting Python companion'
-python3 -u -m smz3.zelda --rom content/zelda.sfc --native-assets content/zelda3_jpkr.dat --native-core cores/bananazelda_native_libretro.so --native-view "${ZELDA_NATIVE_VIEW:-auto}" "$@" >> "$LOG" 2>&1 &
+note 'preparing local ROM and starting Python companion'
+python3 -u -m smz3.native_prepare --content content --data "$ZELDA_DATA" --core cores/bananazelda_native_libretro.so --rom-dir "${BANANA_PORT_DATA:-/data}/roms/snes" --view "${ZELDA_NATIVE_VIEW:-auto}" -- "$@" >> "$LOG" 2>&1 &
 child=$!
 trap 'kill -TERM "$child" 2>/dev/null || :; wait "$child" 2>/dev/null; finish 143' TERM HUP INT
 wait "$child"

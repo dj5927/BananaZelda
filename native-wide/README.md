@@ -2,6 +2,17 @@
 
 This branch combines the BananaSMZ3 lower-screen companion with the portable native Zelda3 widescreen engine from drillerboys-beep/zelda-alttp-3ds v3.2-KR1 (commit 8241b3b608b538163c8814ea778bf17d35998109). No 3DS executable, 3DS emulator, or emulated SNES main CPU is used. The native engine retains its software PPU and audio implementation. The existing cartridge/Snes9x release is unchanged.
 
+## Release installation
+
+The ROM-free distribution includes the native ARM64 core and a pinned, offline
+standard-library only resource extractor. Put your own verified JP-KR and USA
+ROMs (SFC/SMC/ZIP, arbitrary names) in `bananazelda-native/content/` or the
+existing `roms/snes/` directory; launch BananaZeldaNative from Ports. The
+initial extraction generates the exact Test8 profile under the writable data
+partition. Later launches reuse it. An existing exact private Test8 profile is
+accepted without a separate USA cartridge. No downloaded game data or internet
+connection is used. See [Korean installation](../README_NATIVE_KR.md).
+
 ## Required personal files
 
 - Clean USA ROM (SHA-1 6d4f10a8b10e10dbe624cb23cf03b88bb8252973) for the existing native engine's common resource format.
