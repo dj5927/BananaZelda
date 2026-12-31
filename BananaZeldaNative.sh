@@ -27,12 +27,13 @@ finish() {
     fi
     exit "$rc"
 }
-note 'JP-KR Test 3 launcher starting'
+note 'JP-KR Test 4 launcher starting'
 [ "$have_log" = 1 ] || { note "data directory not writable: $ZELDA_DATA"; finish 1; }
 BASE=$(CDPATH= cd "$(dirname "$0")" && pwd -P) || { note "cannot resolve launcher directory: $0"; finish 1; }
 note "launcher directory=$BASE; log=$LOG; menu log=$MENU_LOG"
 if [ -r /etc/banana/hardware.env ]; then
     . /etc/banana/hardware.env
+    export BANANA_TOP BANANA_BOTTOM BANANA_TOP_ROTATION BANANA_TOUCH
 fi
 note "hardware top=${BANANA_TOP:-unset} bottom=${BANANA_BOTTOM:-unset} rotation=${BANANA_TOP_ROTATION:-unset} touch=${BANANA_TOUCH:-unset}"
 cd "$BASE/bananazelda-native" || { note "missing game folder: $BASE/bananazelda-native"; finish 1; }

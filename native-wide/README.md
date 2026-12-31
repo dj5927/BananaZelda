@@ -28,3 +28,8 @@ For the experimental PortMaster-style launcher, place BananaZeldaNative.sh along
 - Do not upload user ROMs, generated data, game screenshots, or saves to GitHub.
 
 See original upstream source and licenses: [KR1](https://github.com/drillerboys-beep/zelda-alttp-3ds), [Zelda3](https://github.com/snesrev/zelda3), [libretro API header](https://github.com/libretro/RetroArch), and JP message-format reference [jpdasm](https://github.com/spannerisms/jpdasm). The JP converter and rendering glue were written for this project, using only the user's local patched cartridge for translation and graphics.
+
+### Test 4: frontend screen compatibility
+The native code retains USA layouts in title/file selection/copy/erase/name entry. Those specific modules now read a separate, locally extracted matching graphics bank from the user's USA ROM; every JP-KR graphics sheet remains in the first bank. The title and save-file menus are temporarily English rather than broken. JP-KR dialogue, Link assets and gameplay graphics remain from the Passion Pay ROM. This is not a complete JP-native UI port.
+
+Duo Lite direct leased RetroArch now uses the stock firmware's GLES/KMS 1080x1920 rotation=1 and its separate Ozone/OSD portrait environment. The RG DS path is unchanged. Test 4 shares the known Test 3 profile's battery SRAM directory, but its save states use a separate full asset hash. In-game save remains the safest transfer method.

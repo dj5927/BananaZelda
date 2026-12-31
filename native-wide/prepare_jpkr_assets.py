@@ -145,7 +145,16 @@ def convert(base,rom):
     a[94:97]=[pack(dialogue),pack(fonts),pack(maps)]
     a[57]=rom[0x80000:0x87000]  # original Link sprite tiles
     a[81]=rom[0xdd308:0xdd308+150] # original JP-KR Link palette
-    a[64],a[65]=jp_graphics(rom)
+    # The native engine retains USA title/file-select tilemaps and name cursor
+    # layout. Keep every JP-KR sheet in its original slot, and add matching
+    # USA sheets as a separate bank for those screens only. The gameplay bank
+    # remains the exact JP-KR extraction; dialogue and Link stay JP-KR.
+    jp_spr,jp_bg=jp_graphics(rom)
+    for i,jp,count in ((64,jp_spr,108),(65,jp_bg,115)):
+        regional,ui=unpack(jp),unpack(a[i])
+        if len(regional)!=count or len(ui)!=count:
+            raise ValueError("unexpected sheet count")
+        a[i]=pack(regional+ui)
     print(f"JP-KR: 395 source messages, {len(messages)} native slots, {len(used)} referenced glyphs, 1024 font records; JP graphics extracted")
     return write_assets(header,a)
 

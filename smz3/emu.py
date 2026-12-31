@@ -155,6 +155,8 @@ class Emulator:
         """folder: where this game's config, saves and states live"""
         for d in ("saves", "states", "screenshots"):
             os.makedirs(os.path.join(folder, d), exist_ok=True)
+        save_dir = options.get("save_dir") or (folder + "/saves")
+        os.makedirs(save_dir, exist_ok=True)
         stock = os.path.join(folder, "none.glsl")
         with open(stock, "w") as f:
             f.write(STOCK)
@@ -163,7 +165,7 @@ class Emulator:
         self.none = os.path.join(folder, "none.glslp")
         cfg = {
             "stdin_cmd_enable": "true", "config_save_on_exit": "false", "video_monitor_index": "1",
-            "savefile_directory": folder + "/saves", "savestate_directory": folder + "/states",
+            "savefile_directory": save_dir, "savestate_directory": folder + "/states",
             "screenshot_directory": folder + "/screenshots",
             "sort_savefiles_enable": "false", "sort_savestates_enable": "false",
             "sort_savefiles_by_content_enable": "false", "sort_savestates_by_content_enable": "false",
@@ -177,6 +179,20 @@ class Emulator:
             "quit_press_twice": "false", "cheevos_enable": "false", "netplay_public_announce": "false",
             "network_cmd_enable": "false", "pause_nonactive": "false", "video_scale_integer":
                 _b(options.get("integer")), "auto_overrides_enable": "false", "auto_remaps_enable": "false"}
+        # The Duo firmware's normal launcher supplies these exact hardware
+        # settings and the matching menu/OSD transforms. A direct leased
+        # RetroArch process must receive them too, not inherit the saved card
+        # rotation. RG DS and other devices keep their previous settings.
+        duo_portrait = (options.get("native_core") and
+                        os.environ.get("BANANA_TOP_ROTATION") == "270" and
+                        os.environ.get("BANANA_TOP") == "DSI-1" and
+                        os.environ.get("BANANA_BOTTOM") == "DP-1")
+        if duo_portrait:
+            cfg.update(video_driver="gl", video_context_driver="kms",
+                       video_fullscreen="true", video_fullscreen_x="1080",
+                       video_fullscreen_y="1920", video_rotation="1",
+                       video_gpu_screenshot="false", input_driver="sdl2",
+                       input_joypad_driver="sdl2")
         if options.get("native_core"):
             opt_path = os.path.join(folder, "native-options.cfg")
             with open(opt_path, "w") as f:
@@ -203,13 +219,28 @@ class Emulator:
         with open(path, "w") as f:
             f.writelines('%s = "%s"\n' % kv for kv in cfg.items())
         env = dict(os.environ)
+        if duo_portrait:
+            for k in ("EGL_PLATFORM", "SDL_VIDEODRIVER", "SDL_BANANA_PANELS", "SDL_BANANA_READBACK",
+                      "BANANA_RA_VULKAN_LEASE_ONLY", "VK_DRIVER_FILES", "VK_ICD_FILENAMES",
+                      "VK_ADD_DRIVER_FILES", "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE",
+                      "VK_LAYER_PATH", "VK_ADD_LAYER_PATH"):
+                env.pop(k, None)
+            env.update(BANANA_NATIVE_MENU_ROTATION="1", BANANA_DUO_OZONE_PORTRAIT_TRIAL="1",
+                       BANANA_DUO_OSD_PORTRAIT="1",
+                       SDL_GAMECONTROLLERCONFIG_FILE="/usr/share/banana/portmaster/gamecontrollerdb-duolite.txt")
+            try:
+                with open(env["SDL_GAMECONTROLLERCONFIG_FILE"]) as f:
+                    env["SDL_GAMECONTROLLERCONFIG"] = f.read()
+            except OSError:
+                pass
+            print("BananaZelda RetroArch: Duo portrait GLES/KMS + menu/OSD rotation enabled", flush=True)
         if self.command is None:
             core = options.get("native_core") or find_core()
             if options.get("native_core") and not os.path.isfile(core):
                 raise EmuError("Native core not found")
             if not core:
                 raise EmuError("BananaSNES isn't in this Banana OS image")
-            args = ["retroarch"]
+            args = ["retroarch"] + (["--verbose"] if options.get("native_core") else [])
             if os.path.exists(CFG):
                 args += ["--config", CFG]
             args += ["--appendconfig", path, "-L", core, rom]

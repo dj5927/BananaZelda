@@ -141,3 +141,13 @@ def native_identity(path):
     except (ValueError,struct.error,TypeError) as e:
         raise RomError("Native mode requires a valid Passion Pay JP-KR asset pack") from e
     return hashlib.sha256(b).hexdigest()
+
+# Test 4 only adds a matching frontend UI bank. It does not change the
+# underlying cartridge or SRAM layout. Keep the existing battery save root;
+# save states remain isolated to the new full asset digest.
+_NATIVE_UI_SAVE_ALIASES = {
+    "9848ea8663d70b896b2b9ba17263cdb1590002a256e04213825170f8fc44bd45":
+    "aef73f65f4fa6220aff550b293720e2978977c4272d3f3bd5dc7ee1c25d83edb",
+}
+def native_save_identity(profile_sha):
+    return _NATIVE_UI_SAVE_ALIASES.get(profile_sha, profile_sha)

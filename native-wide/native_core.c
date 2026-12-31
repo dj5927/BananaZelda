@@ -12,6 +12,7 @@
 #include "assets.h"
 #include "features.h"
 #include "zelda_rtl.h"
+#include "variables.h"
 #include "audio.h"
 #include "spc_player.h"
 #include "snes/ppu.h"
@@ -43,7 +44,18 @@ static struct retro_memory_descriptor maps[2];
 
 MemBlk FindInAssetArray(int a, int idx) {
     if (a < 0 || a >= kNumberOfAssets) return (MemBlk){0, 0};
-    return FindIndexInMemblk((MemBlk){g_asset_ptrs[a], g_asset_sizes[a]}, idx);
+    MemBlk bank = {g_asset_ptrs[a], g_asset_sizes[a]};
+    // Modules 00-04 use the native USA title, file, copy, erase and name
+    // layouts. JP tile indices are different. Select the matching UI bank
+    // only during these modules, leaving gameplay graphics JP-KR.
+    if ((a == 64 || a == 65) && main_module_index <= 4) {
+        int count = a == 64 ? 108 : 115;
+        if (idx >= 0 && idx < count) {
+            MemBlk ui = FindIndexInMemblk(bank, idx + count);
+            if (ui.ptr && ui.size) return ui;
+        }
+    }
+    return FindIndexInMemblk(bank, idx);
 }
 void NORETURN Die(const char *s) { fprintf(stderr, "Zelda native: %s\n", s); abort(); }
 // The native frontend calls audio and game logic serially on one thread.

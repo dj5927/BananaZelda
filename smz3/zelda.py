@@ -195,11 +195,12 @@ class MapCache:
 
 
 class Companion:
-    def __init__(self, backend, emulator, rom_path, folder, native_assets=None, native_core=None, native_view="auto"):
+    def __init__(self, backend, emulator, rom_path, folder, native_assets=None, native_core=None, native_view="auto", native_save_dir=None):
         self.backend, self.emu = backend, emulator
         self.rom_path, self.folder = rom_path, folder
         self.native_assets, self.native_core = native_assets, native_core
         self.native_view = native_view
+        self.native_save_dir = native_save_dir
         self.quit = False
         self.tab = 0
         self.mode = "auto"
@@ -234,6 +235,8 @@ class Companion:
                     panel = self.backend.display.panels[0]
                     view = "16:9" if max(panel.w,panel.h)/min(panel.w,panel.h) >= 1.65 else "4:3"
                 options["native_view"] = view
+                if self.native_save_dir is not None:
+                    options["save_dir"] = str(self.native_save_dir)
             self.emu.start(str(self.native_assets or self.rom_path), str(self.folder), options, fd)
         except Exception:
             self.backend.unlease()
@@ -458,10 +461,12 @@ def main():
     path, folder = zelda_rom.materialize(match, args.data)
     if bool(args.native_assets) != bool(args.native_core):
         p.error("--native-assets and --native-core must be provided together")
+    native_save_dir = None
     if args.native_assets:
         if match[1] != zelda_rom.KR_SHA256 or not args.native_assets.is_file() or not args.native_core.is_file():
             p.error("Native mode requires the verified JP-KR ROM, local assets and core")
         native_sha = zelda_rom.native_identity(args.native_assets)
+        native_save_dir = Path(args.data) / "native" / zelda_rom.native_save_identity(native_sha) / "saves"
         folder = Path(args.data) / "native" / native_sha
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -470,7 +475,7 @@ def main():
     backend = device.Backend()
     app = None
     try:
-        app = Companion(backend, emu.Emulator(), path, folder, args.native_assets, args.native_core, args.native_view)
+        app = Companion(backend, emu.Emulator(), path, folder, args.native_assets, args.native_core, args.native_view, native_save_dir)
         def stop(*_):
             app.quit = True
             backend.wake()
