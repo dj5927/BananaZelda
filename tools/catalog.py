@@ -31,10 +31,16 @@ mine = full(own, "https://raw.githubusercontent.com/%s/main/store/" % own["relea
 # one connection, and one refresh of the Store asks for each of the other apps
 rel, version = own["release"], open(os.path.join(ROOT, "VERSION")).read().strip()
 asset = rel["asset"].replace("{version}", version)
-with open(os.path.join(ROOT, "store", asset), "rb") as f:
-    data = f.read()
-mine["release"] = {"url": "https://github.com/%s/releases/download/%s%s/%s" % (rel["github"], rel["tag_prefix"], version, asset),
-                   "version": version, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+try:
+    with open(os.path.join(ROOT, "store", asset), "rb") as f:
+        data = f.read()
+    mine["release"] = {"url": "https://github.com/%s/releases/download/%s%s/%s" % (rel["github"], rel["tag_prefix"], version, asset),
+                       "version": version, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+except FileNotFoundError:       # (at GitHub, once a day: the package isn't in the repository, so what the catalog says of it stays)
+    with open(os.path.join(ROOT, "store", "catalog.json"), encoding="utf-8") as f:
+        mine["release"] = next(a["release"] for a in json.load(f)["apps"] if a["id"] == own["id"])
+    if mine["release"]["version"] != version:
+        sys.exit("The catalog has %s, not %s: tools/store.py first" % (mine["release"]["version"], version))
 catalog = dict(catalog, apps=[mine] + apps)
 with open(os.path.join(ROOT, "store", "catalog.json"), "w", encoding="utf-8") as f:
     f.write(json.dumps(catalog, indent=1, ensure_ascii=False) + "\n")
