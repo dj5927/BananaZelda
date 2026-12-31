@@ -96,7 +96,7 @@ def parse_snapshot(parts):
                 xx, yy = 247, 37
             pos = ("z0", xx + 4, yy + 4)
     if not playing:
-        return {"pos": None, "items": None, "playing": False}
+        return {"pos": None, "items": None, "playing": False,"module":b[0],"submodule":b[1]}
     val = lambda a: z[a - 0x40]
     items = {key: val(a) for key, _, a, _ in ITEMS}
     items["mushroom"] = int(val(0x44) == 1)
@@ -112,8 +112,8 @@ def parse_snapshot(parts):
     items["rupees"] = struct.unpack_from("<H", z, 0x62 - 0x40)[0]
     items["pendants"] = (val(0x74) & 7).bit_count()
     items["crystals"] = (val(0x7A) & 0x7F).bit_count()
-    return {"pos": pos, "items": items, "playing": True,
-            "inventory_raw": bytes(z[:20]), "equip_ready": b[0] in (7,9,11) and b[1]==0}
+    return {"pos": pos, "items": items, "playing": True,"module":b[0],"submodule":b[1],
+            "inventory_raw": bytes(z[:20]), "equip_ready": (b[0] in (7,9,11) and b[1]==0) or (b[0]==14 and b[1]==1 and ctl[0] in (7,9,11))}
 
 
 SELECTED_ITEM_READ=(0x7E0202,1)
@@ -198,6 +198,7 @@ class Companion:
     def tick(self):
         for event in self.backend.poll(.08):
             self.input(event)
+            if self.quit:return
         snap = self.snapshot
         if snap:
             if snap.get("error"):
@@ -229,7 +230,7 @@ class Companion:
         if not pressed:
             return
         if key == "panel":
-            self.tab = (self.tab + 1) % 3
+            if not self.menu:self.tab = (self.tab + 1) % 3
         elif key == "save":
             self.emu.save_state()
             self.toast("상태 저장 요청")
@@ -373,6 +374,11 @@ class Companion:
         if not self.native_core or (self.menu and self.menu.opened):return
         snap=self.snapshot
         ok,notice=zelda_items.equip(self.emu,key,snap)
+        if not ok:
+            context=snap or {}
+            print("BananaZelda equip rejected: item=%s module=%s submodule=%s ready=%s paused=%s reason=%s"%
+                  (key,context.get("module"),context.get("submodule"),context.get("equip_ready"),
+                   getattr(self.emu,"paused",False),notice),flush=True)
         self.toast(notice)
 
     def draw_items(self, c):
@@ -416,11 +422,15 @@ class Companion:
 
     def close(self):
         self.stop_reading.set()
-        if self.thread:
-            self.thread.join(timeout=2)
-        self.cache.close()
-        self.emu.stop()
-        self.backend.unlease()
+        # Pause/exit the actual game before waiting for a map or monitor.
+        # A busy lower-screen worker must not keep the game simulation alive.
+        try:
+            self.emu.stop()
+        finally:
+            if self.thread:
+                self.thread.join(timeout=.3)
+            try:self.cache.close()
+            finally:self.backend.unlease()
 
 
 def main():

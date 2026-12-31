@@ -91,9 +91,17 @@ def main():
         assert request(21,1)==5 and read(0x202)==selected
         assert request(11,1,[1])==3 and read(0x202)==selected # active Y button
         step(20);pulse(3,40);print('inventory menu',read(0x10,2).hex(),flush=True)
-        assert read(0x10)[0]==14 and request(5,2)==3
+        assert read(0x10,2)==b'\x0e\x01' and read(0x200)==b'\x04'
+        menu_fixture=os.getenv('NATIVE_ITEMS_TEST_MENU_STATE')
+        if menu_fixture:
+            Path(menu_fixture).write_bytes(state().raw)
+        assert request(5,2)==1 and read(0x202)==b'\x05' and read(0x303)==b'\x0a'
+        assert request(11,1)==1 and read(0x202)==b'\x0b'
+        assert request(16,1)==5 and request(13,1)==4
+        assert read(0xf340,20)==inventory and C.string_at(sram,0x2000)==before_sram
         pulse(3,40);step(10)
         assert read(0x10)[0] in (7,9,11)
+        assert read(0x202)==b'\x0b' and read(0x303)==b'\x09'
         assert request(4,3)==1
         # This subsequent explicit Y input proves the normal game uses the
         # selected item. Equip itself did not consume bombs or alter inventory.
@@ -102,7 +110,7 @@ def main():
         saved=state();before=mb();C.memmove(box+5,bytes(((before[9]+1)&255,11,1,0xA5)),4)
         assert state().raw==saved.raw,'mailbox must not serialize'
         assert lib.retro_unserialize(saved,len(saved)) and mb()[8]==0
-        print('PASS real game title/menu/unowned/stale/gear gates, 19 Y items and exact HUD mappings; explicit Y consumed bomb, equip did not; mailbox omitted from save',flush=True)
+        print('PASS real game title/unowned/stale/gear gates, open inventory menu touch and selection preserved after close, 19 Y items and exact HUD mappings; explicit Y consumed bomb, equip did not; mailbox omitted from save',flush=True)
         before=mb();C.memmove(box+5,bytes(((before[9]+1)&255,5,2,0xA5)),4)
         lib.retro_reset();assert mb()[:5]==MAGIC and mb()[8]==0
     finally:

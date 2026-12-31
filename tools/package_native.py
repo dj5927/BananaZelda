@@ -11,7 +11,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 from package_zelda import FILES, ROOT
 
 EXTRA=["native-wide/README.md","native-wide/include/libretro.h","native-wide/build_native.py",
-       "native-wide/native_core.c","native-wide/jpkr_render.inc","native-wide/native_state.inc","native-wide/native_items.inc","native-wide/prepare_jpkr_assets.py"]
+       "native-wide/native_core.c","native-wide/jpkr_render.inc","native-wide/jpkr_hud.inc","native-wide/native_state.inc","native-wide/native_items.inc","native-wide/prepare_jpkr_assets.py"]
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--core",type=Path,required=True)

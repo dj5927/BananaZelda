@@ -31,6 +31,9 @@ def main():
     rtl=(src/"zelda_rtl.c").read_text(encoding="utf8")
     if rtl.count("void ZeldaWriteSram() {")!=2:raise SystemExit("unexpected engine write paths")
     rtl=rtl.replace("void ZeldaWriteSram() {","void ZeldaWriteSram() { return; // SRAM owned by frontend")
+    needle="  Hud_ApplyTextTablePatch(hud_patch.ptr, hud_patch.size);"
+    if rtl.count(needle)!=1:raise SystemExit("unexpected HUD language hook")
+    rtl=rtl.replace(needle,needle+"\n  extern void NativeHudLoadJpkr(MemBlk, unsigned);\n  NativeHudLoadJpkr(g_zenv.dialogue_font_blk, g_zenv.dialogue_flags);")
     rtl_path=a.out/"zelda_rtl_native.c";rtl_path.write_text(rtl+"\n"+(ROOT/"native_state.inc").read_text(encoding="utf8"),encoding="utf8")
     files=[f for f in sorted(src.glob("*.c")) if f.name not in
            {"main.c","opengl.c","glsl_shader.c","second_screen.c","zelda_rtl.c","dump_state.c","messaging.c","hud.c"}]
@@ -46,7 +49,14 @@ def main():
     files.append(msg_path)
     # Extend only the generated HUD copy, not the pinned source or save data.
     hud_path=a.out/"hud_native.c"
-    hud_path.write_text((src/"hud.c").read_text(encoding="utf8")+"\n"+(ROOT/"native_items.inc").read_text(encoding="utf8"),encoding="utf8")
+    hud=(src/"hud.c").read_text(encoding="utf8")
+    needle="void Hud_DrawAbilityBox() {"
+    if hud.count(needle)!=1:raise SystemExit("unexpected HUD table hook")
+    hud=hud.replace(needle,(ROOT/"jpkr_hud.inc").read_text(encoding="utf8")+"\n"+needle)
+    needle="src_p = &kHudMirrorItemText[(link_item_mirror - 2) * 16];"
+    if hud.count(needle)!=1:raise SystemExit("unexpected mirror table hook")
+    hud=hud.replace(needle,"src_p = (g_jpkr_hud_loaded && link_item_mirror >= 3) ? g_jpkr_mirror_extra : kHudMirrorItemText;")
+    hud_path.write_text(hud+"\n"+(ROOT/"native_items.inc").read_text(encoding="utf8"),encoding="utf8")
     files.append(hud_path)
     dump=(src/"dump_state.c").read_text(encoding="utf8")
     if a.windows:

@@ -128,6 +128,21 @@ def jp_graphics(rom):
         (bg if i<115 else spr).append(item)
     return pack(spr),pack(bg)
 
+# Exact Passion Pay JP table addresses: verified via the bank 0D indexed
+# LDA operands at 6ECD2/6EBD7/6EC0E/6EC7C/6EC45/6ECB2/6E824/6E6F7.
+# JP mirror has two alternate names; subsequent tables shift by 0x20.
+HUD_TABLES=((0x6f1c9,320),(0x6f449,128),(0x6f549,16),(0x6f569,32),
+            (0x6f5a9,32),(0x6f5e9,48),(0x6f951,20),(0x6f979,80))
+
+def extract_hud(rom):
+    out=bytearray(b"BZHUD01\0")
+    for offset,count in HUD_TABLES:
+        part=rom[offset:offset+count*2]
+        if len(part)!=count*2 or any((v&0x3ff)>=384 for v in struct.unpack("<"+str(count)+"H",part)):
+            raise ValueError("invalid JP-KR HUD table")
+        out.extend(part)
+    return bytes(out)
+
 def convert(base,rom):
     if len(rom)==0x200200:rom=rom[512:]
     if hashlib.sha256(rom).hexdigest()!=JP_SHA256:raise ValueError("unsupported JP-KR revision")
@@ -140,7 +155,7 @@ def convert(base,rom):
     dialogue.append(pack([base_dict,pack(messages)]))
     # Base free-form name/digit glyphs remain available to the US-native file
     # name workflow; the JP-KR dialogue uses its own direct glyph IDs.
-    fonts.append(pack([base_font[0],base_font[1],atlas]))
+    fonts.append(pack([base_font[0],base_font[1],atlas,extract_hud(rom)]))
     maps.append(pack([b"jpkr",bytes([1,1,2|8])]))
     a[94:97]=[pack(dialogue),pack(fonts),pack(maps)]
     a[57]=rom[0x80000:0x87000]  # original Link sprite tiles

@@ -70,6 +70,19 @@ class NativeMenuTests(unittest.TestCase):
         self.tap(316);self.c.input(('rightstick',-1));self.assertEqual(self.c.tab,2)
         self.tap(316);self.c.input(('rightstick',-1));self.assertEqual(self.c.tab,1)
 
+    def test_f_chords_and_menu_preserve_current_tab(self):
+        for tab in range(3):
+            self.c.tab=tab
+            # Both hotkey orders and the retired F+Down tab binding.
+            for key in (313,311,310,545):
+                self.key(316,True);self.key(key,True)
+                self.c.input(('rightstick',1))
+                self.key(key,False);self.key(316,False)
+                self.assertEqual(self.c.tab,tab)
+            self.tap(316);self.assertTrue(self.c.menu.opened)
+            self.c.input(('rightstick',-1));self.tap(316)
+            self.assertEqual(self.c.tab,tab)
+
     def test_items_touch_only_owned_y_items_highlights_selected(self):
         from unittest.mock import patch
         parts=fake_parts();inventory=parts[zelda.READS[2]]
@@ -87,11 +100,39 @@ class NativeMenuTests(unittest.TestCase):
         self.c.snapshot['equip_ready']=False;self.c.draw()
         self.assertFalse(any(h['key'].startswith('equip_') for h in self.c.canvas.hits))
 
+        # A real in-game Start inventory menu is module 14/submodule 1;
+        # unlike the map, message, save or other submodules it allows equip.
+        parts[zelda.READS[0]][0:2]=bytes((14,1))
+        parts[zelda.READS[1]][0]=7
+        self.c.snapshot=zelda.parse_snapshot(parts);self.c.draw()
+        self.assertTrue(self.c.snapshot['equip_ready'])
+        self.assertIn('equip_bow',{h['key'] for h in self.c.canvas.hits})
+        parts[zelda.READS[0]][1]=2
+        self.assertFalse(zelda.parse_snapshot(parts)['equip_ready'])
+
     def test_failed_pause_returns_capture(self):
         def fail(*args):raise emu.EmuError('no pause')
         self.emulator.set_paused=fail;self.tap(316);self.assertFalse(self.c.menu.opened);self.assertEqual(self.backend.captures,[True,False])
 
 class CommandOrderTests(unittest.TestCase):
+    def test_exit_pauses_before_cleanup_and_quits_without_resume(self):
+        from unittest.mock import Mock
+        runner=emu.Emulator();runner.proc=Mock();runner.proc.poll.return_value=None
+        runner.native_menu=True;runner.proc.returncode=0;commands=[]
+        runner.send=lambda cmd:(commands.append(cmd) or True)
+        runner.proc.terminate.side_effect=lambda:commands.append('SIGTERM')
+        worker=threading.Thread(target=runner._press,args=(runner.proc,runner.keys),daemon=True)
+        worker.start();runner.press('SAVE_STATE');runner.stop()
+        self.assertIn('PAUSE_TOGGLE',commands);self.assertEqual(commands[-1],'SIGTERM')
+        self.assertLess(commands.index('SAVE_STATE'),commands.index('SIGTERM'))
+        runner.proc.poll.return_value=0
+        worker.join(.6)
+        runner.proc=Mock();runner.proc.poll.return_value=None;runner.proc.returncode=0;commands.clear()
+        runner.proc.terminate.side_effect=lambda:commands.append('SIGTERM')
+        worker=threading.Thread(target=runner._press,args=(runner.proc,runner.keys),daemon=True)
+        worker.start();runner.paused=True;runner.stop();self.assertEqual(commands,['SIGTERM'])
+        runner.proc.poll.return_value=0;worker.join(.6)
+
     def test_pause_resume_follows_pending_save(self):
         from unittest.mock import Mock
         runner=emu.Emulator();runner.proc=Mock();runner.proc.poll.return_value=None

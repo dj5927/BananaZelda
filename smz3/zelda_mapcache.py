@@ -186,10 +186,12 @@ class MapCache:
         if self.job is not None:
             try:self.job.stdin.close()
             except OSError:pass
-            try:self.job.wait(timeout=.5)
+            try:self.job.wait(timeout=.35)
             except subprocess.TimeoutExpired:
+                # Map worker only writes atomically replaced, rebuildable
+                # cache files, never game saves. Do not delay game exit.
                 self.job.terminate()
-                try:self.job.wait(timeout=2)
+                try:self.job.wait(timeout=.35)
                 except subprocess.TimeoutExpired:self.job.kill();self.job.wait()
             self.job.stdout.close()
             self.job=None

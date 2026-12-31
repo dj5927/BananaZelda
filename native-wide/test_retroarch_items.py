@@ -67,7 +67,8 @@ def run(root,ra,core,data):
                 proc.stdin.write('LOAD_STATE_SLOT 0\n');proc.stdin.flush();time.sleep(1.0);deadline=time.monotonic()+15
                 while True:
                     module=read(0x7e0010,2)
-                    if module==b'\x07\x00':break
+                    expected=bytes.fromhex(os.getenv('NATIVE_ITEMS_TEST_MODULE','0700'))
+                    if module==expected:break
                     assert time.monotonic()<deadline,module;time.sleep(.1)
                 real=read(0x7ef340,20);assert real[3]==3 and real[10]==1,real
                 for item,value,y_mode in [(11,1,9),(4,3,1)]:
@@ -81,7 +82,7 @@ def run(root,ra,core,data):
                     assert after[10]==1 and after[11]==item,after
                     assert read(0x7e0202,1)==bytes([item]) and read(0x7e0303,1)==bytes([y_mode])
                     assert read(0x7ef340,20)==real
-                print('PASS actual RA core state module0700; positive equip lamp and bombs on real mailbox, HUD/action selection correct, inventory untouched',root,flush=True)
+                print('PASS actual RA core state module'+expected.hex()+'; positive equip lamp and bombs on real mailbox, HUD/action selection correct, inventory untouched',root,flush=True)
         finally:
             if proc.poll() is None:
                 proc.stdin.write('QUIT\n');proc.stdin.flush()

@@ -1174,7 +1174,8 @@ class Input:
                     out.append(("touch",) + t)
             elif self.tab_stick_enabled and kind==EV_ABS and code==d.get("tab_axis") and d.get("tab_stick"):
                 direction=d["tab_stick"].feed(value)
-                if direction and not self.modal_capture:out.append(("rightstick",direction))
+                if direction and not self.modal_capture and not getattr(self,"modal_release",False) and not any(316 in pad.get("down",()) for pad in self.devices.values()):
+                    out.append(("rightstick",direction))
             elif kind == EV_KEY and value != 2 and code in PAD_CODES:
                 (d["down"].add if value else d["down"].discard)(code)
                 out.append(("key", code, bool(value)))
@@ -1204,7 +1205,11 @@ class Input:
             self.grab(fd, False)
             events = [(EV_KEY, c, v) for c in sorted(gone) for v in (1, 0)]
             if not want:
-                events += self.stick_events(fd, d["axes"])
+                # The native Zelda core never consumes the right horizontal
+                # axis; our tab listener does. Do not inject a synthetic
+                # extreme on that axis when releasing the F/menu grab.
+                axes=[a for a in d["axes"] if a!=d.get("tab_axis")]
+                events += self.stick_events(fd, axes)
             self.inject(fd, events)
             known, d["known"] = d["known"] - gone, None
             if want:

@@ -144,6 +144,9 @@ class Emulator:
         self.tuner = None               # music.Tuner, while a pack plays
         self.on_exit = lambda: None
         self.log = None
+        self.native_state_dir = None
+        self.native_state_stem = None
+        self.pending_save = None
 
     # -- life ------------------------------------------------------------
 
@@ -194,6 +197,9 @@ class Emulator:
                        video_gpu_screenshot="false", input_driver="sdl2",
                        input_joypad_driver="sdl2")
         self.native_menu = bool(options.get("native_core"))
+        self.native_state_dir = os.path.join(folder,"states")
+        self.native_state_stem = os.path.splitext(os.path.basename(rom))[0]
+        self.pending_save = None
         if self.native_menu:
             opt_path = os.path.join(folder, "native-options.cfg")
             with open(opt_path, "w") as f:
@@ -300,6 +306,7 @@ class Emulator:
                 self.at += 1 if up else -1
                 time.sleep(0.05)
             if key and key.startswith("LOAD_STATE"):
+                self.pending_save=None
                 self.quiet_until = time.monotonic() + 1.5
                 with self.lock:             # not in the middle of a mailbox exchange
                     self.send(key)
@@ -307,6 +314,10 @@ class Emulator:
                 self.loads += 1
                 self.quiet_until = self.loaded_at + 1.0
             elif key:
+                if key=="RESET":self.pending_save=None
+                if key=="SAVE_STATE" and getattr(self,"native_menu",False):
+                    path=os.path.join(self.native_state_dir,self.native_state_stem+".state"+(str(self.at) if self.at else "")) if self.native_state_dir else None
+                    self.pending_save=(path,self._state_stamp(path),time.monotonic())
                 self.send(key)
             time.sleep(0.05 if key else 0)
 
@@ -329,6 +340,54 @@ class Emulator:
         if proc is None or proc.poll() is not None:
             return
         self.held.clear()
+        if getattr(self,"native_menu",False):
+            started=time.monotonic()
+            # An open menu is already paused. Never resume it to quit.
+            # Do not take the monitor lock. The firmware handles pause via
+            # stdin, but its QUIT command can be ignored while paused.
+            if not self.paused:
+                self.paused=self.send("PAUSE_TOGGLE")
+            # Preserve a prior explicitly requested save/slot command. The
+            # queue's barrier means it has reached the frontend, not merely
+            # that the UI has enqueued it. No new UI commands after quit.
+            barrier=threading.Event();self.keys.put((barrier,None))
+            barrier.wait(.65)
+            # A command reaching stdin is not proof its save task ran. Wait
+            # only when an explicit recent save is still unconfirmed.
+            pending=self.pending_save
+            if pending and pending[0]:
+                path,previous,sent=pending
+                deadline=min(sent+2.5,time.monotonic()+2.0)
+                retried=False
+                while proc.poll() is None and time.monotonic()<deadline:
+                    if path and self._state_stamp(path) not in (None,previous):break
+                    # The original command may have been coalesced with a
+                    # simultaneous pause. Retry once, on the frozen frame.
+                    if not retried and time.monotonic()-sent>=.40:
+                        target=os.path.join(self.native_state_dir,self.native_state_stem+".state"+(str(self.at) if self.at else ""))
+                        # Never retry a save into a subsequently selected slot.
+                        if target==path:self.send("SAVE_STATE")
+                        retried=True
+                    time.sleep(.03)
+                if path and self._state_stamp(path) in (None,previous):
+                    print("BananaZelda exit: explicit state save not confirmed",flush=True)
+            # The exact firmware RA catches SIGTERM, runs its normal exit
+            # path and flushes SRAM. A verified direct signal avoids the
+            # otherwise unnecessary eight-second stdin QUIT timeout.
+            if proc.poll() is None:proc.terminate()
+            print("BananaZelda exit: graceful SIGTERM %.3fs"%(time.monotonic()-started),flush=True)
+            try:
+                proc.wait(min(wait,3.0))
+            except subprocess.TimeoutExpired:
+                print("BananaZelda exit: waiting for orderly save flush",flush=True)
+                try:proc.wait(3.0)
+                except subprocess.TimeoutExpired:
+                    # Never report an orderly exit or force-kill unflushed
+                    # user SRAM. Keep the original save recovery semantics.
+                    print("BananaZelda exit: frontend did not finish orderly shutdown",flush=True)
+                    raise EmuError("frontend did not finish orderly shutdown")
+            print("BananaZelda exit: frontend finished %.3fs rc=%s"%(time.monotonic()-started,proc.returncode),flush=True)
+            return
         if self.paused:
             self.send("PAUSE_TOGGLE")
             time.sleep(0.05)
@@ -340,6 +399,13 @@ class Emulator:
                 return
             except subprocess.TimeoutExpired:
                 wait = 3.0
+
+    @staticmethod
+    def _state_stamp(path):
+        try:
+            st=os.stat(path)
+            return (st.st_mtime_ns,st.st_size) if st.st_size else None
+        except (OSError,TypeError):return None
 
     # -- commands --------------------------------------------------------
 

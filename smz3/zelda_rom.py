@@ -140,7 +140,12 @@ def native_identity(path):
             raise ValueError("not JP-KR profile")
     except (ValueError,struct.error,TypeError) as e:
         raise RomError("Native mode requires a valid Passion Pay JP-KR asset pack") from e
-    return hashlib.sha256(b).hexdigest()
+    digest=hashlib.sha256(b).hexdigest()
+    # Only this byte-verified HUD-only update shares Test 4–6's profile
+    # folder, preserving settings, numbered snapshots, and the SRAM alias.
+    if digest == "a37236df8f388a2fc7ba9a995124ef794363962c6a52455cb1cef149b6f4e765":
+        return "9848ea8663d70b896b2b9ba17263cdb1590002a256e04213825170f8fc44bd45"
+    return digest
 
 # Test 4 only adds a matching frontend UI bank. It does not change the
 # underlying cartridge or SRAM layout. Keep the existing battery save root;

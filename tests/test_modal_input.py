@@ -29,14 +29,20 @@ class ModalInputTests(unittest.TestCase):
         self.assertEqual(feed([(0,30000),(1,-30000),(4,30000),(3,2000),(3,30000),(3,32000)]),[('rightstick',1)])
         self.assertEqual(feed([(3,0),(3,-30000)]),[('rightstick',-1)])
         inp.modal_capture=True;self.assertEqual(feed([(3,0),(3,30000)]),[])
+        inp.modal_capture=False;inp.devices[10]['down'].add(316)
+        self.assertEqual(feed([(3,0),(3,-30000)]),[])
+        inp.devices[10]['down'].clear();inp.modal_release=True
+        self.assertEqual(feed([(3,0),(3,30000)]),[])
+        inp.modal_release=False
+        self.assertEqual(feed([(3,0),(3,-30000)]),[('rightstick',-1)])
 
     def test_modal_grab_and_deferred_release(self):
         inp=device.Input.__new__(device.Input);inp.playing=True;inp.modal_capture=False;inp.modal_release=False
-        inp.devices={10:{'path':'pad','touch':None,'down':set(),'known':None,'axes':[0,1]},
+        inp.devices={10:{'path':'pad','touch':None,'down':set(),'known':None,'axes':[0,1,3],'tab_axis':3},
                      11:{'path':'f','touch':None,'down':set(),'known':None,'axes':[]},
                      12:{'path':'lcd','touch':object()}}
         grabs=[];injected=[];inp.grab=lambda fd,on:grabs.append((fd,on));inp.held=lambda fd:set(inp.devices[fd]['down'])
-        inp.resync=lambda fd:[];inp.inject=lambda fd,events:injected.append((fd,events));inp.stick_events=lambda fd,axes:[(device.EV_ABS,0,0)] if axes else []
+        inp.resync=lambda fd:[];inp.inject=lambda fd,events:injected.append((fd,events));inp.stick_events=lambda fd,axes:[(device.EV_ABS,a,0) for a in axes]
         inp.capture_menu(True);self.assertEqual(grabs,[(10,True),(11,True)])
         # Navigation stays grabbed after F is released. The virtual gamepad
         # never sees the menu's A press, even when A closes the screen.
@@ -46,7 +52,7 @@ class ModalInputTests(unittest.TestCase):
         self.assertTrue(inp.modal_release)
         inp.devices[10]['down'].clear();inp.share(10);inp.finish_menu_release()
         self.assertEqual(grabs[-1],(10,False));self.assertFalse(inp.modal_release)
-        self.assertIn((10,[(device.EV_ABS,0,0)]),injected)
+        self.assertIn((10,[(device.EV_ABS,0,0),(device.EV_ABS,1,0)]),injected)
         self.assertIsNone(inp.devices[10]['known'])
         inp.capture_menu(True);inp.give_back();self.assertFalse(inp.modal_capture);self.assertIsNone(inp.devices[11]['known'])
 
