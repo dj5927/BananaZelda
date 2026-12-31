@@ -33,7 +33,7 @@ def main():
     rtl=rtl.replace("void ZeldaWriteSram() {","void ZeldaWriteSram() { return; // SRAM owned by frontend")
     rtl_path=a.out/"zelda_rtl_native.c";rtl_path.write_text(rtl+"\n"+(ROOT/"native_state.inc").read_text(encoding="utf8"),encoding="utf8")
     files=[f for f in sorted(src.glob("*.c")) if f.name not in
-           {"main.c","opengl.c","glsl_shader.c","second_screen.c","zelda_rtl.c","dump_state.c","messaging.c"}]
+           {"main.c","opengl.c","glsl_shader.c","second_screen.c","zelda_rtl.c","dump_state.c","messaging.c","hud.c"}]
     messaging=(src/"messaging.c").read_text(encoding="utf8")
     needle="uint32 Text_DecodeCmd(uint8 a, const uint8 *src) {"
     if messaging.count(needle)!=1:raise SystemExit("unexpected message decoder")
@@ -44,6 +44,10 @@ def main():
     messaging=messaging.replace("if (c != 0x59)","if (c != 0x59 && c != 0x1ff)",1)
     msg_path=a.out/"messaging_native.c";msg_path.write_text(messaging,encoding="utf8")
     files.append(msg_path)
+    # Extend only the generated HUD copy, not the pinned source or save data.
+    hud_path=a.out/"hud_native.c"
+    hud_path.write_text((src/"hud.c").read_text(encoding="utf8")+"\n"+(ROOT/"native_items.inc").read_text(encoding="utf8"),encoding="utf8")
+    files.append(hud_path)
     dump=(src/"dump_state.c").read_text(encoding="utf8")
     if a.windows:
         dump="#include <io.h>\n#include <direct.h>\n"+dump.replace("mkdir(root, 0777)","_mkdir(root)").replace("mkdir(out, 0777)","_mkdir(out)").replace("fsync(fileno(f))","_commit(_fileno(f))")

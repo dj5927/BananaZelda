@@ -40,7 +40,32 @@ static unsigned width = 398, height = 224, render_flags, extra = 71;
 static float aspect = 16.0f / 9.0f;
 static uint32 pixels[(256 + 2 * kPpuExtraLeftRight) * 240];
 static int16 samples[735 * 2];
-static struct retro_memory_descriptor maps[2];
+/* An isolated frontend command mailbox, neither WRAM nor SRAM and never
+ * serialized. RA SRAM/state layouts are unchanged. */
+#define ITEM_MAILBOX_ADDR 0x1100000u
+static uint8_t item_mailbox[16];
+static struct retro_memory_descriptor maps[3];
+extern uint8 NativeHudEquip(uint8 item,uint8 expected);
+static void item_mailbox_reset(void) {
+    memset(item_mailbox,0,sizeof(item_mailbox));
+    memcpy(item_mailbox,"BZIT",4);item_mailbox[4]=1;
+}
+static void item_mailbox_refresh(void) {
+    uint8 item=hud_cur_item;
+    item_mailbox[11]=item;
+    item_mailbox[12]=(item>0&&item<=20)?(&link_item_bow)[item-1]:0;
+}
+static void item_mailbox_dispatch(unsigned mask) {
+    // Request fields [5]=seq,[6]=Y slot,[7]=expected current inventory byte,
+    // [8]=commit marker. Only acknowledge after validating on the game thread.
+    if(item_mailbox[8]!=0xA5)return;
+    uint8 seq=item_mailbox[5], item=item_mailbox[6], value=item_mailbox[7];
+    item_mailbox[8]=0;
+    const unsigned busy=(1u<<RETRO_DEVICE_ID_JOYPAD_Y)|(1u<<RETRO_DEVICE_ID_JOYPAD_START)|
+                        (1u<<RETRO_DEVICE_ID_JOYPAD_SELECT)|(1u<<RETRO_DEVICE_ID_JOYPAD_X);
+    item_mailbox[10]=(mask&busy)?3:NativeHudEquip(item,value);
+    item_mailbox_refresh();item_mailbox[9]=seq;
+}
 
 MemBlk FindInAssetArray(int a, int idx) {
     if (a < 0 || a >= kNumberOfAssets) return (MemBlk){0, 0};
@@ -126,7 +151,10 @@ static void expose_maps(void) {
     maps[0].start=0x7e0000;maps[0].len=0x20000;maps[0].addrspace="WRAM";
     maps[1].flags=RETRO_MEMDESC_SAVE_RAM; maps[1].ptr=g_zenv.sram;
     maps[1].start=0x1000000;maps[1].len=0x2000;maps[1].addrspace="SRAM";
-    struct retro_memory_map m={maps,2};
+    item_mailbox_reset();
+    maps[2].ptr=item_mailbox;maps[2].start=ITEM_MAILBOX_ADDR;
+    maps[2].len=sizeof(item_mailbox);maps[2].addrspace="BANANA_ITEMS";
+    struct retro_memory_map m={maps,3};
     if(env_cb)env_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS,&m);
 }
 
@@ -185,7 +213,7 @@ bool retro_load_game(const struct retro_game_info *g) {
     return true;
 }
 bool retro_load_game_special(unsigned t,const struct retro_game_info *i,size_t n){(void)t;(void)i;(void)n;return false;}
-void retro_reset(void) {if(loaded)ZeldaReset(true);}
+void retro_reset(void) {if(loaded){item_mailbox_reset();ZeldaReset(true);}}
 void retro_run(void) {
     if(!loaded)return;
     if(input_poll)input_poll();
@@ -209,7 +237,9 @@ void retro_run(void) {
             else if(y > 13107) mask|=1u<<RETRO_DEVICE_ID_JOYPAD_DOWN;
         }
     }
+    item_mailbox_dispatch(mask);
     ZeldaRunFrame((int)mask);
+    item_mailbox_refresh();
     unsigned flags=render_flags;
     // Intro fade/sword merge switches main/subscreen composition midway.
     // The fast whole-line PPU loses most logo pixels at that switch even
@@ -273,6 +303,7 @@ bool retro_serialize(void *data,size_t size){
     return true;
 }
 bool retro_unserialize(const void *data,size_t size){
+    item_mailbox_reset();
     if(!data||!state_payload||size!=retro_serialize_size())return false;
     const uint8 *p=data;
     if(memcmp(p,"BZJPKR01",8)||u32le(p+8)!=(uint32)profile_hash||u32le(p+12)!=(uint32)(profile_hash>>32)||

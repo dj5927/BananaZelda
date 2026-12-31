@@ -1,18 +1,16 @@
 """Zelda-only companion: one normal cartridge, no seed, network or SRAM writes."""
 import argparse
-from collections import OrderedDict
 import os
 from pathlib import Path
 import signal
 import struct
-import subprocess
 import sys
 import threading
 import time
 import traceback
-import zlib
 
-from . import emu, hotkeys, icons, mapmaker, ui, zelda_rom
+from . import bananamenu, emu, hotkeys, icons, ui, zelda_rom, zelda_items
+from .zelda_mapcache import MapCache, create_map
 
 DATA = "/data/zelda-companion"
 READS = ((0x7E0010, 0x92), (0x7E010C, 3), (0x7EF340, 0x50))
@@ -114,84 +112,17 @@ def parse_snapshot(parts):
     items["rupees"] = struct.unpack_from("<H", z, 0x62 - 0x40)[0]
     items["pendants"] = (val(0x74) & 7).bit_count()
     items["crystals"] = (val(0x7A) & 0x7F).bit_count()
-    return {"pos": pos, "items": items, "playing": True}
+    return {"pos": pos, "items": items, "playing": True,
+            "inventory_raw": bytes(z[:20]), "equip_ready": b[0] in (7,9,11) and b[1]==0}
 
 
-def read_snapshot(emulator):
-    return parse_snapshot(emulator.read_all(READS))
+SELECTED_ITEM_READ=(0x7E0202,1)
 
-
-def create_map(rom_path, key, target):
-    try:
-        os.nice(12)
-    except (AttributeError, OSError):
-        pass
-    data = Path(rom_path).read_bytes()
-    if not zelda_rom.identify(data):
-        raise zelda_rom.RomError("Unsupported ROM in map worker")
-    if key in ("z0", "z1"):
-        result = mapmaker.world(data, int(key[1]))
-    elif len(key) == 4 and key.startswith("r"):
-        room = int(key[1:], 16)
-        main = mapmaker.PLACES["main"]
-        if room >= len(main):
-            raise ValueError("Unknown room")
-        pixels = mapmaker.Rooms(data).draw(room, main[room])
-        result = 384, 384, pixels[384]
-    else:
-        raise ValueError("Unknown map key")
-    target = Path(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    mapmaker._keep(str(target), {key: result})
-
-
-class MapCache:
-    def __init__(self, backend, rom_path, folder):
-        self.backend, self.rom_path = backend, str(rom_path)
-        self.root = Path(folder) / ("maps-z-" + mapmaker.VERSION)
-        self.root.mkdir(parents=True, exist_ok=True)
-        self.kept, self.failed = OrderedDict(), set()
-        self.job, self.job_key = None, None
-
-    def service(self, key):
-        if self.job and self.job.poll() is not None:
-            if self.job.returncode != 0:
-                self.failed.add(self.job_key)
-            self.job, self.job_key = None, None
-        if key in self.kept:
-            self.kept.move_to_end(key)
-            return True
-        path = self.root / key
-        if path.is_file():
-            try:
-                w, h, pixels = mapmaker.unpack(path.read_bytes())[key]
-                if (w, h) != ((264, 264) if key.startswith("z") else (384, 384)):
-                    raise ValueError("wrong map dimensions")
-                self.backend.image(key, w, h, pixels, bottom=True)
-                self.kept[key] = True
-                while len(self.kept) > 5:
-                    self.backend.drop(self.kept.popitem(last=False)[0])
-                return True
-            except (OSError, ValueError, KeyError, struct.error, zlib.error):
-                self.failed.add(key)
-        elif self.job is None and key not in self.failed:
-            self.job_key = key
-            try:
-                self.job = subprocess.Popen([sys.executable, "-m", "smz3.zelda",
-                                             "--make-map", self.rom_path, key, str(path)],
-                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-            except OSError:
-                self.failed.add(key)
-        return False
-
-    def close(self):
-        if self.job and self.job.poll() is None:
-            self.job.terminate()
-            try:
-                self.job.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                self.job.kill()
-                self.job.wait()
+def read_snapshot(emulator, native=False):
+    parts=emulator.read_all(READS+(SELECTED_ITEM_READ,) if native else READS)
+    snap=parse_snapshot(parts)
+    if native:snap["selected_item"]=parts.get(SELECTED_ITEM_READ,b"\0")[0]
+    return snap
 
 
 class Companion:
@@ -221,6 +152,8 @@ class Companion:
         self.notice_until = 0
         self.shader = 0
         self.available_shaders = emu.shaders()
+        self.f_tap = False
+        self.menu = bananamenu.BananaMenu(self) if self.native_core else None
         self.backend.image("items", *icons.sheet(), bottom=True)
 
     def start(self):
@@ -230,7 +163,11 @@ class Companion:
             options = dict(integer=False, rewind=False, ff_speed=2, resume=False, top_messages=True)
             if self.native_core:
                 options["native_core"] = str(self.native_core)
+                if self.menu is None:self.menu=bananamenu.BananaMenu(self)
+                if hasattr(self.backend,"enable_tab_stick"):self.backend.enable_tab_stick()
+                options.update(self.menu.launch_options())
                 view = self.native_view
+                if view == "auto":view=options["native_view"]
                 if view == "auto":
                     panel = self.backend.display.panels[0]
                     view = "16:9" if max(panel.w,panel.h)/min(panel.w,panel.h) >= 1.65 else "4:3"
@@ -248,10 +185,10 @@ class Companion:
     def monitor(self):
         while not self.stop_reading.is_set() and self.emu.running:
             try:
-                if time.monotonic() < self.emu.quiet_until or self.emu.held:
+                if (self.menu and self.menu.opened) or time.monotonic() < self.emu.quiet_until or self.emu.held:
                     self.stop_reading.wait(.20)
                     continue
-                self.snapshot = read_snapshot(self.emu)
+                self.snapshot = read_snapshot(self.emu, bool(self.native_core))
                 delay = .15
             except (emu.EmuError, OSError, ValueError, struct.error):
                 self.snapshot = {"error": True}
@@ -302,20 +239,27 @@ class Companion:
         elif key in ("slot_up", "slot_down"):
             self.emu.set_slot(self.emu.slot + (1 if key == "slot_up" else -1))
         elif key == "pause":
-            self.emu.toggle_pause()
+            try:self.emu.toggle_pause()
+            except emu.EmuError:self.toast("일시정지 전환 실패")
         elif key == "fast":
             self.emu.toggle_fast()
         elif key == "quit":
             self.quit = True
         elif key == "menu":
-            self.emu.press("MENU_TOGGLE")
+            if self.menu:self.menu.open()
+            else:self.emu.press("MENU_TOGGLE")
         elif key == "fps":
-            self.emu.press("FPS_TOGGLE")
+            if self.menu:self.menu.toggle_fps()
+            else:self.emu.press("FPS_TOGGLE")
         elif key == "screenshot":
             self.emu.press("SCREENSHOT")
         elif key in ("shader", "shader_next") and self.available_shaders:
-            self.shader = (self.shader + 1) % len(self.available_shaders) if key == "shader_next" else (0 if self.shader else min(1, len(self.available_shaders)-1))
-            self.emu.set_shader(self.available_shaders[self.shader][1])
+            if self.menu:
+                delta=1 if key=="shader_next" else (-self.shader if self.shader else 1)
+                self.menu.toggle_shader(delta)
+            else:
+                self.shader = (self.shader + 1) % len(self.available_shaders) if key == "shader_next" else (0 if self.shader else min(1, len(self.available_shaders)-1))
+                self.emu.set_shader(self.available_shaders[self.shader][1])
 
     def toast(self, text):
         self.notice, self.notice_until = text, time.monotonic() + 2
@@ -329,9 +273,27 @@ class Companion:
             self.toast("한 번 더 누르면 실행됩니다")
 
     def input(self, event):
+        if event[0]=="rightstick":
+            if self.menu and not self.menu.opened and hotkeys.F not in self.hotkeys.down:
+                self.tab=(self.tab+event[1])%3
+            return
         if event[0] == "key":
-            for action, pressed in self.hotkeys.feed(event[1], event[2]):
-                self.action(action, pressed)
+            code,pressed=event[1:3]
+            if self.menu and self.menu.opened:
+                self.menu.key(code,pressed);return
+            tap=False
+            if self.menu:
+                if code==hotkeys.F:
+                    if pressed:
+                        if code not in self.hotkeys.down:self.f_tap=True
+                    else:tap=self.f_tap;self.f_tap=False
+                elif pressed and hotkeys.F in self.hotkeys.down:
+                    # Latch for the entire F hold, regardless of which key
+                    # is released first. F+R2 etc must never open the menu.
+                    self.f_tap=False
+            for action, down in self.hotkeys.feed(code,pressed):
+                self.action(action,down)
+            if tap:self.menu.open()
         elif event[0] == "touch" and len(event) == 4:
             _, phase, x, y = event
             def hit():
@@ -352,11 +314,13 @@ class Companion:
 
     def draw(self, starting=False):
         c = ui.Canvas()
+        if self.menu and self.menu.opened:
+            self.menu.draw(c);self.canvas=c;self.backend.present(None,c.ops);return
         c.th = ui.DARK if self.pos and self.pos[0] == "z1" else ui.ZELDA
         c.rect(0, 0, 640, 480, "#0c1d15")
         c.text(16, 10, "젤다 · Companion", 22, ui.INK, 1)
         c.text(624, 15, self.status, 15, ui.DIM, align="r", room=240)
-        for i, label in enumerate(("지도", "아이템", "빠른 설정")):
+        for i, label in enumerate(("지도", "아이템", "설정" if self.menu else "빠른 설정")):
             c.button("tab%d" % i, 14 + i*205, 43, 200, 42, label,
                      lambda i=i: self.switch(i), on=self.tab == i, size=20)
         if self.tab == 0:
@@ -383,7 +347,7 @@ class Companion:
         size = 264 if key.startswith("z") else 384
         left, top, side = 14, 98, 362
         c.rect(left, top, side, side, "#07110d")
-        if self.cache.service(key):
+        if self.cache.service(key,self.pos[1:] if self.pos and self.pos[0]==key else None):
             c.image(key, (0,0,size,size), left, top, side, side)
             if self.pos and self.pos[0] == key:
                 factor = side/(264 if key.startswith("z") else 64)
@@ -405,13 +369,31 @@ class Companion:
             c.text(390, 378, "루피  %d" % self.items["rupees"],18,ui.INK)
             c.text(390, 407, "크리스탈  %d / 7" % self.items["crystals"],17,ui.GOLD)
 
+    def equip_item(self,key):
+        if not self.native_core or (self.menu and self.menu.opened):return
+        snap=self.snapshot
+        ok,notice=zelda_items.equip(self.emu,key,snap)
+        self.toast(notice)
+
     def draw_items(self, c):
+        if self.native_core and self.items is not None:
+            c.text(320,105,"보유한 Y 아이템 터치 · 바로 장착",17,ui.GOLD,1,"c",room=590)
         if self.items is None:
             c.text(320, 105, "게임을 시작하면 아이템이 표시됩니다", 19, ui.DIM, 0, "c")
         for i, (key, name, _, variants) in enumerate(ITEMS):
             x, y = 14 + i%7*88, 138 + i//7*72
             value = self.items.get(key, 0) if self.items else 0
+            selected=bool(self.native_core and zelda_items.is_selected(key,self.snapshot))
+            selectable=bool(self.native_core and zelda_items.selectable(key,self.snapshot))
             c.rect(x,y,82,65,"#214b31" if value else "#15251d",5)
+            if selected:
+                c.rect(x,y,82,65,ui.GOLD,5)
+                c.rect(x+2,y+2,78,61,"#305d39",4)
+                c.text(x+72,y+3,"Y",14,ui.GOLD,1,"r")
+            elif selectable:
+                c.rect(x,y,82,65,"#49794a",5)
+                c.rect(x+1,y+1,80,63,"#214b31",4)
+            if selectable:c.hit("equip_"+key,x,y,82,65,lambda key=key:self.equip_item(key))
             if variants:
                 icon = variants[min(max(value-1,0), len(variants)-1)]
                 if icon in icons.NAMES:
@@ -426,11 +408,11 @@ class Companion:
     def draw_controls(self, c):
         c.text(18, 106, "저장 슬롯 %d" % self.emu.slot, 22,ui.GOLD,1)
         for i,(label,action) in enumerate((("저장","save"),("불러오기","load"),("이전 슬롯","slot_down"),("다음 슬롯","slot_up"),
-                                          ("일시정지 / 재개","pause"),("배속 전환","fast"),("RetroArch 메뉴","menu"),("게임 종료","quit"))):
+                                          ("일시정지 / 재개","pause"),("배속 전환","fast"),("게임 설정" if self.menu else "RetroArch 메뉴","menu"),("게임 종료","quit"))):
             c.button(action, 14+(i%2)*310, 145+(i//2)*72, 300,62,label,
                      lambda action=action: self.safe(action) if action in ("load","quit") else self.action(action),
                      size=21,on=(action=="fast" and self.emu.fast) or (action=="pause" and self.emu.paused))
-        c.text(17,445,"F + R1 저장  ·  F + L1 불러오기  ·  F + Start 종료",15,ui.DIM)
+        c.text(17,445,"F 메뉴 · F+R1 저장 · F+L1 불러오기 · F+R2 배속" if self.menu else "F + R1 저장 · F + L1 불러오기 · F + Start 종료",15,ui.DIM)
 
     def close(self):
         self.stop_reading.set()

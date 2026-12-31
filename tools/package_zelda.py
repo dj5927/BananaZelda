@@ -7,10 +7,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 FILES = [
     "smz3/__init__.py", "smz3/__main__.py", "smz3/zelda.py", "smz3/zelda_rom.py", "smz3/emu.py",
-    "smz3/device.py", "smz3/ui.py", "smz3/hotkeys.py", "smz3/icons.py",
+    "smz3/device.py", "smz3/ui.py", "smz3/bananamenu.py", "smz3/zelda_mapcache.py", "smz3/zelda_items.py", "smz3/hotkeys.py", "smz3/icons.py",
     "smz3/mapmaker.py", "smz3/rom.py", "smz3/z3cpu.py", "smz3/smalls.py",
     "smz3/border.py", "smz3/game.py", "smz3/data/game.json",
-    "smz3/data/places.json", "smz3/data/icons.json", "smz3/data/icons.png",
+    "smz3/data/places.json", "smz3/data/doors.json", "smz3/data/icons.json", "smz3/data/icons.png",
     "smz3/data/letters.json", "smz3/data/glyphs.json", "smz3/data/glyphs.png",
     "smz3/fonts/NanumGothic-Regular.ttf", "smz3/fonts/NanumGothic-Bold.ttf",
     "smz3/fonts/NanumGothic-OFL.txt", "smz3/fonts/Inter-LICENSE.txt",

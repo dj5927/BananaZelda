@@ -1057,6 +1057,36 @@ class TouchState:
         return None
 
 
+def right_stick_x_axis(axes):
+    """Same evdev axis pairs as BananaOS input.cpp: RX/RY, or Z/RZ."""
+    axes=set(axes)
+    if {3,4}<=axes:return 3
+    if {2,5}<=axes:return 2
+    return None
+
+
+class TabStick:
+    """One tab change per horizontal deflection; must recenter to rearm."""
+    def __init__(self,low,high,initial):
+        self.low,self.high=low,high
+        self.reset(initial)
+
+    def normalized(self,value):
+        center=(self.low+self.high)/2
+        return (value-center)/max(1,(self.high-self.low)/2)
+
+    def reset(self,value):
+        self.armed=abs(self.normalized(value))<=.25
+
+    def feed(self,value):
+        n=self.normalized(value)
+        if abs(n)<=.25:self.armed=True
+        elif abs(n)>=.65 and self.armed:
+            self.armed=False
+            return 1 if n>0 else -1
+        return 0
+
+
 class Input:
     """The pad and the bottom touchscreen. While a game runs and F is held, the pad is the companion's
     alone (EVIOCGRAB): the game doesn't get what is pressed with F. RetroArch can do that by itself, but
@@ -1064,6 +1094,9 @@ class Input:
     def __init__(self, folder="/dev/input"):
         self.folder = folder
         self.playing = False
+        self.modal_capture = False
+        self.modal_release = False
+        self.tab_stick_enabled = False
         self.devices = {}
         self.scan()
 
@@ -1092,12 +1125,28 @@ class Input:
                     start = (info(0)[0], info(1)[0]) if has(axes, 0) and has(axes, 1) else (0, 0)
                     self.devices[fd] = {"path": path, "touch": TouchState(x[1:3], y[1:3], start)}
                 elif any(has(keys, k) for k in PAD_CODES):
+                    axis_list=[n for n in range(64) if has(axes,n)]
                     self.devices[fd] = {"path": path, "touch": None, "down": set(), "known": None,
-                                        "axes": [n for n in range(64) if has(axes, n)]}
+                                        "axes": axis_list}
+                    if self.tab_stick_enabled:self.setup_tab_stick(fd)
                 else:
                     os.close(fd)
             except OSError:
                 os.close(fd)
+
+    def setup_tab_stick(self,fd):
+        d=self.devices[fd]
+        axis=right_stick_x_axis(d.get("axes",()))
+        if axis is None:return
+        try:
+            value,low,high=struct.unpack("iiiiii",fcntl.ioctl(fd,_ior(0x40+axis,24),bytes(24)))[:3]
+            if high>low:d["tab_axis"]=axis;d["tab_stick"]=TabStick(low,high,value)
+        except OSError:pass
+
+    def enable_tab_stick(self):
+        self.tab_stick_enabled=True
+        for fd,d in self.devices.items():
+            if not d["touch"]:self.setup_tab_stick(fd)
 
     def read(self, fd):
         out = []
@@ -1123,6 +1172,9 @@ class Input:
                     out[-1] = ("touch",) + t
                 elif t:
                     out.append(("touch",) + t)
+            elif self.tab_stick_enabled and kind==EV_ABS and code==d.get("tab_axis") and d.get("tab_stick"):
+                direction=d["tab_stick"].feed(value)
+                if direction and not self.modal_capture:out.append(("rightstick",direction))
             elif kind == EV_KEY and value != 2 and code in PAD_CODES:
                 (d["down"].add if value else d["down"].discard)(code)
                 out.append(("key", code, bool(value)))
@@ -1134,7 +1186,11 @@ class Input:
         """Takes the pad or gives it back. d["known"], while it is ours: the buttons the others (the game,
         bananad) still believe to be down, for they saw the press before we took it."""
         d = self.devices[fd]
-        want = keep and self.playing and 316 in d["down"]
+        # Modal menu owns the pad beyond the physical F hold. On closing,
+        # wait until buttons used in the menu have been released before
+        # returning the device (otherwise A/B/Start can leak into the game).
+        pending = self.modal_release and d["known"] is not None and bool(d["down"])
+        want = keep and self.playing and (self.modal_capture or pending or 316 in d["down"])
         try:
             if d["known"] is None:
                 if not want:
@@ -1159,8 +1215,21 @@ class Input:
             d["known"] = None
             return []
 
+    def capture_menu(self, on):
+        self.modal_capture = bool(on)
+        self.modal_release = not on
+        for fd, d in list(self.devices.items()):
+            if not d["touch"]:
+                self.share(fd)
+        self.finish_menu_release()
+
+    def finish_menu_release(self):
+        if self.modal_release and not any(d.get("known") is not None for d in self.devices.values() if not d["touch"]):
+            self.modal_release=False
+
     def give_back(self):
         """the game ended"""
+        self.modal_capture = self.modal_release = False
         self.playing = False
         for fd, d in list(self.devices.items()):
             if not d["touch"]:
@@ -1207,6 +1276,14 @@ class Input:
                 t.was = t.moved = False
                 return [("touch", "up", -100, -100)]    # let go somewhere: no button is pressed by it
             return []
+        if getattr(self,"tab_stick_enabled",False) and d.get("tab_stick"):
+            # A dropped input report/ownership transition must not synthesize
+            # a new tab change from an already-held or jittering stick.
+            try:
+                axis=d["tab_axis"]
+                value=struct.unpack("iiiiii",fcntl.ioctl(fd,_ior(0x40+axis,24),bytes(24)))[0]
+                d["tab_stick"].reset(value)
+            except OSError:pass
         now &= PAD_CODES
         out = [("key", c, False) for c in sorted(d["down"] - now)]
         out += [("key", c, True) for c in sorted(now - d["down"], key=lambda c: c != 316)]
@@ -1262,6 +1339,8 @@ class Backend:
         if time.monotonic() - self.scan_at > 5:     # a pad that came back after sleep
             self.scan_at = time.monotonic()
             self.input.scan()
+            if self.input.modal_capture:
+                self.input.capture_menu(True)
         try:
             ready = select.select(list(self.input.devices) + [self.wake_r], [], [], wait)[0]
         except (OSError, ValueError):
@@ -1274,7 +1353,14 @@ class Backend:
                     pass
             elif fd in self.input.devices:
                 out += self.input.read(fd)
+        self.input.finish_menu_release()
         return out
+
+    def menu_capture(self, on):
+        self.input.capture_menu(on)
+
+    def enable_tab_stick(self):
+        self.input.enable_tab_stick()
 
     def wake(self):
         try:

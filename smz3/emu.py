@@ -193,13 +193,19 @@ class Emulator:
                        video_fullscreen_y="1920", video_rotation="1",
                        video_gpu_screenshot="false", input_driver="sdl2",
                        input_joypad_driver="sdl2")
-        if options.get("native_core"):
+        self.native_menu = bool(options.get("native_core"))
+        if self.native_menu:
             opt_path = os.path.join(folder, "native-options.cfg")
             with open(opt_path, "w") as f:
                 f.write('bananazelda_native_view = "%s"\n' % options.get("native_view", "16:9"))
             cfg.update(savestate_auto_save="false", savestate_auto_load="false", rewind_enable="false",
                        video_scale_integer="false", aspect_ratio_index="22", video_shader_enable="false",
-                       core_options_path=opt_path, input_player1_analog_dpad_mode="1")
+                       core_options_path=opt_path, input_player1_analog_dpad_mode="1",
+                       input_menu_toggle="nul", input_menu_toggle_mbtn="nul", input_menu_toggle_gamepad_combo="0",
+                       fps_show=_b(options.get("native_fps")), audio_mute_enable=_b(options.get("native_muted")))
+            shader = options.get("native_shader")
+            if shader and shader in [p for _,p in shaders()]:
+                cfg.update(video_shader_enable="true",video_shader=shader)
         if options.get("integer") and options.get("border"):        # (its file, and the panel's size)
             cfg.update(border.settings(*options["border"]))
         # the hotkeys are the companion's: one bound in RetroArch's own settings too would work twice
@@ -285,6 +291,8 @@ class Emulator:
                 key, slot = keys.get(timeout=0.5)
             except queue.Empty:
                 continue
+            if isinstance(key,threading.Event):
+                key.set();continue
             while slot is not None and self.at != slot and proc.poll() is None:
                 # (RetroArch has no "go to slot n")
                 up = slot > self.at
@@ -378,7 +386,12 @@ class Emulator:
                     raise EmuError("no answer")
                 if r is None:
                     raise EmuError("no game")
-                if r.startswith(words[len(out)]):
+                # LOAD_STATE_SLOT in these firmware builds echoes without a
+                # newline. A following memory reply may share that same line.
+                prefix=words[len(out)]
+                if prefix.startswith("READ_CORE_MEMORY ") and r.startswith("LOAD_STATE_SLOT ") and prefix in r:
+                    r=r[r.index(prefix):]
+                if r.startswith(prefix):
                     out.append(r[len(words[len(out)]):].split())
                     if len(out) == len(words):
                         return out
@@ -477,9 +490,32 @@ class Emulator:
             self.press("FAST_FORWARD")
             self.fast = not self.fast
 
+    def set_paused(self, wanted):
+        """Set the native menu pause through the known stdin transport.
+        GET_STATUS on the custom core is not safe on the firmware's RA build;
+        all native pause actions use this same shadow state and command path.
+        """
+        # Before resuming, finish queued slot/save/load/reset commands on the
+        # same stdin stream; no snapshot command can run after resume merely
+        # because the player hit A twice quickly. Never hold the read lock
+        # while waiting (LOAD_STATE itself takes it).
+        if not wanted and self.paused and self.running:
+            barrier=threading.Event();self.keys.put((barrier,None))
+            if not barrier.wait(2.0):raise EmuError("menu command queue busy")
+        with self.lock:
+            previous=self.paused
+            if bool(wanted)!=previous:
+                if not self.running or not self.send("PAUSE_TOGGLE"):
+                    raise EmuError("pause command failed")
+                self.paused=bool(wanted)
+            return previous
+
     def toggle_pause(self):
-        self.press("PAUSE_TOGGLE")
-        self.paused = not self.paused
+        if getattr(self,"native_menu",False):
+            self.set_paused(not self.paused)
+        else:
+            self.press("PAUSE_TOGGLE")
+            self.paused = not self.paused
 
     def reset(self):
         self.quiet_until = time.monotonic() + 1.0

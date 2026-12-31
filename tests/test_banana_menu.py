@@ -1,0 +1,109 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import threading
+import unittest
+from smz3 import zelda, emu
+from test_zelda_standalone import MockBackend, MockEmu, fake_parts
+
+class Backend(MockBackend):
+    def __init__(self):super().__init__();self.captures=[];self.display=SimpleNamespace(panels=[SimpleNamespace(w=1920,h=1080)])
+    def menu_capture(self,on):self.captures.append(on)
+class Emulator(MockEmu):
+    def set_paused(self,on):
+        old=self.paused;self.paused=on;self.commands.append(('paused',on));return old
+    def toggle_fast(self):self.fast=not self.fast;self.commands.append('fast')
+    def press(self,key):self.commands.append(key)
+    def reset(self):self.commands.append('reset')
+    def set_shader(self,path):self.commands.append(('shader',path))
+
+class NativeMenuTests(unittest.TestCase):
+    def setUp(self):
+        zelda.set_fonts();self.temp=tempfile.TemporaryDirectory();self.backend=Backend();self.emulator=Emulator()
+        self.c=zelda.Companion(self.backend,self.emulator,Path(self.temp.name)/'owned.sfc',self.temp.name,
+                  Path(self.temp.name)/'jpkr.dat',Path(self.temp.name)/'native.so')
+        self.c.cache.service=lambda *a:False
+    def tearDown(self):self.c.close();self.temp.cleanup()
+    def key(self,k,v):self.c.input(('key',k,v))
+    def tap(self,k):self.key(k,True);self.key(k,False)
+    def test_f_tap_menu_pause_resume(self):
+        self.key(316,True);self.assertFalse(self.c.menu.opened)
+        self.key(316,False);self.assertTrue(self.c.menu.opened);self.assertTrue(self.emulator.paused)
+        self.c.draw();self.assertTrue(any(op[0]=='t' and 'F+R2' in op[3] for op in self.backend.bottom))
+        self.tap(316);self.assertFalse(self.c.menu.opened);self.assertFalse(self.emulator.paused)
+        self.assertEqual(self.backend.captures,[True,False]);self.assertNotIn('MENU_TOGGLE',self.emulator.commands)
+    def test_f_r2_both_release_orders(self):
+        for first,last in ((313,316),(316,313)):
+            self.key(316,True);self.key(313,True);self.key(first,False);self.key(last,False)
+            self.assertFalse(self.c.menu.opened)
+        self.assertEqual(self.emulator.commands.count('fast'),2);self.assertEqual(self.backend.captures,[])
+        self.tap(316);self.assertTrue(self.c.menu.opened)
+    def test_f_x_uses_banana_and_modal_keys_are_not_hotkeys(self):
+        self.key(316,True);self.key(307,True);self.assertTrue(self.c.menu.opened)
+        self.key(307,False);self.key(316,False)
+        self.tap(545);self.assertEqual(self.c.menu.row,1)
+        self.tap(547);self.assertEqual(self.emulator.slot,1)
+        self.tap(304);self.assertFalse(self.c.menu.opened)
+        self.assertNotIn('MENU_TOGGLE',self.emulator.commands)
+    def test_menu_confirm_load_and_keep_preexisting_pause(self):
+        self.emulator.paused=True;self.tap(316);self.c.menu.row=3;self.tap(305)
+        self.assertEqual(self.c.menu.confirm,'load');self.tap(305);self.assertNotIn('load',self.emulator.commands)
+        self.tap(305);self.tap(547);self.tap(305);self.assertIn('load',self.emulator.commands)
+        self.tap(316);self.assertTrue(self.emulator.paused)
+    def test_ratio_setting_persists_and_applies_on_restart(self):
+        self.tap(316);self.c.menu.row=5;self.tap(305);self.assertEqual(self.c.menu.page,'settings')
+        self.tap(547);self.assertEqual(self.c.menu.prefs['view'],'4:3')
+        self.assertEqual(json.loads((Path(self.temp.name)/'banana-menu.json').read_text())['view'],'4:3')
+        self.c.menu.row=5;self.tap(305);self.c.draw()
+        self.assertTrue(any(op[0]=='t' and op[3]=='F+R2' for op in self.backend.bottom))
+        self.tap(304);self.tap(304);self.tap(316)
+        self.c.start();self.assertEqual(self.emulator.opts['native_view'],'4:3')
+    def test_touch_settings_does_not_invoke_retroarch_menu(self):
+        self.c.tab=2;self.c.draw();hit=next(h for h in self.c.canvas.hits if h['key']=='menu');x,y,w,h=hit['box'];x+=w/2;y+=h/2
+        self.c.input(('touch','down',x,y));self.c.input(('touch','up',x,y));self.assertTrue(self.c.menu.opened)
+        self.assertNotIn('MENU_TOGGLE',self.emulator.commands)
+    def test_right_stick_cycles_tabs_and_ignores_open_menu(self):
+        for expected in (1,2,0):
+            self.c.input(('rightstick',1));self.assertEqual(self.c.tab,expected)
+        self.c.input(('rightstick',-1));self.assertEqual(self.c.tab,2)
+        self.tap(316);self.c.input(('rightstick',-1));self.assertEqual(self.c.tab,2)
+        self.tap(316);self.c.input(('rightstick',-1));self.assertEqual(self.c.tab,1)
+
+    def test_items_touch_only_owned_y_items_highlights_selected(self):
+        from unittest.mock import patch
+        parts=fake_parts();inventory=parts[zelda.READS[2]]
+        inventory[0]=2;inventory[4]=1 # usable bow and mushroom, not powder
+        snap=zelda.parse_snapshot(parts);snap['selected_item']=5
+        self.c.snapshot=snap;self.c.items=snap['items'];self.c.tab=1;self.c.draw()
+        keys={h['key'] for h in self.c.canvas.hits}
+        self.assertIn('equip_bow',keys);self.assertIn('equip_mushroom',keys)
+        for k in ('equip_powder','equip_hookshot','equip_sword','equip_shield','equip_mail'):
+            self.assertNotIn(k,keys)
+        self.assertTrue(any(op[0]=='t' and op[3]=='Y' for op in self.backend.bottom))
+        hit=next(h for h in self.c.canvas.hits if h['key']=='equip_bow');x,y,w,h=hit['box'];x+=w/2;y+=h/2
+        with patch('smz3.zelda.zelda_items.equip',return_value=(True,'OK')) as equip:
+            self.c.input(('touch','down',x,y));self.c.input(('touch','up',x,y));equip.assert_called_once_with(self.emulator,'bow',snap)
+        self.c.snapshot['equip_ready']=False;self.c.draw()
+        self.assertFalse(any(h['key'].startswith('equip_') for h in self.c.canvas.hits))
+
+    def test_failed_pause_returns_capture(self):
+        def fail(*args):raise emu.EmuError('no pause')
+        self.emulator.set_paused=fail;self.tap(316);self.assertFalse(self.c.menu.opened);self.assertEqual(self.backend.captures,[True,False])
+
+class CommandOrderTests(unittest.TestCase):
+    def test_pause_resume_follows_pending_save(self):
+        from unittest.mock import Mock
+        runner=emu.Emulator();runner.proc=Mock();runner.proc.poll.return_value=None
+        runner.paused=False;runner.native_menu=True;commands=[]
+        runner.send=lambda command:(commands.append(command) or True)
+        worker=threading.Thread(target=runner._press,args=(runner.proc,runner.keys),daemon=True)
+        worker.start()
+        try:
+            self.assertFalse(runner.set_paused(True))
+            runner.save_state();self.assertTrue(runner.set_paused(False))
+            self.assertEqual(commands,['PAUSE_TOGGLE','SAVE_STATE','PAUSE_TOGGLE'])
+        finally:
+            runner.proc.poll.return_value=0;worker.join(timeout=1)
+
+if __name__=='__main__':unittest.main()

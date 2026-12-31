@@ -130,7 +130,7 @@ class CompanionTests(unittest.TestCase):
         self.backend=MockBackend()
         self.emu=MockEmu()
         self.c=zelda.Companion(self.backend,self.emu,Path(self.temp.name)/"owned.sfc",self.temp.name)
-        self.c.cache.service=lambda key: False
+        self.c.cache.service=lambda *args: False
     def tearDown(self):
         self.c.close()
         self.temp.cleanup()

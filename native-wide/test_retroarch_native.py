@@ -58,6 +58,24 @@ def main():
             print("RA read:",result,"process:",proc.poll(),flush=True)
             if not result or "-1" in result:raise RuntimeError("RetroArch native WRAM read not verified")
             print("PASS real RetroArch command/memory bridge",flush=True)
+            if os.getenv("NATIVE_TEST_MENU"):
+                def counter():
+                    val=request("READ_CORE_MEMORY 7e001a 1","READ_CORE_MEMORY 7e001a ")
+                    if not val:raise RuntimeError("no frame counter reply")
+                    return val
+                time.sleep(1)
+                before=counter();time.sleep(.5);assert counter()!=before
+                proc.stdin.write("PAUSE_TOGGLE\n");proc.stdin.flush();time.sleep(.3)
+                paused=counter();time.sleep(.6);assert counter()==paused
+                proc.stdin.write("SAVE_STATE\n");proc.stdin.flush();time.sleep(1)
+                saved=next((x for x in p.rglob("*.state") if x.stat().st_size>270000),None)
+                if not saved:raise RuntimeError("state not saved while paused")
+                proc.stdin.write("LOAD_STATE_SLOT 0\n");proc.stdin.flush();time.sleep(.3)
+                paused=counter();time.sleep(.5);assert counter()==paused
+                proc.stdin.write("PAUSE_TOGGLE\n");proc.stdin.flush();time.sleep(.3)
+                resumed=counter();time.sleep(.6);assert counter()!=resumed
+                print("PASS paused save/load and resumed frame counter",flush=True)
+
             if os.getenv("NATIVE_TEST_STATE"):
                 proc.stdin.write("SAVE_STATE\n");proc.stdin.flush()
                 deadline=time.monotonic()+8

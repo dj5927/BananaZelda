@@ -6,6 +6,7 @@ input does.
 The two worlds and Super Metroid's areas are decoded here. A dungeon's or a cave's room is drawn by the game's
 own code, run by z3cpu: the tables that say how are the game's."""
 import base64
+from collections import OrderedDict
 import json
 import os
 import select
@@ -100,7 +101,10 @@ def world(z3, dark):
     out = []
     for y in range(124, 388):
         row = m[y >> 3]
-        line = b"".join(z3[0xC4000 + t * 64 + (y & 7) * 8:][:8] for t in row)
+        # Slice just the eight bytes. A tail slice followed by [:8] copied
+        # hundreds of KiB for every tile, wasting seconds and memory bandwidth.
+        at = 0xC4000 + (y & 7) * 8
+        line = b"".join(z3[at + t * 64:at + t * 64 + 8] for t in row)
         out += [colors[v & 127] for v in line[124:388]]
     return 264, 264, b"".join(out)
 
@@ -293,9 +297,10 @@ class Rooms:
     LOAD, TILES, COLORS, UNPACK, FLOOR = 0x01873A, 0x00E1DB, 0x1BEE74, 0x00E7DE, 0x018A44
     MOVING, SETS = 0x00D377, 0x1002E     # water and the like: their tiles are loaded apart; which ones, by $0AA1
 
-    def __init__(self, z3):
+    def __init__(self, z3, max_vram=None):
         self.z3 = z3
-        self.vram = {}          # a tile set in the video memory, by the numbers of its two parts
+        self.vram = OrderedDict()  # shared tiles by their two parts; optionally bound the cache
+        self.max_vram = max_vram
 
     def load(self, room, main):
         """The game's own routine lays the room's tiles out in $7E2000 (above) and $7E4000"""
@@ -323,17 +328,25 @@ class Rooms:
             g.call(self.MOVING, 9000000)
             g.vram[0x7600:0x7A00] = g.w[0xA680:0xAA80]
             self.vram[key] = g.vram
+        self.vram.move_to_end(key)
+        if self.max_vram:
+            while len(self.vram) > self.max_vram:
+                self.vram.popitem(last=False)
         return self.vram[key]
 
-    def draw(self, room, main):
-        """-> {384: RGBA, 192: ..., 128: ..., 64: ...}, transparent outside the walls"""
+    def draw(self, room, main, sizes=SIZES):
+        """-> {size: RGBA}, transparent outside walls. Zelda-only uses the 384px map."""
+        sizes = tuple(sizes)
+        if not sizes or any(n not in SIZES for n in sizes):
+            raise ValueError("Unsupported room map size")
+        factors = tuple(n // 64 for n in sizes)
         c = self.load(room, main)
         w, vram, out = c.w, self._tiles(c, main), mask(room)
         c.p, c.db = M | X | I, 0x1B
         c.call(self.COLORS)
         colors = [tuple(_rgb(v)) for v in struct.unpack_from("<256H", w, 0xC300)]
         up, low = struct.unpack_from("<4096H", w, 0x2000), struct.unpack_from("<4096H", w, 0x4000)
-        tiles, cells = {}, {None: [[bytes(n * 4)] * n for n in (6, 3, 2, 1)]}
+        tiles, cells = {}, {None: [[bytes(n * 4)] * n for n in factors]}
 
         def tile(t):
             """64 colours, None where it is clear"""
@@ -343,29 +356,33 @@ class Rooms:
                 rows = rows[::-1] if t >> 15 else rows
                 tiles[t] = [colors[q + v] if v else None for r in rows for v in (r[::-1] if t >> 14 & 1 else r)]
             return tiles[t]
-        rows = [[], [], [], []]
+        rows = [[] for _ in sizes]
         for y in range(64):
             line = []
             for x in range(64):
                 i = y * 64 + x
                 key = None if is_out(out, x, y) else (up[i], low[i])
                 if key not in cells:
-                    cells[key] = _small([a or b or (0, 0, 0) for a, b in zip(tile(key[0]), tile(key[1]))])
+                    cells[key] = _small([a or b or (0, 0, 0) for a, b in zip(tile(key[0]), tile(key[1]))], factors)
                 line.append(cells[key])
-            for k, n in enumerate((6, 3, 2, 1)):
+            for k, n in enumerate(factors):
                 rows[k] += [b"".join([s[k][j] for s in line]) for j in range(n)]
-        return {n: b"".join(r) for n, r in zip(SIZES, rows)}
+        return {n: b"".join(r) for n, r in zip(sizes, rows)}
 
 
-def _small(px):
-    """a tile's 64 colours -> its 6x6, 3x3, 2x2 and 1x1 pictures, as rows of RGBA"""
+def _small(px, factors=(6, 3, 2, 1)):
+    """A tile's 64 colours -> requested sizes, as rows of RGBA."""
     six = []
     wide = [[tuple([p * u + q * v for u, v in zip(px[y + a], px[y + b])]) for a, p, b, q in _SIX]
             for y in range(0, 64, 8)]
     for a, p, b, q in _SIX:
         six.append([tuple([(p * u + q * v) // 16 for u, v in zip(s, t)]) for s, t in zip(wide[a], wide[b])])
-    out = [[b"".join([bytes(p) + b"\xff" for p in r]) for r in six]]
-    for n in (2, 3, 6):
+    out = []
+    for factor in factors:
+        if factor == 6:
+            out.append([b"".join([bytes(p) + b"\xff" for p in r]) for r in six])
+            continue
+        n = 6 // factor
         out.append([b"".join([bytes([sum([six[y + j][x + i][k] for j in range(n) for i in range(n)]) // (n * n)
                                      for k in (0, 1, 2)]) + b"\xff" for x in range(0, 6, n)]) for y in range(0, 6, n)])
     return out
