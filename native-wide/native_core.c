@@ -44,11 +44,15 @@ static int16 samples[735 * 2];
  * serialized. RA SRAM/state layouts are unchanged. */
 #define ITEM_MAILBOX_ADDR 0x1100000u
 static uint8_t item_mailbox[16];
+static uint32_t native_frame_ticks;
 static struct retro_memory_descriptor maps[3];
 extern uint8 NativeHudEquip(uint8 item,uint8 expected);
 static void item_mailbox_reset(void) {
     memset(item_mailbox,0,sizeof(item_mailbox));
     memcpy(item_mailbox,"BZIT",4);item_mailbox[4]=1;
+    item_mailbox[13]=(uint8_t)native_frame_ticks;
+    item_mailbox[14]=(uint8_t)(native_frame_ticks>>8);
+    item_mailbox[15]=(uint8_t)(native_frame_ticks>>16);
 }
 static void item_mailbox_refresh(void) {
     uint8 item=hud_cur_item;
@@ -243,6 +247,12 @@ void retro_run(void) {
     item_mailbox_dispatch(mask);
     ZeldaRunFrame((int)mask);
     item_mailbox_refresh();
+    // 24-bit heartbeat independent of game mode and save data. The lower
+    // Banana menu reads it to verify actual pause/resume, never guesses.
+    ++native_frame_ticks;
+    item_mailbox[13]=(uint8_t)native_frame_ticks;
+    item_mailbox[14]=(uint8_t)(native_frame_ticks>>8);
+    item_mailbox[15]=(uint8_t)(native_frame_ticks>>16);
     unsigned flags=render_flags;
     // Intro fade/sword merge switches main/subscreen composition midway.
     // The fast whole-line PPU loses most logo pixels at that switch even

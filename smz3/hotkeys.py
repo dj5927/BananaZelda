@@ -15,6 +15,9 @@ ACTIONS = [
 # what a race leaves out: by racetime.gg's rules for SMZ3 nothing that only an emulator can do
 NO_RACE = "save", "load", "slot_up", "slot_down", "rewind", "fast", "slowmo", "pause", "menu"
 DEFAULTS = {a: list(c) for a, _, c in ACTIONS}
+# Native Zelda uses F alone for its local menu; these legacy global
+# bindings must not issue a second pause, FPS, menu or tab command.
+NATIVE_DEFAULTS = {a:c for a,c in DEFAULTS.items() if a not in ("pause","fps","menu","panel")}
 NAMES = {a: n for a, n, _ in ACTIONS}
 
 

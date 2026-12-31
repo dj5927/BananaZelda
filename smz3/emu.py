@@ -30,6 +30,22 @@ RA_HOTKEYS = (
     "hold_slowmotion", "pause_toggle", "frame_advance", "reset", "screenshot", "audio_mute", "shader_toggle",
     "shader_next", "shader_prev", "close_content")
 
+# Both BananaOS firmware RetroArch builds expose these v1.22.2 notification
+# settings. The global font flag also prevents graphics widget initialization;
+# disabling a single message category cannot suppress the paused indicator.
+NATIVE_SILENT_OSD = {k:"false" for k in (
+    "video_font_enable","menu_enable_widgets","video_msg_bgcolor_enable",
+    "fps_show","framecount_show","memory_show","statistics_show",
+    "menu_show_load_content_animation",
+    "notification_show_autoconfig","notification_show_autoconfig_fails",
+    "notification_show_cheats_applied","notification_show_patch_applied",
+    "notification_show_remap_load","notification_show_config_override_load",
+    "notification_show_set_initial_disk","notification_show_disk_control",
+    "notification_show_save_state","notification_show_fast_forward",
+    "notification_show_screenshot","notification_show_refresh_rate",
+    "notification_show_netplay_extra","notification_show_when_menu_is_alive")}
+NATIVE_SILENT_OSD["notification_show_screenshot_flash"]="0"
+
 STOCK = """#if defined(VERTEX)
 #if __VERSION__ >= 130
 #define COMPAT_VARYING out
@@ -208,7 +224,7 @@ class Emulator:
                        video_scale_integer="false", aspect_ratio_index="22", video_shader_enable="false",
                        core_options_path=opt_path, input_player1_analog_dpad_mode="1",
                        input_menu_toggle="nul", input_menu_toggle_mbtn="nul", input_menu_toggle_gamepad_combo="0",
-                       fps_show=_b(options.get("native_fps")), audio_mute_enable=_b(options.get("native_muted")))
+                       audio_mute_enable=_b(options.get("native_muted")), input_pause_toggle="nul", input_fps_toggle="nul")
             shader = options.get("native_shader")
             if shader and shader in [p for _,p in shaders()]:
                 cfg.update(video_shader_enable="true",video_shader=shader)
@@ -220,7 +236,11 @@ class Emulator:
         cfg.update({k: "nul" for k in bound_hotkeys(CFG)})
         # nothing is written over the game: the companion says it all. RetroArch can leave out only some of it (not
         # that it rewinds, nor the slot), so its letters go altogether, with the frame counter
-        if not options.get("top_messages"):
+        if self.native_menu:
+            # Always own notifications on the companion panel, even if the
+            # system config enables them or native FPS has been requested.
+            cfg.update(NATIVE_SILENT_OSD)
+        elif not options.get("top_messages"):
             cfg.update(video_font_enable="false", menu_enable_widgets="false", fps_show="false")
         profile = None
         if self.command is None:
@@ -245,7 +265,7 @@ class Emulator:
                     env["SDL_GAMECONTROLLERCONFIG"] = f.read()
             except OSError:
                 pass
-            print("BananaZelda RetroArch: Duo portrait GLES/KMS + menu/OSD rotation enabled", flush=True)
+            print("BananaZelda RetroArch: Duo portrait GLES/KMS, native frontend OSD suppressed", flush=True)
         if self.command is None:
             core = options.get("native_core") or find_core()
             if options.get("native_core") and not os.path.isfile(core):
@@ -557,24 +577,43 @@ class Emulator:
             self.fast = not self.fast
 
     def set_paused(self, wanted):
-        """Set the native menu pause through the known stdin transport.
-        GET_STATUS on the custom core is not safe on the firmware's RA build;
-        all native pause actions use this same shadow state and command path.
-        """
+        """Set and verify actual core pause, rather than shadow toggles.
+        GET_STATUS is unsafe on the target firmware, so use the core's
+        independent heartbeat in the read-only notification mailbox."""
         # Before resuming, finish queued slot/save/load/reset commands on the
         # same stdin stream; no snapshot command can run after resume merely
         # because the player hit A twice quickly. Never hold the read lock
         # while waiting (LOAD_STATE itself takes it).
-        if not wanted and self.paused and self.running:
+        if not wanted and self.running:
             barrier=threading.Event();self.keys.put((barrier,None))
             if not barrier.wait(2.0):raise EmuError("menu command queue busy")
         with self.lock:
-            previous=self.paused
-            if bool(wanted)!=previous:
+            previous=self._native_paused()
+            actual=previous
+            for _ in range(2):
+                if actual==bool(wanted):break
                 if not self.running or not self.send("PAUSE_TOGGLE"):
                     raise EmuError("pause command failed")
-                self.paused=bool(wanted)
+                # Let the frontend poll and release the edge-triggered
+                # command before testing or making at most one retry.
+                time.sleep(.12)
+                actual=self._native_paused()
+            self.paused=actual
+            print("BananaZelda pause: requested=%s previous=%s actual=%s"%(bool(wanted),previous,actual),flush=True)
+            if actual!=bool(wanted):raise EmuError("pause transition not verified")
             return previous
+
+    def _native_paused(self):
+        def frame():
+            data=self.read(0x1100000,16)
+            if len(data)!=16 or data[:5]!=b"BZIT\x01":
+                raise EmuError("native heartbeat unavailable")
+            return int.from_bytes(data[13:16],"little")
+        first=frame()
+        for _ in range(3):
+            time.sleep(.10)
+            if frame()!=first:return False
+        return True
 
     def toggle_pause(self):
         if getattr(self,"native_menu",False):

@@ -39,18 +39,21 @@ class NativeMenuTests(unittest.TestCase):
             self.assertFalse(self.c.menu.opened)
         self.assertEqual(self.emulator.commands.count('fast'),2);self.assertEqual(self.backend.captures,[])
         self.tap(316);self.assertTrue(self.c.menu.opened)
-    def test_f_x_uses_banana_and_modal_keys_are_not_hotkeys(self):
-        self.key(316,True);self.key(307,True);self.assertTrue(self.c.menu.opened)
-        self.key(307,False);self.key(316,False)
+    def test_removed_f_chords_and_modal_keys_are_not_hotkeys(self):
+        for key in (304,307,308):
+            self.key(316,True);self.key(key,True);self.key(key,False);self.key(316,False)
+            self.assertFalse(self.c.menu.opened);self.assertFalse(self.emulator.paused)
+        self.assertNotIn('FPS_TOGGLE',self.emulator.commands)
+        self.tap(316);self.assertTrue(self.c.menu.opened)
         self.tap(545);self.assertEqual(self.c.menu.row,1)
         self.tap(547);self.assertEqual(self.emulator.slot,1)
         self.tap(304);self.assertFalse(self.c.menu.opened)
         self.assertNotIn('MENU_TOGGLE',self.emulator.commands)
-    def test_menu_confirm_load_and_keep_preexisting_pause(self):
+    def test_menu_confirm_load_and_resume_even_preexisting_pause(self):
         self.emulator.paused=True;self.tap(316);self.c.menu.row=3;self.tap(305)
         self.assertEqual(self.c.menu.confirm,'load');self.tap(305);self.assertNotIn('load',self.emulator.commands)
         self.tap(305);self.tap(547);self.tap(305);self.assertIn('load',self.emulator.commands)
-        self.tap(316);self.assertTrue(self.emulator.paused)
+        self.tap(316);self.assertFalse(self.emulator.paused)
     def test_ratio_setting_persists_and_applies_on_restart(self):
         self.tap(316);self.c.menu.row=5;self.tap(305);self.assertEqual(self.c.menu.page,'settings')
         self.tap(547);self.assertEqual(self.c.menu.prefs['view'],'4:3')
@@ -59,6 +62,23 @@ class NativeMenuTests(unittest.TestCase):
         self.assertTrue(any(op[0]=='t' and op[3]=='F+R2' for op in self.backend.bottom))
         self.tap(304);self.tap(304);self.tap(316)
         self.c.start();self.assertEqual(self.emulator.opts['native_view'],'4:3')
+    def test_fps_local_only_measures_real_counter(self):
+        self.assertFalse(self.c.menu.prefs['fps'])
+        self.c.menu.toggle_fps()
+        self.assertTrue(self.c.menu.prefs['fps'])
+        self.assertNotIn('FPS_TOGGLE',self.emulator.commands)
+        rate=self.c.frame_rate
+        self.assertIsNone(rate.sample(0xffffe0,10.0))
+        self.assertEqual(rate.sample(28,11.0),60) # includes 24-bit wrap
+        self.c.draw()
+        self.assertTrue(any(op[0]=='t' and op[3]=='FPS 60' for op in self.backend.bottom))
+        self.assertEqual(rate.sample(148,12.0),120)
+        self.assertIsNone(rate.sample(150,15.0)) # stale timing; no phantom rate
+        self.c.menu.toggle_fps();self.c.draw()
+        self.assertFalse(any(op[0]=='t' and op[3].startswith('FPS ') for op in self.backend.bottom))
+        self.assertNotIn('FPS_TOGGLE',self.emulator.commands)
+        self.assertFalse(json.loads((Path(self.temp.name)/'banana-menu.json').read_text())['fps'])
+
     def test_touch_settings_does_not_invoke_retroarch_menu(self):
         self.c.tab=2;self.c.draw();hit=next(h for h in self.c.canvas.hits if h['key']=='menu');x,y,w,h=hit['box'];x+=w/2;y+=h/2
         self.c.input(('touch','down',x,y));self.c.input(('touch','up',x,y));self.assertTrue(self.c.menu.opened)
@@ -137,7 +157,12 @@ class CommandOrderTests(unittest.TestCase):
         from unittest.mock import Mock
         runner=emu.Emulator();runner.proc=Mock();runner.proc.poll.return_value=None
         runner.paused=False;runner.native_menu=True;commands=[]
-        runner.send=lambda command:(commands.append(command) or True)
+        actual=[False]
+        def send(command):
+            commands.append(command)
+            if command=='PAUSE_TOGGLE':actual[0]=not actual[0]
+            return True
+        runner.send=send;runner._native_paused=lambda:actual[0]
         worker=threading.Thread(target=runner._press,args=(runner.proc,runner.keys),daemon=True)
         worker.start()
         try:

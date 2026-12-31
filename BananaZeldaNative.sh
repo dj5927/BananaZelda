@@ -27,7 +27,7 @@ finish() {
     fi
     exit "$rc"
 }
-note 'JP-KR Test 7 launcher starting'
+note 'JP-KR Test 8 launcher starting'
 [ "$have_log" = 1 ] || { note "data directory not writable: $ZELDA_DATA"; finish 1; }
 BASE=$(CDPATH= cd "$(dirname "$0")" && pwd -P) || { note "cannot resolve launcher directory: $0"; finish 1; }
 note "launcher directory=$BASE; log=$LOG; menu log=$MENU_LOG"

@@ -72,7 +72,9 @@ class BananaMenu:
         if not self.opened:return
         a=self.app
         try:
-            if not self.was_paused:a.emu.set_paused(False)
+            # F is the sole gameplay pause/menu control. Closing it must
+            # resume the real core even if the first launch was pre-paused.
+            a.emu.set_paused(False)
         except (OSError,emu.EmuError):
             a.toast('게임 재개 확인 실패');return
         self.opened=False;self.confirm=None;self.blocked.clear();a.hotkeys.clear();a.f_tap=False
@@ -96,17 +98,17 @@ class BananaMenu:
             shader=next((label for label,path in a.available_shaders if path==self.prefs['shader']),'None')
             return [('view','화면 비율 (다음 실행)',VIEW_LABELS[self.prefs['view']],'← → 로 선택, 다음 게임 실행부터 적용됩니다.'),
                 ('shader','화면 필터','없음' if shader=='None' else shader,'← → 로 사용 가능한 화면 필터를 변경합니다.'),
-                ('fps','FPS 표시','켜짐' if self.prefs['fps'] else '꺼짐','프레임 수를 표시합니다.'),
+                ('fps','FPS 표시','켜짐' if self.prefs['fps'] else '꺼짐','하단에 실제 게임 FPS를 표시합니다.'),
                 ('mute','음소거','켜짐' if self.prefs['muted'] else '꺼짐','게임 소리를 끄거나 켭니다.'),
                 ('screenshot','스크린샷','','현재 게임 화면을 저장합니다.'),
                 ('keys','단축키 정보','›','F키 조합을 확인합니다.'),
                 ('back','뒤로','','빠른 메뉴로 돌아갑니다.')]
         return [('info','F','메뉴 열기 / 닫기','F를 단독으로 눌렀다 떼면 메뉴가 열립니다.'),
             ('info','F+R1','상태 저장',''),('info','F+L1','상태 불러오기',''),('info','F+R2','배속',''),
-            ('info','F+← / →','슬롯 변경',''),('info','F+B / F+START','일시정지 / 종료',''),('info','오른쪽 스틱 ← / →','하단 탭 전환','지도 · 아이템 · 설정'),('back','뒤로','','')]
+            ('info','F+← / →','슬롯 변경',''),('info','F+START','게임 종료',''),('info','오른쪽 스틱 ← / →','하단 탭 전환','지도 · 아이템 · 설정'),('back','뒤로','','')]
 
     def toggle_fps(self):
-        self.app.emu.press('FPS_TOGGLE');self.prefs['fps']=not self.prefs['fps'];self.persist()
+        self.prefs['fps']=not self.prefs['fps'];self.app.frame_rate.reset();self.persist()
 
     def toggle_shader(self,delta=1):
         choices=self.app.available_shaders

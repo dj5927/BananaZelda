@@ -17,12 +17,16 @@ class NativeLaunchTests(unittest.TestCase):
             runner=emu.Emulator(command=['fake-retroarch'])
             saves=str(Path(tmp)/'old-profile'/'saves')
             folder=str(Path(tmp)/'test4')
-            runner.start('test.dat',folder,{'native_core':'test.so','native_view':'16:9','save_dir':saves},23)
+            runner.start('test.dat',folder,{'native_core':'test.so','native_view':'16:9','save_dir':saves,'top_messages':True,'native_fps':True},23)
             runner.log.close()
             cfg=(Path(folder)/'companion.cfg').read_text()
             child=proc.call_args.kwargs['env']
             self.assertIn(f'savefile_directory = "{saves}"',cfg)
             self.assertIn('input_player1_analog_dpad_mode = "1"',cfg)
+            for k,v in emu.NATIVE_SILENT_OSD.items():
+                self.assertIn(f'{k} = "{v}"',cfg)
+            for k in ('input_menu_toggle','input_pause_toggle','input_fps_toggle'):
+                self.assertIn(f'{k} = "nul"',cfg)
             self.assertEqual(proc.call_args.kwargs['pass_fds'],(23,))
             if duo:
                 for key,value in {'video_rotation':'1','video_context_driver':'kms','video_fullscreen_x':'1080',
@@ -35,6 +39,14 @@ class NativeLaunchTests(unittest.TestCase):
             else:
                 self.assertNotIn('video_rotation',cfg)
                 self.assertNotIn('BANANA_NATIVE_MENU_ROTATION',child)
+    def test_legacy_top_messages_not_changed(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('smz3.emu.subprocess.Popen'), patch('smz3.emu.threading.Thread'):
+            runner=emu.Emulator(command=['fake-retroarch'])
+            runner.start('test.sfc',tmp,{'top_messages':True},23);runner.log.close()
+            cfg=(Path(tmp)/'companion.cfg').read_text()
+            self.assertNotIn('video_font_enable',cfg)
+            self.assertNotIn('notification_show_autoconfig',cfg)
+
     def test_known_profile_preserves_only_sram(self):
         old='aef73f65f4fa6220aff550b293720e2978977c4272d3f3bd5dc7ee1c25d83edb'
         new='9848ea8663d70b896b2b9ba17263cdb1590002a256e04213825170f8fc44bd45'

@@ -117,11 +117,37 @@ def parse_snapshot(parts):
 
 
 SELECTED_ITEM_READ=(0x7E0202,1)
+NATIVE_FRAME_READ=(0x110000D,3)
 
-def read_snapshot(emulator, native=False):
-    parts=emulator.read_all(READS+(SELECTED_ITEM_READ,) if native else READS)
+class FrameRate:
+    """Actual native simulation frames per second; no RA overlay/font needed."""
+    def __init__(self):self.reset()
+    def reset(self):
+        self.base=None;self.value=None
+    def sample(self,ticks,now):
+        if ticks is None:
+            self.reset();return None
+        base=self.base
+        if base is None:
+            self.base=(ticks,now);return None
+        start,t=base;dt=now-t
+        if dt<0 or dt>2.5:
+            self.reset();self.base=(ticks,now);return None
+        if dt>=.75:
+            frames=(ticks-start)&0xffffff
+            self.value=round(frames/dt) if frames<=dt*1000 else None
+            self.base=(ticks,now)
+        return self.value
+
+def read_snapshot(emulator, native=False, measure_fps=False):
+    requests=READS+(SELECTED_ITEM_READ,) if native else READS
+    if native and measure_fps:requests+=(NATIVE_FRAME_READ,)
+    parts=emulator.read_all(requests)
     snap=parse_snapshot(parts)
     if native:snap["selected_item"]=parts.get(SELECTED_ITEM_READ,b"\0")[0]
+    if native and measure_fps:
+        ticks=parts.get(NATIVE_FRAME_READ)
+        if ticks is not None and len(ticks)==3:snap["frame_ticks"]=int.from_bytes(ticks,"little")
     return snap
 
 
@@ -139,10 +165,11 @@ class Companion:
         self.items = None
         self.status = "게임 시작 중"
         self.snapshot = None
+        self.frame_rate=FrameRate()
         self.stop_reading = threading.Event()
         self.thread = None
         self.cache = MapCache(backend, rom_path, folder)
-        self.hotkeys = hotkeys.Hotkeys(hotkeys.DEFAULTS)
+        self.hotkeys = hotkeys.Hotkeys(hotkeys.NATIVE_DEFAULTS if self.native_core else hotkeys.DEFAULTS)
         self.canvas = ui.Canvas()
         self.touch = None
         self.confirm = None
@@ -186,11 +213,17 @@ class Companion:
         while not self.stop_reading.is_set() and self.emu.running:
             try:
                 if (self.menu and self.menu.opened) or time.monotonic() < self.emu.quiet_until or self.emu.held:
+                    self.frame_rate.reset()
                     self.stop_reading.wait(.20)
                     continue
-                self.snapshot = read_snapshot(self.emu, bool(self.native_core))
+                measure=bool(self.menu and self.menu.prefs["fps"])
+                snap=read_snapshot(self.emu,bool(self.native_core),measure)
+                if measure:self.frame_rate.sample(snap.get("frame_ticks"),time.monotonic())
+                else:self.frame_rate.reset()
+                self.snapshot=snap
                 delay = .15
             except (emu.EmuError, OSError, ValueError, struct.error):
+                self.frame_rate.reset()
                 self.snapshot = {"error": True}
                 delay = .8
             self.stop_reading.wait(delay)
@@ -321,6 +354,9 @@ class Companion:
         c.rect(0, 0, 640, 480, "#0c1d15")
         c.text(16, 10, "젤다 · Companion", 22, ui.INK, 1)
         c.text(624, 15, self.status, 15, ui.DIM, align="r", room=240)
+        if self.menu and self.menu.prefs["fps"]:
+            fps=self.frame_rate.value
+            c.text(350,15,"FPS --" if fps is None else f"FPS {fps}",15,ui.GOLD,align="r",room=95)
         for i, label in enumerate(("지도", "아이템", "설정" if self.menu else "빠른 설정")):
             c.button("tab%d" % i, 14 + i*205, 43, 200, 42, label,
                      lambda i=i: self.switch(i), on=self.tab == i, size=20)
