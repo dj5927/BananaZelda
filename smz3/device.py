@@ -62,7 +62,7 @@ class Prop(C.Structure):
 
 assert C.sizeof(ModeInfo) == 68
 
-DSI, CONNECTED, PREFERRED, USERDEF, PLANE_OBJECT = 16, 1, 1 << 3, 1 << 5, 0xEEEEEEEE
+DSI, DP, CONNECTED, PREFERRED, USERDEF, PLANE_OBJECT = 16, 10, 1, 1 << 3, 1 << 5, 0xEEEEEEEE
 XR24 = 0x34325258
 
 
@@ -72,6 +72,30 @@ def _iowr(n, size):
 
 class DisplayError(Exception):
     pass
+
+
+def panel_layout():
+    top = os.environ.get("BANANA_TOP", "DSI-2")
+    bottom = os.environ.get("BANANA_BOTTOM", "DSI-1" if top != "DSI-1" else "DSI-2")
+    rotation = 270 if os.environ.get("BANANA_TOP_ROTATION") == "270" else 0
+    return top, bottom, rotation
+
+
+def choose_crtc_pair(top_choices, bottom_choices):
+    pairs = [(a,b) for a in top_choices for b in bottom_choices if a[1] != b[1]]
+    return max(pairs,key=lambda ab:(int(ab[0][2])+int(ab[1][2]),-ab[0][0],-ab[1][0]),default=None)
+
+
+def rotate270_words(raw, w, h):
+    """Logical WxH XRGB8888 -> physical HxW, x'=y, y'=W-1-x."""
+    src = array.array("I")
+    src.frombytes(raw)
+    if len(src)!=w*h:
+        raise ValueError("invalid rotation pixels")
+    dst = array.array("I")
+    for x in range(w-1,-1,-1):
+        dst.extend(src[x::w])
+    return dst.tobytes()
 
 
 class Panel:
@@ -129,7 +153,8 @@ class Display:
             self._light(p)
 
     def _panels(self, fd):
-        d, found, used = self.drm, [], []
+        d, found = self.drm, {}
+        top, bottom, rotation = panel_layout()
         res = d.drmModeGetResources(fd)
         if not res:
             return []
@@ -138,42 +163,68 @@ class Display:
             con = d.drmModeGetConnector(fd, r.connectors[i])
             if not con:
                 continue
-            k = con.contents
-            if k.type == DSI and k.connection == CONNECTED and k.count_modes > 0 and len(found) < 2:
+            try:
+                k = con.contents
+                connector_type = {DSI: "DSI", DP: "DP"}.get(k.type)
+                name = "%s-%d" % (connector_type, k.type_id) if connector_type else ""
+                if name not in (top, bottom) or k.connection != CONNECTED or not k.count_modes:
+                    continue
                 p = Panel()
-                p.connector, p.name, p.crtc = k.id, "DSI-%d" % k.type_id, 0
+                p.connector, p.name, p.crtc = k.id, name, 0
                 modes = [k.modes[m] for m in range(k.count_modes)]
                 pick = [m for m in modes if m.type & USERDEF] or [m for m in modes if m.type & PREFERRED] or modes
                 p.mode = ModeInfo.from_buffer_copy(pick[0])
-                p.w, p.h = p.mode.hdisplay, p.mode.vdisplay
+                p.physical_w, p.physical_h = p.mode.hdisplay, p.mode.vdisplay
+                p.rotation = rotation if name == top and p.physical_w < p.physical_h else 0
+                p.w, p.h = (p.physical_h, p.physical_w) if p.rotation else (p.physical_w, p.physical_h)
                 rate = p.mode.clock * 1000 / max(1, p.mode.h[2] * p.mode.v[2])
                 p.every, p.at, p.sent = 1 / (rate if 40 < rate < 130 else 60), 0, 0
+                # Gather all possible controllers before reserving either one.
+                # Prefer the active encoder, then a compatible free pair.
+                choices = {}
                 for e in range(k.count_encoders):
                     enc = d.drmModeGetEncoder(fd, k.encoders[e])
                     if not enc:
                         continue
-                    for c in range(r.count_crtcs):
-                        if enc.contents.possible_crtcs >> c & 1 and r.crtcs[c] not in used and not p.crtc:
-                            p.crtc, p.crtc_index = r.crtcs[c], c
-                    d.drmModeFreeEncoder(enc)
-                if p.crtc:
-                    used.append(p.crtc)
-                    found.append(p)
-            d.drmModeFreeConnector(con)
+                    try:
+                        for c in range(r.count_crtcs):
+                            if enc.contents.possible_crtcs >> c & 1:
+                                crtc = r.crtcs[c]
+                                active = enc.contents.crtc_id == crtc and k.encoder_id == k.encoders[e]
+                                choices[(c, crtc)] = choices.get((c, crtc), False) or active
+                    finally:
+                        d.drmModeFreeEncoder(enc)
+                if choices:
+                    p.choices = [(c, crtc, active) for (c, crtc), active in choices.items()]
+                    found[name] = p
+            finally:
+                d.drmModeFreeConnector(con)
         d.drmModeFreeResources(res)
-        top = os.environ.get("BANANA_TOP", "DSI-2")
-        found.sort(key=lambda p: p.name != top)
-        return found
+        if top not in found or bottom not in found:
+            print("BananaZelda display: expected %s/%s, found %s" %
+                  (top, bottom, ",".join(sorted(found))), file=sys.stderr, flush=True)
+            return []
+        a, b = found[top], found[bottom]
+        pair = choose_crtc_pair(a.choices, b.choices)
+        if pair is None:
+            print("BananaZelda display: no compatible CRTC pair for %s/%s" % (top,bottom),
+                  file=sys.stderr, flush=True)
+            return []
+        for p, (index, crtc, _) in zip((a,b), pair):
+            p.crtc_index, p.crtc = index, crtc
+            print("BananaZelda display: %s CRTC=%d physical=%dx%d logical=%dx%d rotation=%d" %
+                  (p.name,p.crtc,p.physical_w,p.physical_h,p.w,p.h,p.rotation), file=sys.stderr,flush=True)
+        return [a,b]
 
     def _buffer(self, p):
         d = self.drm
-        req = C.create_string_buffer(struct.pack("=IIIIIIQ", p.h, p.w, 32, 0, 0, 0, 0), 32)
+        req = C.create_string_buffer(struct.pack("=IIIIIIQ", p.physical_h, p.physical_w, 32, 0, 0, 0, 0), 32)
         if d.drmIoctl(self.fd, _iowr(0xB2, 32), req):
             raise DisplayError("No memory for the screens")
         _, _, _, _, handle, pitch, size = struct.unpack("=IIIIIIQ", req.raw)
         fb = u32()
         four = lambda v: (u32 * 4)(v, 0, 0, 0)
-        if d.drmModeAddFB2(self.fd, p.w, p.h, XR24, four(handle), four(pitch), four(0), C.byref(fb), 0):
+        if d.drmModeAddFB2(self.fd, p.physical_w, p.physical_h, XR24, four(handle), four(pitch), four(0), C.byref(fb), 0):
             raise DisplayError("The screen format was refused")
         req = C.create_string_buffer(struct.pack("=IIQ", handle, 0, 0), 16)
         if d.drmIoctl(self.fd, _iowr(0xB3, 16), req):
@@ -230,13 +281,28 @@ class Display:
         self._landed(p)
         back = p.buffers[p.front ^ 1]
         row = p.w * 4
-        if pitch == back["pitch"]:
-            C.memmove(back["at"], pixels, pitch * p.h)
-        else:
+        if p.rotation:
+            # Compositing/animations use logical coordinates; the physical
+            # portrait scanout is populated only after the frame is complete.
+            if not hasattr(p,"rotation_scratch"):
+                p.rotation_scratch=C.create_string_buffer(row*p.h)
+            base=C.addressof(p.rotation_scratch)
             for y in range(p.h):
-                C.memmove(back["at"] + y * back["pitch"], pixels + y * pitch, row)
-        if finish:
-            finish(back["at"], back["pitch"])
+                C.memmove(base+y*row,pixels+y*pitch,row)
+            if finish:
+                finish(base,row)
+            rotated=rotate270_words(C.string_at(base,row*p.h),p.w,p.h)
+            destrow=p.physical_w*4
+            for y in range(p.physical_h):
+                C.memmove(back["at"]+y*back["pitch"],rotated[y*destrow:(y+1)*destrow],destrow)
+        else:
+            if pitch == back["pitch"]:
+                C.memmove(back["at"], pixels, pitch * p.h)
+            else:
+                for y in range(p.h):
+                    C.memmove(back["at"] + y * back["pitch"], pixels + y * pitch, row)
+            if finish:
+                finish(back["at"], back["pitch"])
         p.front ^= 1
         p.sent = time.monotonic()
         for _ in range(4):

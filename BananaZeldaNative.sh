@@ -1,13 +1,50 @@
 #!/bin/sh
-# Experimental JP-KR native launcher; ROM and generated assets are user's own.
-cd "$(dirname "$0")/bananazelda-native" || exit 1
+# JP-KR native standalone launcher; preserve local ROM, assets, and save paths.
 export ZELDA_DATA="${ZELDA_DATA:-/data/zelda-companion-native}"
-mkdir -p "$ZELDA_DATA" || exit 1
+LOG_DIR="${ZELDA_LOG_DIR:-/data/banana/logs}"
 LOG="$ZELDA_DATA/companion.log"
-[ ! -f "$LOG" ] || mv -f "$LOG" "$LOG.old"
-echo "BananaZelda Native JP-KR Test 2" > "$LOG"
-if [ ! -f content/zelda.sfc ] || [ ! -f content/zelda3_jpkr.dat ] || [ ! -f cores/bananazelda_native_libretro.so ]; then
-    echo "Missing local JP-KR ROM, native assets, or native core." > "$LOG"
-    exit 1
+MENU_LOG="$LOG_DIR/BananaZeldaNative.log"
+have_log=0
+if mkdir -p "$ZELDA_DATA" && [ -w "$ZELDA_DATA" ]; then
+    [ ! -f "$LOG" ] || mv -f "$LOG" "$LOG.old"
+    if : > "$LOG"; then have_log=1; fi
 fi
-exec python3 -m smz3.zelda --rom content/zelda.sfc --native-assets content/zelda3_jpkr.dat --native-core cores/bananazelda_native_libretro.so --native-view "${ZELDA_NATIVE_VIEW:-auto}" "$@" >> "$LOG" 2>&1
+mkdir -p "$LOG_DIR" 2>/dev/null || :
+note() {
+    printf 'BananaZeldaNative: %s\n' "$*" >&2
+    if [ "$have_log" = 1 ]; then
+        printf 'BananaZeldaNative: %s\n' "$*" >> "$LOG"
+    elif [ -d "$LOG_DIR" ]; then
+        printf 'BananaZeldaNative: %s\n' "$*" >> "$MENU_LOG" 2>/dev/null || :
+    fi
+}
+finish() {
+    rc="$1"
+    note "exit=$rc"
+    if [ "$have_log" = 1 ]; then
+        cp "$LOG" "$MENU_LOG" 2>/dev/null || :
+        if [ "$rc" -ne 0 ]; then tail -n 80 "$LOG" >&2; fi
+    fi
+    exit "$rc"
+}
+note 'JP-KR Test 3 launcher starting'
+[ "$have_log" = 1 ] || { note "data directory not writable: $ZELDA_DATA"; finish 1; }
+BASE=$(CDPATH= cd "$(dirname "$0")" && pwd -P) || { note "cannot resolve launcher directory: $0"; finish 1; }
+note "launcher directory=$BASE; log=$LOG; menu log=$MENU_LOG"
+if [ -r /etc/banana/hardware.env ]; then
+    . /etc/banana/hardware.env
+fi
+note "hardware top=${BANANA_TOP:-unset} bottom=${BANANA_BOTTOM:-unset} rotation=${BANANA_TOP_ROTATION:-unset} touch=${BANANA_TOUCH:-unset}"
+cd "$BASE/bananazelda-native" || { note "missing game folder: $BASE/bananazelda-native"; finish 1; }
+missing=0
+for f in content/zelda.sfc content/zelda3_jpkr.dat cores/bananazelda_native_libretro.so smz3/zelda.py; do
+    if [ ! -f "$f" ]; then note "missing file: $f"; missing=1; fi
+done
+[ "$missing" = 0 ] || finish 1
+command -v python3 >/dev/null 2>&1 || { note "python3 executable not found"; finish 1; }
+note 'starting Python companion'
+python3 -u -m smz3.zelda --rom content/zelda.sfc --native-assets content/zelda3_jpkr.dat --native-core cores/bananazelda_native_libretro.so --native-view "${ZELDA_NATIVE_VIEW:-auto}" "$@" >> "$LOG" 2>&1 &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null || :; wait "$child" 2>/dev/null; finish 143' TERM HUP INT
+wait "$child"
+finish "$?"
