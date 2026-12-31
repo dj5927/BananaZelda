@@ -5,18 +5,20 @@ This branch combines the BananaSMZ3 lower-screen companion with the portable nat
 ## Release installation
 
 The ROM-free distribution includes the native ARM64 core and a pinned, offline
-standard-library only resource extractor. Put your own verified JP-KR and USA
+standard-library only resource extractor. Put your own structurally compatible Passion Pay JP-KR and verified USA
 ROMs (SFC/SMC/ZIP, arbitrary names) in `bananazelda-native/content/` or the
 existing `roms/snes/` directory; launch BananaZeldaNative from Ports. The
-initial extraction generates the exact Test8 profile under the writable data
-partition. Later launches reuse it. An existing exact private Test8 profile is
-accepted without a separate USA cartridge. No downloaded game data or internet
+initial extraction generates a ROM-specific profile under the writable data
+partition. Later launches reuse its independently verified cache. An existing exact
+private Test8 profile is accepted only for the corresponding original JP-KR ROM.
+The Korean ROM has no fixed admission hash; its expanded dialogue/font/HUD/graphics
+layout is validated. A cosmetic variant uses its own source assets. No downloaded game data or internet
 connection is used. See [Korean installation](../README_NATIVE_KR.md).
 
 ## Required personal files
 
 - Clean USA ROM (SHA-1 6d4f10a8b10e10dbe624cb23cf03b88bb8252973) for the existing native engine's common resource format.
-- The exact user's Japanese-based Passion Pay Korean ROM, SHA-256 f29a5817980c56d64b217ad8b010b25b45093d215a8e82b68e12578a001aa311 (2 MiB, optional copier header accepted).
+- A structurally compatible Japanese-based Passion Pay Korean ROM (2 MiB, optional copier header accepted). The former exact hash is only a legacy cache identity; compatible cosmetic graphics changes are permitted.
 
 The JP-KR converter extracts 395 original JP-KR dialogue messages, all 1024 compressed font records, 223 graphics sheets, and the Link tiles and palettes from that JP-KR cartridge. The US-native message indices include two extra cursor slots; these are derived from the original JP cursor messages. The separate USA-KR converter is an engineering control, not used in the JP-KR package or launcher. The native engine's remaining common resource tables and executable code are USA-based; JP regional game behavior and miscellaneous UI/credits require further validation. Do not call this an exact JP ROM emulator.
 
@@ -27,7 +29,7 @@ The JP-KR converter extracts 395 original JP-KR dialogue messages, all 1024 comp
 3. Generate the personal JP-KR profile: `python native-wide/prepare_jpkr_assets.py --base PATH/zelda3_assets.dat --jp-rom PATH/jp-kr.sfc --output PATH/zelda3_jpkr.dat`.
 4. Build the libretro core with `native-wide/build_native.py --upstream PATH/kr1 --out PATH/build --cc TARGET_GCC --sdl-include TARGET_SDL_INCLUDE --sdl-lib TARGET_SDL_LIB`. Windows adds `--windows`; ARM64 uses the firmware toolchain and SDL2. The build uses a generated source copy, never modifies the pinned source, and leaves original ROMs and SRAM unchanged.
 
-For the experimental PortMaster-style launcher, place BananaZeldaNative.sh alongside a bananazelda-native folder containing the companion code. Put the local user-owned JP-KR cartridge at content/zelda.sfc, the locally generated asset pack at content/zelda3_jpkr.dat, and the ARM64 core at cores/bananazelda_native_libretro.so. The launcher verifies the original ROM and JP-KR profile and uses an isolated native save folder. It starts the game directly. Automatic 4:3/16:9 selection uses panel geometry; ZELDA_NATIVE_VIEW may explicitly request 4:3, 5:3, or 16:9.
+For the experimental PortMaster-style launcher, place BananaZeldaNative.sh alongside a bananazelda-native folder containing the companion code. Put the local user-owned JP-KR cartridge at content/zelda.sfc, the locally generated asset pack at content/zelda3_jpkr.dat, and the ARM64 core at cores/bananazelda_native_libretro.so. The launcher verifies the Passion Pay layout and per-ROM JP-KR profile and uses an isolated native save folder. It starts the game directly. Automatic 4:3/16:9 selection uses panel geometry; ZELDA_NATIVE_VIEW may explicitly request 4:3, 5:3, or 16:9.
 
 ## Verification and limitations
 

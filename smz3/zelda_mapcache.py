@@ -27,7 +27,7 @@ def valid(key):
 
 
 def read_rom(path):
-    match=zelda_rom.identify(Path(path).read_bytes())
+    match=zelda_rom.identify(Path(path).read_bytes(), allow_jpkr=True)
     if not match:
         raise zelda_rom.RomError("Unsupported ROM in map worker")
     return match[2]

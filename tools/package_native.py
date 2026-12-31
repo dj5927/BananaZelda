@@ -4,7 +4,6 @@ The public-capable ZIP contains source, the core and notices only.
 An optional private test folder contains the owner's original ROM and local profile.
 """
 import argparse
-import hashlib
 from pathlib import Path
 import shutil
 from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
@@ -57,11 +56,11 @@ def main():
         if a.private_dir.exists():raise SystemExit("private folder already exists")
         rom=a.jp_rom.read_bytes()
         if len(rom)==0x200200:rom=rom[512:]
-        if hashlib.sha256(rom).hexdigest()!="f29a5817980c56d64b217ad8b010b25b45093d215a8e82b68e12578a001aa311":
-            raise SystemExit("wrong original JP-KR ROM")
         import sys
         sys.path.insert(0,str(ROOT))
-        from smz3.zelda_rom import native_identity
+        from smz3.zelda_rom import native_identity, is_jpkr_layout
+        if not is_jpkr_layout(rom):
+            raise SystemExit("unsupported Passion Pay ROM structure")
         native_identity(a.assets)
         a.private_dir.mkdir(parents=True)
         with ZipFile(a.zip) as z:z.extractall(a.private_dir)

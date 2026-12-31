@@ -482,7 +482,7 @@ def main():
     if args.make_map:
         create_map(*args.make_map)
         return 0
-    match = zelda_rom.locate([args.rom] if args.rom else zelda_rom.discover(roots()))
+    match = zelda_rom.locate([args.rom] if args.rom else zelda_rom.discover(roots()), bool(args.native_assets))
     if args.inspect:
         print(match[0], match[1], len(match[2]))
         return 0
@@ -491,7 +491,7 @@ def main():
         p.error("--native-assets and --native-core must be provided together")
     native_save_dir = None
     if args.native_assets:
-        if match[1] != zelda_rom.KR_SHA256 or not args.native_assets.is_file() or not args.native_core.is_file():
+        if match[0] != "ko" or not args.native_assets.is_file() or not args.native_core.is_file():
             p.error("Native mode requires the verified JP-KR ROM, local assets and core")
         native_sha = zelda_rom.native_identity(args.native_assets)
         native_save_dir = Path(args.data) / "native" / zelda_rom.native_save_identity(native_sha) / "saves"

@@ -1,5 +1,7 @@
 """Standalone Zelda ROM identification; never patch or send the cartridge."""
 import hashlib
+import importlib.util
+from functools import lru_cache
 import os
 import struct
 from pathlib import Path
@@ -16,20 +18,41 @@ class RomError(Exception):
     pass
 
 
-def identify(data):
+@lru_cache(maxsize=1)
+def _layout_module():
+    path=Path(__file__).resolve().parents[1]/"native-wide"/"prepare_jpkr_assets.py"
+    if not path.is_file():return None
+    spec=importlib.util.spec_from_file_location("banana_jpkr_layout",path)
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+def is_jpkr_layout(data):
+    if len(data)!=0x200000:return False
+    module=_layout_module()
+    if module is None:return False
+    try:
+        return module.validate_layout(data)
+    except (ValueError,IndexError,struct.error,OverflowError):
+        return False
+
+def identify(data, allow_jpkr=False):
     if len(data) not in SIZES:
         return None
     if len(data) % 0x8000 == 512:
         data = data[512:]
     sha = hashlib.sha256(data).hexdigest()
-    if sha == KR_SHA256:
+    if allow_jpkr and is_jpkr_layout(data):
+        return "ko", sha, data
+    if sha == KR_SHA256 and (not allow_jpkr or _layout_module() is None):
+        # Exact legacy cartridge identity, not a native compatibility gate.
         return "ko", sha, data
     if len(data) == 0x100000 and hashlib.md5(data).hexdigest() == JP_MD5:
         return "ja", sha, data
     return None
 
 
-def candidates(path):
+def candidates(path, allow_jpkr=False):
     path = Path(path)
     if path.suffix.lower() == ".zip":
         with zipfile.ZipFile(path) as archive:
@@ -37,22 +60,22 @@ def candidates(path):
                 if (not info.is_dir() and info.file_size in SIZES and
                         Path(info.filename).suffix.lower() in (".sfc", ".smc")):
                     with archive.open(info) as member:
-                        match = identify(member.read(max(SIZES) + 1))
+                        match = identify(member.read(max(SIZES) + 1), allow_jpkr)
                     if match:
                         yield match
     elif path.suffix.lower() in (".sfc", ".smc") and path.stat().st_size in SIZES:
         with path.open("rb") as f:
-            match = identify(f.read(max(SIZES) + 1))
+            match = identify(f.read(max(SIZES) + 1), allow_jpkr)
         if match:
             yield match
 
 
-def locate(paths):
+def locate(paths, allow_jpkr=False):
     """Choose the supported Korean version ahead of JP; duplicates share content identity."""
     best = None
     for path in paths:
         try:
-            for match in candidates(path):
+            for match in candidates(path, allow_jpkr):
                 if match[0] == "ko":
                     return match
                 best = best or match
