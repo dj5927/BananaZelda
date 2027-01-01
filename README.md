@@ -1,4 +1,9 @@
-# BananaZelda Native (젤다 듀얼스크린) v0.2.6
+# BananaZelda Native (젤다 듀얼스크린) v0.2.7
+
+## 0.2.7 — RG DS Plus 단일 아날로그 입력 수정
+
+RG DS Plus에서 실제 하나뿐인 아날로그 스틱을 이동할 때 드라이버가 동시에 보고하는 가짜 오른쪽 스틱 채널을 무시합니다. 링크 이동, 하단 터치 탭, 세이브 및 MSU-1을 유지합니다. RG DS 기본 모델과 Duo의 실제 오른쪽 스틱 탭 전환은 그대로입니다. Plus에서는 하단 탭을 터치해 선택하세요. 기존 설치자는 파일만 덮어쓰면 됩니다. Linux 자동 테스트 27개 통과, 실기 재확인 필요.
+
 
 ## 0.2.6 — PortMaster 호환 시험판
 
@@ -18,7 +23,7 @@ BananaOS에서 **젤다의 전설 신들의 트라이포스**를 상단 네이�
 
 ## 다운로드
 
-[최신 버전 다운로드](https://github.com/dj5927/BananaZelda/releases)에서 `BananaZeldaNative-0.2.6-ROMFREE.zip`을 받으세요. ROM, 변환된 게임 데이터, 세이브, MSU-1 음원은 배포 파일에 포함되지 않습니다.
+[최신 버전 다운로드](https://github.com/dj5927/BananaZelda/releases)에서 `BananaZeldaNative-0.2.7-ROMFREE.zip`을 받으세요. ROM, 변환된 게임 데이터, 세이브, MSU-1 음원은 배포 파일에 포함되지 않습니다.
 
 0.2.5에서는 MSU-1 배경음악 선택을 추가합니다. 0.2.4의 빠른 한글 로고 렌더러와 START 스킵, 저장 프로필을 유지합니다.
 
