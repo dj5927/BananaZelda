@@ -199,6 +199,8 @@ class Companion:
                     panel = self.backend.display.panels[0]
                     view = "16:9" if max(panel.w,panel.h)/min(panel.w,panel.h) >= 1.65 else "4:3"
                 options["native_view"] = view
+                if getattr(self.backend,"compositor",False):
+                    options["top_monitor"] = self.backend.display.panels[0].index + 1
                 if self.native_save_dir is not None:
                     options["save_dir"] = str(self.native_save_dir)
             self.emu.start(str(self.native_assets or self.rom_path), str(self.folder), options, fd)
@@ -307,6 +309,9 @@ class Companion:
             self.toast("한 번 더 누르면 실행됩니다")
 
     def input(self, event):
+        if event[0]=="quit":
+            self.quit=True
+            return
         if event[0]=="rightstick":
             if self.menu and not self.menu.opened and hotkeys.F not in self.hotkeys.down:
                 self.tab=(self.tab+event[1])%3

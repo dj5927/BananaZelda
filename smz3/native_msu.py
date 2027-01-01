@@ -97,6 +97,7 @@ def choose(backend, directory):
             c.text(320, 427, "방향키 · A 선택 · 터치   /   B 뒤로", 18, ui.DIM, 0, "c")
             backend.present(top.ops, c.ops)
             for event in backend.poll(.1):
+                if event[0] == "quit":return None
                 accept = False
                 if event[0] == "key" and event[2]:
                     if event[1] in (544,545,546,547):

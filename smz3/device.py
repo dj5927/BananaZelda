@@ -1110,8 +1110,9 @@ class Input:
     """The pad and the bottom touchscreen. While a game runs and F is held, the pad is the companion's
     alone (EVIOCGRAB): the game doesn't get what is pressed with F. RetroArch can do that by itself, but
     then it reads no commands until F is let go, so a rewind would only start at the end."""
-    def __init__(self, folder="/dev/input"):
+    def __init__(self, folder="/dev/input", touch=True):
         self.folder = folder
+        self.read_touch = touch
         self.playing = False
         self.modal_capture = False
         self.modal_release = False
@@ -1134,6 +1135,9 @@ class Input:
                 axes = fcntl.ioctl(fd, _ior(0x20 + EV_ABS, 8), bytes(8))
                 has = lambda bits, n: bits[n >> 3] >> (n & 7) & 1
                 if has(axes, 0x35) and has(axes, 0x36):
+                    if not getattr(self,"read_touch",True):
+                        os.close(fd)
+                        continue
                     real = os.path.realpath("/sys/class/input/%s/device" % os.path.basename(path))
                     if bottom not in real:
                         os.close(fd)        # the top screen's
@@ -1328,11 +1332,17 @@ def around(w, h, r, step):
 
 class Backend:
     def __init__(self):
-        self.display = Display()
+        self.compositor = os.environ.get("ZELDA_DISPLAY_BACKEND") == "wayland"
+        if self.compositor:
+            from .portmaster_display import WindowDisplay
+            self.display = WindowDisplay()
+        else:
+            self.display = Display()
         p = self.display.panels
         self.painters = [Painter(p[0].w, p[0].h), Painter(p[1].w, p[1].h)]
-        self._backlight()
-        self.input = Input()
+        if not self.compositor:
+            self._backlight()
+        self.input = Input(touch=not self.compositor)
         self.wake_r, self.wake_w = os.pipe()
         os.set_blocking(self.wake_r, False)
         os.set_blocking(self.wake_w, False)
@@ -1378,6 +1388,8 @@ class Backend:
             elif fd in self.input.devices:
                 out += self.input.read(fd)
         self.input.finish_menu_release()
+        if getattr(self,"compositor",False):
+            out += self.display.events()
         return out
 
     def menu_capture(self, on):
@@ -1554,6 +1566,8 @@ class Backend:
         if self.lease_fd is not None:
             os.close(self.lease_fd)
             self.lease_fd = None
+            self.input.playing = True
+        elif getattr(self,"compositor",False):
             self.input.playing = True
 
     def unlease(self):

@@ -1,10 +1,23 @@
-# BananaZelda Native (젤다 듀얼스크린) v0.2.5
+# BananaZelda Native (젤다 듀얼스크린) v0.2.6
+
+## 0.2.6 — PortMaster 호환 시험판
+
+- BananaOS의 기존 RG DS / RG DS Plus / Duo Lite 듀얼 화면 경로, 세이브, MSU-1 및 키 설정을 유지합니다.
+- 다른 Linux 펌웨어에서는 설치된 PortMaster의 `control.txt`, 펌웨어 모듈, `get_controls`, 종료 처리 방식을 사용합니다. SD 카드의 실제 포트 위치를 기준으로 ROM 폴더와 실행 파일을 찾습니다.
+- ROCKNIX의 Wayland 듀얼 화면을 대상으로 상단은 RetroArch, 하단은 별도의 SDL2 컴패니언 창으로 동작하도록 추가했습니다. KWin의 두 화면 배치 기능을 사용하며 DRM을 직접 빼앗거나 펌웨어 설정을 변경하지 않습니다.
+- **범용 펌웨어 경로는 시험 지원입니다.** 현재는 ARM64 Linux, 활성 Wayland 화면 2개(640×480 두 장 또는 1920×1080 상단 + 1280×960 하단), Python 3, SDL2/SDL2_ttf, Wayland 지원 64비트 RetroArch, glibc 2.33 이상, 패드 장치 접근 권한이 필요합니다. 싱글 화면, Android, 다른 화면 구성은 지원하지 않습니다. ROCKNIX 실제 기기에서 화면 배치·입력·전체 게임 플레이는 추가 확인이 필요합니다.
+- BananaOS 저장 경로는 기존 `/data/zelda-companion-native/` 그대로입니다. 다른 펌웨어에서는 설치 폴더의 `bananazelda-native/userdata/`에 세이브·캐시·설정·로그를 보존합니다. 기존 BananaOS 데이터를 옮길 경우 두 경로를 먼저 백업하고 별도로 복사하세요.
+- 처음 설치하는 경우 아래 ROM 준비 방법은 동일합니다. 기존 사용자는 ROM 및 데이터/세이브를 삭제하지 말고 새 패키지 파일만 덮어쓰면 됩니다.
+- 다른 펌웨어 로그: `roms/ports/bananazelda-native/userdata/BananaZeldaNative.log` 및 `companion.log`. 실제 Wayland 화면은 반드시 두 개를 활성화하고 상단 화면이 하단 위에 있어야 합니다.
+- 검증: Linux에서 기존 네이티브·MSU·모달 입력 테스트와 신규 듀얼 창/런처 모의 테스트 통과, 기존 ARM64 코어 바이너리 유지. 실기 성능 확정 수치는 아직 없습니다.
+
+
 
 BananaOS에서 **젤다의 전설 신들의 트라이포스**를 상단 네이티브 와이드 화면과 하단 보조 화면으로 즐기는 독립 포트입니다. 3DS 에뮬레이터를 사용하지 않습니다. Nintendo와 무관한 비공식 프로젝트입니다.
 
 ## 다운로드
 
-[최신 버전 다운로드](https://github.com/dj5927/BananaZelda/releases)에서 `BananaZeldaNative-0.2.5-ROMFREE.zip`을 받으세요. ROM, 변환된 게임 데이터, 세이브, MSU-1 음원은 배포 파일에 포함되지 않습니다.
+[최신 버전 다운로드](https://github.com/dj5927/BananaZelda/releases)에서 `BananaZeldaNative-0.2.6-ROMFREE.zip`을 받으세요. ROM, 변환된 게임 데이터, 세이브, MSU-1 음원은 배포 파일에 포함되지 않습니다.
 
 0.2.5에서는 MSU-1 배경음악 선택을 추가합니다. 0.2.4의 빠른 한글 로고 렌더러와 START 스킵, 저장 프로필을 유지합니다.
 

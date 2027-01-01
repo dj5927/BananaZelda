@@ -1,0 +1,86 @@
+import ctypes as C
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch, Mock
+from smz3 import device, emu
+from smz3.portmaster_display import WindowDisplay, Event, Rect, order_panels, canvas_point
+
+class WaylandTests(unittest.TestCase):
+    def test_panel_order(self):
+        a=(0,"DSI-1",0,480,640,480);b=(1,"DSI-2",0,0,640,480)
+        self.assertEqual(order_panels([a,b]),(b,a))
+        self.assertEqual(order_panels([(0,"DP-1",320,1080,1280,960),(1,"DSI-1",0,0,1920,1080)])[0][1],"DSI-1")
+        with self.assertRaises(device.DisplayError):order_panels([a])
+        with self.assertRaises(device.DisplayError):order_panels([a,(1,"DP-1",0,0,800,480)])
+        with self.assertRaises(device.DisplayError):order_panels([a,(1,"DSI-2",640,480,640,480)])
+        self.assertEqual(order_panels([a,(1,"DSI-2",640,480,640,480)],"DSI-2","DSI-1")[0][1],"DSI-2")
+        self.assertEqual(canvas_point(640,480,1280,960,1280,960),(320,240))
+
+    def test_wayland_lifecycle(self):
+        s=Mock()
+        s.SDL_InitSubSystem.return_value=0
+        s.SDL_GetCurrentVideoDriver.return_value=b"wayland"
+        s.SDL_GetNumVideoDisplays.return_value=2
+        def bounds(i,r):
+            p=C.cast(r,C.POINTER(Rect)).contents
+            p.x,p.y,p.w,p.h=0,480*i,640,480
+            return 0
+        s.SDL_GetDisplayBounds.side_effect=bounds
+        s.SDL_GetDisplayName.side_effect=lambda i:[b"DSI-2",b"DSI-1"][i]
+        positions={}
+        def create(title,x,y,w,h,flags):
+            handle=10+len(positions);positions[handle]=x&0xffff
+            return handle
+        s.SDL_CreateWindow.side_effect=create
+        s.SDL_SetWindowFullscreen.return_value=0
+        s.SDL_CreateRenderer.return_value=20
+        s.SDL_CreateTexture.return_value=30
+        s.SDL_GetWindowID.side_effect=lambda h:h
+        s.SDL_GetWindowDisplayIndex.side_effect=lambda h:positions[h]
+        s.SDL_UpdateTexture.return_value=0
+        s.SDL_RenderClear.return_value=0
+        s.SDL_RenderCopy.return_value=0
+        def size(win,w,h):
+            C.cast(w,C.POINTER(C.c_int)).contents.value=640
+            C.cast(h,C.POINTER(C.c_int)).contents.value=480
+        s.SDL_GetWindowSize.side_effect=size
+        event=Event();event.button.type=0x401;event.button.windowID=11;event.button.button=1;event.button.x=320;event.button.y=240
+        queue=[bytes(event)]
+        def poll(p):
+            if not queue:return 0
+            C.memmove(p,queue.pop(0),C.sizeof(Event));return 1
+        s.SDL_PollEvent.side_effect=poll
+        with patch("smz3.portmaster_display.C.CDLL",return_value=s):
+            d=WindowDisplay()
+            self.assertEqual([p.name for p in d.panels],["DSI-2","DSI-1"])
+            self.assertEqual(d.events(),[("touch","down",320,240)])
+            self.assertIsNone(d.lease())
+            self.assertTrue(d.leased)
+            s.SDL_HideWindow.assert_called_once_with(10)
+            before=s.SDL_RenderPresent.call_count
+            d.show(0,C.addressof(d.panels[0].scratch),2560)
+            self.assertEqual(s.SDL_RenderPresent.call_count,before)
+            d.show(1,C.addressof(d.panels[1].scratch),2560)
+            self.assertEqual(s.SDL_RenderPresent.call_count,before+1)
+            d.close()
+            self.assertEqual(s.SDL_DestroyWindow.call_count,2)
+            self.assertEqual(s.SDL_QuitSubSystem.call_count,1)
+
+    def test_wa_config_preserves_session(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"ZELDA_DISPLAY_BACKEND":"wayland",
+            "HOME":"/storage","WAYLAND_DISPLAY":"wayland-1","BANANA_TOP_ROTATION":"270","BANANA_TOP":"DSI-1",
+            "BANANA_BOTTOM":"DP-1"},clear=True), patch("smz3.emu.subprocess.Popen") as proc, patch("smz3.emu.threading.Thread"):
+            runner=emu.Emulator(command=["fake-ra"])
+            runner.start("test.dat",tmp,{"native_core":"test.so","native_view":"4:3","top_monitor":2},None)
+            runner.log.close()
+            cfg=(Path(tmp)/"companion.cfg").read_text()
+            self.assertIn('video_context_driver = "wayland"',cfg)
+            self.assertIn('video_rotation = "0"',cfg)
+            self.assertIn('video_monitor_index = "2"',cfg)
+            self.assertEqual(proc.call_args.kwargs["env"]["HOME"],"/storage")
+            self.assertNotIn("BANANA_NATIVE_MENU_ROTATION",proc.call_args.kwargs["env"])
+            self.assertEqual(proc.call_args.kwargs["pass_fds"],())
+
+if __name__=="__main__":unittest.main()

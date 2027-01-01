@@ -112,12 +112,14 @@ def bound_hotkeys(path):
     return found
 
 
-def pad_profile(dest):
+def pad_profile(dest, src=None):
     """The device's own pad profile without RetroArch's hotkeys: the companion does those. No hotkey
     button either: while one is held RetroArch reads no commands (input_driver_poll returns early), so
     nothing would happen until it is let go. device.Input keeps those presses from the game instead."""
-    src = "/usr/share/libretro/autoconfig"
+    generic = src is not None
+    src = src or "/usr/share/libretro/autoconfig"
     try:
+        if generic:raise OSError()
         board = subprocess.run(["/usr/libexec/banana/board"], stdout=subprocess.PIPE, timeout=5).stdout
         if board.strip() == b"rgds-plus" and os.path.isdir(src + "-one-stick"):
             src += "-one-stick"
@@ -130,7 +132,7 @@ def pad_profile(dest):
     drop = tuple("input_" + k for k in RA_HOTKEYS)
     for base, _, files in os.walk(dest):
         for f in files:
-            if "retrogame_joypad" in f:
+            if (generic and f.endswith(".cfg")) or "retrogame_joypad" in f:
                 p = os.path.join(base, f)
                 with open(p, encoding="utf-8", errors="replace") as h:
                     lines = [l for l in h if not l.startswith(drop)]
@@ -198,11 +200,18 @@ class Emulator:
             "quit_press_twice": "false", "cheevos_enable": "false", "netplay_public_announce": "false",
             "network_cmd_enable": "false", "pause_nonactive": "false", "video_scale_integer":
                 _b(options.get("integer")), "auto_overrides_enable": "false", "auto_remaps_enable": "false"}
+        compositor = os.environ.get("ZELDA_DISPLAY_BACKEND") == "wayland"
+        base_cfg = os.environ.get("ZELDA_RETROARCH_CONFIG", "") if compositor else CFG
+        if compositor:
+            cfg.update(video_context_driver="wayland", video_driver="gl", video_fullscreen="true",
+                       video_windowed_fullscreen="true", video_fullscreen_x="0", video_fullscreen_y="0",
+                       video_rotation="0", video_monitor_index=str(options.get("top_monitor", 1)),
+                       input_driver="udev", input_joypad_driver="udev")
         # The Duo firmware's normal launcher supplies these exact hardware
         # settings and the matching menu/OSD transforms. A direct leased
         # RetroArch process must receive them too, not inherit the saved card
         # rotation. RG DS and other devices keep their previous settings.
-        duo_portrait = (options.get("native_core") and
+        duo_portrait = (not compositor and options.get("native_core") and
                         os.environ.get("BANANA_TOP_ROTATION") == "270" and
                         os.environ.get("BANANA_TOP") == "DSI-1" and
                         os.environ.get("BANANA_BOTTOM") == "DP-1")
@@ -233,7 +242,7 @@ class Emulator:
         # the hotkeys are the companion's: one bound in RetroArch's own settings too would work twice
         # (fast forward switched on and off again by one press)
         cfg.update({"input_%s_%s" % (k, how): "nul" for k in RA_HOTKEYS for how in ("btn", "axis")})
-        cfg.update({k: "nul" for k in bound_hotkeys(CFG)})
+        cfg.update({k: "nul" for k in bound_hotkeys(base_cfg)})
         # nothing is written over the game: the companion says it all. RetroArch can leave out only some of it (not
         # that it rewinds, nor the slot), so its letters go altogether, with the frame counter
         if self.native_menu:
@@ -244,9 +253,16 @@ class Emulator:
             cfg.update(video_font_enable="false", menu_enable_widgets="false", fps_show="false")
         profile = None
         if self.command is None:
-            profile = pad_profile(os.path.join(folder, "autoconfig"))
+            if compositor:
+                src=os.environ.get("ZELDA_RA_AUTOCONFIG")
+                if src and os.path.isdir(src):profile=pad_profile(os.path.join(folder,"autoconfig"),src)
+            else:
+                profile = pad_profile(os.path.join(folder, "autoconfig"))
         if profile:
             cfg["joypad_autoconfig_dir"] = profile
+        elif compositor:
+            # SDL mapping was provided by PortMaster when no udev profiles exist.
+            cfg["input_joypad_driver"] = "sdl2"
         path = os.path.join(folder, "companion.cfg")
         with open(path, "w") as f:
             f.writelines('%s = "%s"\n' % kv for kv in cfg.items())
@@ -272,12 +288,13 @@ class Emulator:
                 raise EmuError("Native core not found")
             if not core:
                 raise EmuError("BananaSNES isn't in this Banana OS image")
-            args = ["retroarch"] + (["--verbose"] if options.get("native_core") else [])
-            if os.path.exists(CFG):
-                args += ["--config", CFG]
+            args = [os.environ.get("ZELDA_RETROARCH","retroarch") if compositor else "retroarch"] + (["--verbose"] if options.get("native_core") else [])
+            if os.path.exists(base_cfg):
+                args += ["--config", base_cfg]
             args += ["--appendconfig", path, "-L", core, rom]
-            env.update(HOME="/data/retroarch", XDG_CONFIG_HOME="/data/retroarch")
-            if lease_fd is not None:
+            if not compositor:
+                env.update(HOME="/data/retroarch", XDG_CONFIG_HOME="/data/retroarch")
+            if lease_fd is not None and not compositor:
                 env.update(BANANA_DRM_LEASE_FD=str(lease_fd), LD_PRELOAD=SHIM)
         else:
             args = list(self.command) + [rom, path]
