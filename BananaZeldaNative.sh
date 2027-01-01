@@ -44,7 +44,7 @@ finish() {
     fi
     exit "$rc"
 }
-note 'JP-KR Native 0.2.6 launcher starting'
+note 'JP-KR Native 0.2.7 launcher starting'
 [ "$have_log" = 1 ] || { note "data directory not writable: $ZELDA_DATA"; finish 1; }
 note "launcher directory=$BASE; firmware=${ID:-unknown}; backend=$ZELDA_DISPLAY_BACKEND; log=$LOG"
 display_needed=1

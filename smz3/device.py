@@ -10,6 +10,8 @@ import glob
 import math
 import mmap
 import os
+import re
+import subprocess
 import select
 import struct
 import sys
@@ -1076,8 +1078,35 @@ class TouchState:
         return None
 
 
-def right_stick_x_axis(axes):
+def rgds_plus_single_stick():
+    """RG DS Plus shares the original pad GUID and advertises phantom RX/RY.
+
+    BananaOS mod_BananaOS.txt documents unused ADC multiplexor channels
+    moving with the real joystick. Hardware model, not raw ABS capability,
+    distinguishes a Plus from the original RG DS's genuine second stick.
+    """
+    try:
+        model=subprocess.run(["/usr/libexec/banana/board"],stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL,timeout=2,check=False).stdout.strip().lower()
+        if model in (b"rgds-plus",b"rgds",b"duolite",b"duolite-plus",b"duo"):
+            return model==b"rgds-plus"
+    except (OSError,subprocess.SubprocessError):
+        pass
+    # Alternative Linux firmware uses the board's own device tree rather
+    # than BananaOS's helper. Do not mistake a Retroid Plus for RG DS Plus.
+    names=[]
+    for path in ("/proc/device-tree/model","/sys/firmware/devicetree/base/model"):
+        try:
+            with open(path,"rb") as f:names.append(f.read(1024).decode("utf-8","replace"))
+        except OSError:
+            pass
+    names += [os.environ.get("QUIRK_DEVICE",""),os.environ.get("DEVICE_NAME","")]
+    return any(re.search(r"\brg[\s_-]*ds[\s_-]*plus\b",name,re.I) for name in names)
+
+
+def right_stick_x_axis(axes, single_stick=False):
     """Same evdev axis pairs as BananaOS input.cpp: RX/RY, or Z/RZ."""
+    if single_stick:return None
     axes=set(axes)
     if {3,4}<=axes:return 3
     if {2,5}<=axes:return 2
@@ -1117,6 +1146,9 @@ class Input:
         self.modal_capture = False
         self.modal_release = False
         self.tab_stick_enabled = False
+        self.single_stick = rgds_plus_single_stick()
+        if self.single_stick:
+            print("BananaZelda input: RG DS Plus single stick; phantom secondary axes ignored",flush=True)
         self.devices = {}
         self.scan()
 
@@ -1159,7 +1191,9 @@ class Input:
 
     def setup_tab_stick(self,fd):
         d=self.devices[fd]
-        axis=right_stick_x_axis(d.get("axes",()))
+        # Reinitialization must remove stale tab state as well as skip new axes.
+        d.pop("tab_axis",None);d.pop("tab_stick",None)
+        axis=right_stick_x_axis(d.get("axes",()),getattr(self,"single_stick",False))
         if axis is None:return
         try:
             value,low,high=struct.unpack("iiiiii",fcntl.ioctl(fd,_ior(0x40+axis,24),bytes(24)))[:3]
