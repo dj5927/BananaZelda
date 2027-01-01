@@ -40,6 +40,7 @@ static unsigned width = 398, height = 224, render_flags, extra = 71;
 static float aspect = 16.0f / 9.0f;
 static uint32 pixels[(256 + 2 * kPpuExtraLeftRight) * 240];
 static int16 samples[735 * 2];
+#include "native_title.inc"
 /* An isolated frontend command mailbox, neither WRAM nor SRAM and never
  * serialized. RA SRAM/state layouts are unchanged. */
 #define ITEM_MAILBOX_ADDR 0x1100000u
@@ -147,7 +148,7 @@ static void configure_view(void) {
     width=256+2*extra;
     g_config.extended_aspect_ratio=(uint8)extra;
     g_config.extend_y=height==240;
-    g_config.features0=extra ? (kFeatures0_ExtendScreen64|kFeatures0_WidescreenVisualFixes) : 0;
+    g_config.features0=kFeatures0_SkipIntroOnKeypress | (extra ? (kFeatures0_ExtendScreen64|kFeatures0_WidescreenVisualFixes) : 0);
     g_wanted_zelda_features=g_config.features0;
     render_flags=kPpuRenderFlags_NewRenderer | (height==240?kPpuRenderFlags_Height240:0);
 }
@@ -213,6 +214,7 @@ bool retro_load_game(const struct retro_game_info *g) {
         if(name.ptr && name.size==2 && !memcmp(name.ptr,"ko",2))lang="ko";
     }
     ZeldaSetLanguage(lang);
+    NativeTitleLoad();
     expose_maps();
     loaded=used=true;
     state_payload=(lang && !strcmp(lang,"jpkr"))?NativeStatePayloadSize():0;
@@ -261,7 +263,9 @@ void retro_run(void) {
     // or regular title/menu frame uses the slower renderer.
     bool title_merge=main_module_index==0 && (submodule_index==5 || submodule_index==6);
     if(title_merge) flags&=~kPpuRenderFlags_NewRenderer;
+    bool title_visual=NativeTitleBegin();
     ZeldaDrawPpuFrame((uint8*)pixels,width*4,flags);
+    if(title_visual) NativeTitleEnd();
     if(title_merge && extra) {
         // The reference renderer draws only native 256px. These two intro
         // phases have a solid backdrop/flash; extend the *matching* border

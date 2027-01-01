@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import struct
 import tempfile
 import zipfile
 
-from . import zelda_rom
+from . import zelda_rom, native_title
 
 USA_SHA1 = "6d4f10a8b10e10dbe624cb23cf03b88bb8252973"
 USA_SHA256 = "66871d66be19ad2c34c927d6b14cd8eb6fc3181965b6e517cb361f7316009cfb"
@@ -161,6 +162,17 @@ def main(argv=None):
         if not a.core.is_file():
             raise zelda_rom.RomError("Native ARM64 core missing")
         rom, assets = prepare(a.content, a.data, a.rom_dir)
+        # A separate visual cache avoids changing the gameplay DAT digest,
+        # including old Test8 profiles and arbitrary graphics variants.
+        os.environ.pop("BANANA_ZELDA_TITLE_FILE", None)
+        try:
+            title = native_title.prepare(rom, a.data)
+            os.environ["BANANA_ZELDA_TITLE_FILE"] = str(title.resolve())
+            print("BananaZeldaNative: verified local Korean title visual", flush=True)
+        except (OSError, ValueError, struct.error, IndexError) as e:
+            print("BananaZeldaNative: Korean title unavailable; using native title: "+str(e),
+                  file=sys.stderr, flush=True)
+
         args = a.game_args[1:] if a.game_args[:1] == ["--"] else a.game_args
         if a.prepare_only or args == ["--prepare-only"]:
             print("BananaZeldaNative: preparation complete")
