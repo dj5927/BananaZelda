@@ -39,6 +39,7 @@ class WaylandTests(unittest.TestCase):
         s.SDL_CreateTexture.return_value=30
         s.SDL_GetWindowID.side_effect=lambda h:h
         s.SDL_GetWindowDisplayIndex.side_effect=lambda h:positions[h]
+        s.SDL_GetWindowFlags.return_value=0x1005
         s.SDL_UpdateTexture.return_value=0
         s.SDL_RenderClear.return_value=0
         s.SDL_RenderCopy.return_value=0
@@ -64,9 +65,26 @@ class WaylandTests(unittest.TestCase):
             self.assertEqual(s.SDL_RenderPresent.call_count,before)
             d.show(1,C.addressof(d.panels[1].scratch),2560)
             self.assertEqual(s.SDL_RenderPresent.call_count,before+1)
+            # A persistent output move after RetroArch starts must fail safely.
+            positions[11]=0
+            d.next_check=0;d.bad_since=None
+            d.verify_runtime(10)
+            d.verify_runtime(10.3)
+            with self.assertRaises(device.DisplayError):d.verify_runtime(11)
+            positions[11]=1;d.verify_runtime(12)
+            self.assertIsNone(d.bad_since)
             d.close()
             self.assertEqual(s.SDL_DestroyWindow.call_count,2)
             self.assertEqual(s.SDL_QuitSubSystem.call_count,1)
+
+    def test_initial_wrong_placement_fails(self):
+        d=WindowDisplay.__new__(WindowDisplay)
+        d.sdl=Mock();d.placement=Mock(return_value=False)
+        ticks=iter(float(n)/10 for n in range(100))
+        with patch("smz3.portmaster_display.time.monotonic",side_effect=lambda:next(ticks)), \
+             patch("smz3.portmaster_display.time.sleep"):
+            with self.assertRaises(device.DisplayError):d.wait_for_placement()
+        self.assertGreater(d.sdl.SDL_PumpEvents.call_count,1)
 
     def test_wa_config_preserves_session(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"ZELDA_DISPLAY_BACKEND":"wayland",

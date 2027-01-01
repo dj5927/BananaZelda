@@ -9,6 +9,8 @@ from .device import DisplayError, Panel, Rect, ARGB8888
 WINDOWPOS_CENTERED = 0x2FFF0000
 WINDOW_FULLSCREEN_DESKTOP = 0x1001
 WINDOW_HIDDEN = 0x8
+WINDOW_SHOWN = 0x4
+WINDOW_MINIMIZED = 0x40
 INIT_VIDEO = 0x20
 QUIT, WINDOWEVENT = 0x100, 0x200
 MOUSE_DOWN, MOUSE_UP, MOUSE_MOVE = 0x401, 0x402, 0x400
@@ -72,6 +74,7 @@ class WindowDisplay:
             ("SDL_CreateWindow",v,[C.c_char_p,i,i,i,i,u]),("SDL_DestroyWindow",None,[v]),
             ("SDL_ShowWindow",None,[v]),("SDL_HideWindow",None,[v]),
             ("SDL_SetWindowFullscreen",i,[v,u]),("SDL_GetWindowDisplayIndex",i,[v]),
+            ("SDL_GetWindowFlags",u,[v]),
             ("SDL_GetWindowID",u,[v]),("SDL_GetWindowSize",None,[v,C.POINTER(i),C.POINTER(i)]),
             ("SDL_CreateRenderer",v,[v,i,u]),("SDL_DestroyRenderer",None,[v]),
             ("SDL_CreateTexture",v,[v,u,i,i,i]),("SDL_DestroyTexture",None,[v]),
@@ -82,6 +85,7 @@ class WindowDisplay:
             f=getattr(s,name);f.restype=res;f.argtypes=args
         self.panels=[];self.leased=False;self.tells=False;self.waited=0
         self.finger=None;self.mouse=False
+        self.bad_since=None;self.next_check=0
         s.SDL_SetHint(b"SDL_TOUCH_MOUSE_EVENTS",b"0")
         s.SDL_SetHint(b"SDL_MOUSE_TOUCH_EVENTS",b"0")
         if s.SDL_InitSubSystem(INIT_VIDEO)!=0:raise self.error("SDL video")
@@ -112,17 +116,61 @@ class WindowDisplay:
                 p.scratch=C.create_string_buffer(w*h*4)
                 p.id=s.SDL_GetWindowID(p.window)
                 print("BananaZelda Wayland: %s logical %dx%d -> %s" % (name,w,h,title.decode()),flush=True)
-            # Force a present/configure before checking placement (Wayland is asynchronous).
+            # A requested CENTERED_DISPLAY is not proof of placement. Present
+            # first, then let Wayland enter/configure events update SDL. Require
+            # a sustained matching observation, not the first coordinate match.
             for n,p in enumerate(self.panels):self.show(n,C.addressof(p.scratch),p.w*4)
-            end=time.monotonic()+2.0
-            while time.monotonic()<end:
-                s.SDL_PumpEvents()
-                if all(s.SDL_GetWindowDisplayIndex(p.window)==p.index for p in self.panels):break
-                time.sleep(.025)
-            else:raise DisplayError("Wayland did not place both windows on distinct panels")
+            self.wait_for_placement()
         except BaseException:
             self.close()
             raise
+
+    def placement(self):
+        """Post-configure SDL2 observation (Wayland enter updates display index).
+
+        SDL2 can fall back to geometry if no backend output is reported; this
+        cannot independently prove the compositor's wl_output assignment.
+        """
+        if self.sdl.SDL_GetNumVideoDisplays()!=2:
+            return False
+        for p in self.panels[1:] if self.leased else self.panels:
+            flags=self.sdl.SDL_GetWindowFlags(p.window)
+            if (self.sdl.SDL_GetWindowDisplayIndex(p.window)!=p.index or
+                not flags & WINDOW_SHOWN or not flags & 1 or
+                flags & (WINDOW_HIDDEN|WINDOW_MINIMIZED)):
+                return False
+        return True
+
+    def wait_for_placement(self):
+        start=time.monotonic();stable=None
+        while time.monotonic()-start<2.0:
+            self.sdl.SDL_PumpEvents()
+            now=time.monotonic()
+            if self.placement():
+                if stable is None:stable=now
+                if now-stable>=.30:
+                    for p in self.panels:
+                        w,h=C.c_int(),C.c_int()
+                        self.sdl.SDL_GetWindowSize(p.window,C.byref(w),C.byref(h))
+                        print("BananaZelda Wayland: post-configure SDL display index %d expected %d, window %dx%d" %
+                              (self.sdl.SDL_GetWindowDisplayIndex(p.window),p.index,w.value,h.value),flush=True)
+                    return
+            else:
+                stable=None
+            time.sleep(.025)
+        raise DisplayError("Wayland did not sustain two distinct fullscreen panel placements")
+
+    def verify_runtime(self,now=None):
+        """Stop safely if an active window stays off its panel after configure."""
+        if now is None:now=time.monotonic()
+        if now<self.next_check:return
+        self.next_check=now+.20
+        if self.placement():
+            self.bad_since=None
+        elif self.bad_since is None:
+            self.bad_since=now
+        elif now-self.bad_since>=.80:
+            raise DisplayError("Wayland panel placement changed; restoring the firmware session")
 
     def error(self,where):
         return DisplayError("%s: %s" % (where,(self.sdl.SDL_GetError() or b"unknown").decode(errors="replace")))
@@ -148,6 +196,7 @@ class WindowDisplay:
         # RetroArch is another Wayland client, not a DRM lease holder.
         self.sdl.SDL_HideWindow(self.panels[0].window)
         self.leased=True
+        self.bad_since=None;self.next_check=0
         return None
 
     def unlease(self):
@@ -174,6 +223,8 @@ class WindowDisplay:
                 out.append(("touch","down" if self.mouse else "up",*point(e.button.x,e.button.y)))
             elif e.type==MOUSE_MOVE and e.motion.windowID==p.id and self.mouse and e.motion.which!=0xffffffff:
                 out.append(("touch","move",*point(e.motion.x,e.motion.y)))
+        if ("quit",) not in out:
+            self.verify_runtime()
         return out
 
     def close(self):

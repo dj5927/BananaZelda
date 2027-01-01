@@ -9,6 +9,7 @@
 - BananaOS 저장 경로는 기존 `/data/zelda-companion-native/` 그대로입니다. 다른 펌웨어에서는 설치 폴더의 `bananazelda-native/userdata/`에 세이브·캐시·설정·로그를 보존합니다. 기존 BananaOS 데이터를 옮길 경우 두 경로를 먼저 백업하고 별도로 복사하세요.
 - 처음 설치하는 경우 아래 ROM 준비 방법은 동일합니다. 기존 사용자는 ROM 및 데이터/세이브를 삭제하지 말고 새 패키지 파일만 덮어쓰면 됩니다.
 - 다른 펌웨어 로그: `roms/ports/bananazelda-native/userdata/BananaZeldaNative.log` 및 `companion.log`. 실제 Wayland 화면은 반드시 두 개를 활성화하고 상단 화면이 하단 위에 있어야 합니다.
+- Wayland 경로는 첫 화면 표시 후 SDL2 디스플레이 인덱스·전체화면 상태가 안정적으로 일치하는지 확인하고 실행 중 하단 창이 다른 화면으로 이동하면 안전 종료합니다. SDL2는 위치 기반 값을 사용할 수 있어 실제 Wayland 출력 확인의 한계가 있고 RetroArch 상단 창의 실제 출력은 별도 검증이 필요합니다. ROCKNIX KWin 기본 `Bottom` 창 제목 라우팅을 이용합니다.
 - 검증: Linux에서 기존 네이티브·MSU·모달 입력 테스트와 신규 듀얼 창/런처 모의 테스트 통과, 기존 ARM64 코어 바이너리 유지. 실기 성능 확정 수치는 아직 없습니다.
 
 
