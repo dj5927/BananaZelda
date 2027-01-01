@@ -256,17 +256,19 @@ void retro_run(void) {
     item_mailbox[14]=(uint8_t)(native_frame_ticks>>8);
     item_mailbox[15]=(uint8_t)(native_frame_ticks>>16);
     unsigned flags=render_flags;
-    // Intro fade/sword merge switches main/subscreen composition midway.
-    // The fast whole-line PPU loses most logo pixels at that switch even
-    // at 4:3. Its per-pixel reference path renders those same registers
-    // correctly. Scope the fallback to the two intro phases; no gameplay
-    // or regular title/menu frame uses the slower renderer.
+    // The USA title's BG2/subscreen composition needs the per-pixel
+    // reference path during the sword/logo merge. The original JP title
+    // overlay clears that USA-only BG2 and supplies the matching local
+    // map/OBJ/palette. Its complete output is identical with the fast
+    // whole-line renderer at 4:3, 5:3 and 16:9. Keep the old fallback
+    // only when no validated Japanese title sidecar is active.
     bool title_merge=main_module_index==0 && (submodule_index==5 || submodule_index==6);
-    if(title_merge) flags&=~kPpuRenderFlags_NewRenderer;
     bool title_visual=NativeTitleBegin();
+    bool title_slow=title_merge && !title_visual;
+    if(title_slow) flags&=~kPpuRenderFlags_NewRenderer;
     ZeldaDrawPpuFrame((uint8*)pixels,width*4,flags);
     if(title_visual) NativeTitleEnd();
-    if(title_merge && extra) {
+    if(title_slow && extra) {
         // The reference renderer draws only native 256px. These two intro
         // phases have a solid backdrop/flash; extend the *matching* border
         // color into the existing margins without stretching the logo.

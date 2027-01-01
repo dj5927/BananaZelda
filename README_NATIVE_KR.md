@@ -1,10 +1,12 @@
-# BananaZelda Native (젤다 듀얼스크린) v0.2.3
+# BananaZelda Native (젤다 듀얼스크린) v0.2.4
 
 BananaOS에서 **젤다의 전설 신들의 트라이포스**를 상단 네이티브 와이드 화면과 하단 보조 화면으로 즐기는 독립 포트입니다. 3DS 에뮬레이터를 사용하지 않습니다. Nintendo와 무관한 비공식 프로젝트입니다.
 
 ## 다운로드
 
-[최신 버전 다운로드](https://github.com/dj5927/BananaZelda/releases)에서 `BananaZeldaNative-0.2.3-ROMFREE.zip`을 받으세요. ROM, 변환된 게임 데이터, 세이브는 배포 파일에 포함되지 않습니다.
+[최신 버전 다운로드](https://github.com/dj5927/BananaZelda/releases)에서 `BananaZeldaNative-0.2.4-ROMFREE.zip`을 받으세요. ROM, 변환된 게임 데이터, 세이브는 배포 파일에 포함되지 않습니다.
+
+0.2.4에서는 한글 타이틀 합체 연출의 빠른 렌더러를 사용합니다. 기존 한글 로고, START 스킵, 저장 프로필을 유지합니다.
 
 ## 지원 기기
 
