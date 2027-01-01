@@ -1,17 +1,17 @@
-# BananaZelda Native (젤다 듀얼스크린) v0.2.1
+# BananaZelda Native (젤다 듀얼스크린) v0.2.2
 
 BananaOS에서 **젤다의 전설 신들의 트라이포스**를 상단 네이티브 와이드 화면과 하단 보조 화면으로 즐기는 독립 포트입니다. 3DS 에뮬레이터를 사용하지 않습니다. Nintendo와 무관한 비공식 프로젝트입니다.
 
 ## 다운로드
 
-[v0.2.1 공개 시험판 다운로드](https://github.com/dj5927/BananaZelda/releases/tag/v0.2.1-native)에서 `BananaZeldaNative-0.2.1-ROMFREE.zip`을 받으세요. ROM, 변환된 게임 데이터, 세이브는 배포 파일에 포함되지 않습니다.
+[v0.2.2 공개 시험판 다운로드](https://github.com/dj5927/BananaZelda/releases/tag/v0.2.2-native)에서 `BananaZeldaNative-0.2.2-ROMFREE.zip`을 받으세요. ROM, 변환된 게임 데이터, 세이브는 배포 파일에 포함되지 않습니다.
 
-[네이티브 포트 소스 및 라이선스](https://github.com/dj5927/BananaZelda/tree/feature/native-rom-autoprepare)
+[네이티브 포트 소스 및 라이선스](https://github.com/dj5927/BananaZelda/tree/fix/native-rgds-display-handoff)
 
 ## 지원 기기
 
 - BananaOS 듀오 라이트: 실제 기기에서 기존 Test8 포트 구동 확인.
-- RG DS / RG DS Plus: ARM64 코어 및 펌웨어 연동 검증. 실제 장시간 성능과 화면 동작은 기기별 추가 확인 필요.
+- RG DS: 0.2.1 실기에서 포트 게임 하단 화면을 끈 상태의 게임 구동 확인. 0.2.2 자동 화면 인계 및 RG DS Plus는 별도 실기 확인 필요.
 - BananaOS의 Python 3, SDL2, SDL2_ttf, RetroArch 및 듀얼 화면 환경이 필요합니다. Android나 3DS에서 직접 사용하는 파일이 아닙니다.
 
 ## 준비물: 본인 소유 ROM 2개
@@ -75,6 +75,7 @@ BANANA/
 
 - 기기의 데이터 파티션 `zelda-companion-native/`에 저장·설정·자동 생성 데이터가 분리됩니다. 일반 SNES 세이브와 자동으로 섞이지 않습니다. 게임 내 저장은 `native/<저장용 프로필 해시>/saves/`, 상태 저장은 `native/<프로필 해시>/states/`에 있습니다.
 - 기존 Test8에서 사용한 노란 머리판은 같은 데이터 프로필을 유지하므로 같은 화면 비율의 상태 저장 및 게임 내 SRAM이 유지됩니다. 다른 그래픽 변형판은 실제 생성 데이터에 따라 프로필을 분리하며 ROM 해시는 캐시 식별용으로만 사용합니다. 화면 비율을 변경하기 전에는 게임 자체에서 저장하세요.
+- RG DS / RG DS Plus에서 화면 제어권 충돌이 생기면 BananaOS 0.8.0.56은 포트 하단 메뉴 없이 자동으로 한 번 다시 시도합니다. 자동 재시도가 없는 펌웨어에서는 설정 → 다른 시스템 → 하단 화면 → 포트 게임 하단 화면을 끈 뒤 실행하세요. 젤다 자체 하단 지도/아이템 화면은 유지됩니다.
 - 실행이 중단되면 ZIP을 제대로 풀었는지, 한글판이 호환되는 열정페이 구조인지, 미국판 원본 해시와 ROM 위치가 맞는지 확인하세요.
 - 로그: SD 카드 `banana/logs/BananaZeldaNative.log` 또는 기기 `/data/zelda-companion-native/companion.log`.
 - 문제 제보에는 기종, 펌웨어 버전, 게임 화면 및 로그를 첨부하세요. ROM, 생성된 게임 데이터, 세이브는 공개하지 마세요.
@@ -85,4 +86,4 @@ BANANA/
 - [zelda-alttp-3ds](https://github.com/drillerboys-beep/zelda-alttp-3ds): 네이티브 와이드 엔진 기반.
 - [zelda3](https://github.com/snesrev/zelda3): 사용자가 보유한 ROM을 기기에서 추출하는 도구.
 - 기존 카트리지 에뮬레이션 방식의 독립 Companion과 구분됩니다. [기존 방식 안내](https://github.com/dj5927/BananaZelda/blob/3aed1da4eabbeaf63e32a536b4093709684f526f/README_KR.md).
-- [라이선스 및 출처 고지](https://github.com/dj5927/BananaZelda/blob/feature/native-rom-autoprepare/THIRD_PARTY.md). 원본 저작권과 라이선스를 유지합니다.
+- [라이선스 및 출처 고지](https://github.com/dj5927/BananaZelda/blob/fix/native-rgds-display-handoff/THIRD_PARTY.md). 원본 저작권과 라이선스를 유지합니다.
