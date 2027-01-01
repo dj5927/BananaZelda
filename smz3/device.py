@@ -140,17 +140,36 @@ class Display:
             os.close(fd)
         if self.fd < 0:
             raise DisplayError("No display with two panels was found")
-        # the menu lets go of the display as it starts this: a moment may pass
+        # A lease from the launcher only covers one panel; do not try to
+        # take its master's display. The shell normally declines it before
+        # conversion, but direct Python entry points also fail safely.
+        if os.environ.get("BANANA_DRM_LEASE_FD"):
+            os.close(self.fd)
+            self.fd = -1
+            raise DisplayError("Top-only port lease: both panels are required. "
+                               "Turn off Port game panel or retry from Ports.")
+        # The menu lets go of the display as it starts us: a moment may pass.
+        master_error = 0
         for _ in range(200):
             if d.drmSetMaster(self.fd) == 0:
                 break
+            master_error = C.get_errno()
             time.sleep(0.01)
         else:
-            raise DisplayError("Another program holds the display. Start BananaSMZ3 from the Ports shelf.")
-        for p in self.panels:
-            p.buffers = [self._buffer(p) for _ in range(2)]
-            p.front, p.flying = 0, False
-            self._light(p)
+            os.close(self.fd)
+            self.fd = -1
+            raise DisplayError("Cannot acquire both DRM panels (errno=%d). "
+                               "Turn off Port game panel and retry from Ports."
+                               % master_error)
+        try:
+            for p in self.panels:
+                p.buffers = [self._buffer(p) for _ in range(2)]
+                p.front, p.flying = 0, False
+                if not self._light(p):
+                    raise DisplayError("Cannot activate %s (errno=%d)" % (p.name, C.get_errno()))
+        except BaseException:
+            self.close()
+            raise
 
     def _panels(self, fd):
         d, found = self.drm, {}

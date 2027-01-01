@@ -2,7 +2,7 @@ import array
 import ctypes as C
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 from smz3 import device
 
 class FakeDRM:
@@ -64,6 +64,34 @@ class DuoDisplayTests(unittest.TestCase):
         a,b=device.choose_crtc_pair([(0,71,True),(1,85,False)],[(0,71,False),(1,85,True)])
         self.assertEqual((a[1],b[1]),(71,85))
         self.assertIsNone(device.choose_crtc_pair([(0,71,False)],[(0,71,False)]))
+    def test_inherited_lease_never_attempts_master(self):
+        drm=MagicMock()
+        with patch.dict(os.environ,{"BANANA_DRM_LEASE_FD":"12"},clear=True), \
+             patch("smz3.device.C.CDLL",return_value=drm), \
+             patch("smz3.device.glob.glob",return_value=["/fake/card0"]), \
+             patch("smz3.device.os.open",return_value=17), \
+             patch("smz3.device.os.close") as closed, \
+             patch.object(device.Display,"_panels",return_value=[device.Panel(),device.Panel()]):
+            with self.assertRaisesRegex(device.DisplayError,"Top-only port lease"):
+                device.Display()
+            drm.drmSetMaster.assert_not_called()
+            closed.assert_called_once_with(17)
+
+    def test_master_timeout_closes_fd_without_dropping_another_owner(self):
+        drm=MagicMock();drm.drmSetMaster.return_value=-1
+        with patch.dict(os.environ,{},clear=True), \
+             patch("smz3.device.C.CDLL",return_value=drm), \
+             patch("smz3.device.glob.glob",return_value=["/fake/card0"]), \
+             patch("smz3.device.os.open",return_value=17), \
+             patch("smz3.device.os.close") as closed, \
+             patch("smz3.device.time.sleep"), \
+             patch.object(device.Display,"_panels",return_value=[device.Panel(),device.Panel()]):
+            with self.assertRaisesRegex(device.DisplayError,"Cannot acquire both DRM panels"):
+                device.Display()
+            self.assertEqual(drm.drmSetMaster.call_count,200)
+            drm.drmDropMaster.assert_not_called()
+            closed.assert_called_once_with(17)
+
     def test_rotation_corner_mapping(self):
         a=array.array("I",[1,2,3,4,5,6])
         out=array.array("I");out.frombytes(device.rotate270_words(a.tobytes(),3,2))

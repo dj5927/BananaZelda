@@ -27,7 +27,7 @@ finish() {
     fi
     exit "$rc"
 }
-note 'JP-KR Native 0.2.1 launcher starting'
+note 'JP-KR Native 0.2.2 launcher starting'
 [ "$have_log" = 1 ] || { note "data directory not writable: $ZELDA_DATA"; finish 1; }
 BASE=$(CDPATH= cd "$(dirname "$0")" && pwd -P) || { note "cannot resolve launcher directory: $0"; finish 1; }
 note "launcher directory=$BASE; log=$LOG; menu log=$MENU_LOG"
@@ -36,6 +36,20 @@ if [ -r /etc/banana/hardware.env ]; then
     export BANANA_TOP BANANA_BOTTOM BANANA_TOP_ROTATION BANANA_TOUCH
 fi
 note "hardware top=${BANANA_TOP:-unset} bottom=${BANANA_BOTTOM:-unset} rotation=${BANANA_TOP_ROTATION:-unset} touch=${BANANA_TOUCH:-unset}"
+# Native Zelda owns both panels and must acquire DRM master itself.
+# The RG DS port launcher initially lends only the upper panel when its
+# game panel is enabled. Its documented short-failure retry releases both.
+# Decline that attempt BEFORE first-run ROM extraction (which may take
+# longer than Banana UI's eight-second retry window). Do not edit global
+# settings or attempt to steal/revoke the menu's live DRM ownership.
+display_needed=1
+case "${1:-}" in --prepare-only|--inspect|--make-map) display_needed=0 ;; esac
+if [ "$display_needed" = 1 ] && [ -n "${BANANA_DRM_LEASE_FD:-}" ]; then
+    note "display handoff: top-only lease inherited; need both panels"
+    note "requesting BananaOS short-failure retry without port game panel; if no retry, turn off Port game panel in settings"
+    finish 1
+fi
+note "display handoff: direct dual-panel mode (lease=${BANANA_DRM_LEASE_FD:-none})"
 cd "$BASE/bananazelda-native" || { note "missing game folder: $BASE/bananazelda-native"; finish 1; }
 missing=0
 for f in cores/bananazelda_native_libretro.so smz3/zelda.py smz3/native_prepare.py native-wide/headless_extract.py; do

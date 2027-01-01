@@ -1,10 +1,10 @@
-# BananaZelda Native (젤다 듀얼스크린) v0.2.1
+# BananaZelda Native (젤다 듀얼스크린) v0.2.2
 
 BananaOS에서 **젤다의 전설 신들의 트라이포스**를 상단 네이티브 와이드 화면과 하단 보조 화면으로 즐기는 독립 포트입니다. 3DS 에뮬레이터를 사용하지 않습니다. Nintendo와 무관한 비공식 프로젝트입니다.
 
 ## 다운로드
 
-[최신 버전 다운로드](https://github.com/dj5927/BananaZelda/releases)에서 `BananaZeldaNative-0.2.1-ROMFREE.zip`을 받으세요. ROM, 변환된 게임 데이터, 세이브는 배포 파일에 포함되지 않습니다.
+[최신 버전 다운로드](https://github.com/dj5927/BananaZelda/releases)에서 `BananaZeldaNative-0.2.2-ROMFREE.zip`을 받으세요. ROM, 변환된 게임 데이터, 세이브는 배포 파일에 포함되지 않습니다.
 
 ## 지원 기기
 
@@ -73,6 +73,7 @@ BANANA/
 
 - 기기의 데이터 파티션 `zelda-companion-native/`에 저장·설정·자동 생성 데이터가 분리됩니다. 일반 SNES 세이브와 자동으로 섞이지 않습니다. 게임 내 저장은 `native/<저장용 프로필 해시>/saves/`, 상태 저장은 `native/<프로필 해시>/states/`에 있습니다.
 - 기존 Test8에서 사용한 노란 머리판은 같은 데이터 프로필을 유지하므로 같은 화면 비율의 상태 저장 및 게임 내 SRAM이 유지됩니다. 다른 그래픽 변형판은 실제 생성 데이터에 따라 프로필을 분리하며 ROM 해시는 캐시 식별용으로만 사용합니다. 화면 비율을 변경하기 전에는 게임 자체에서 저장하세요.
+- RG DS / RG DS Plus에서 화면 제어권 충돌이 생기면 BananaOS가 포트 하단 메뉴 없이 자동으로 한 번 다시 시도합니다. 자동 재시도가 없는 펌웨어에서는 설정 → 다른 시스템 → 하단 화면 → 포트 게임 하단 화면을 끈 뒤 실행하세요. 젤다 자체 하단 지도/아이템 화면은 유지됩니다.
 - 실행이 중단되면 ZIP을 제대로 풀었는지, 한글판이 호환되는 열정페이 구조인지, 미국판 원본 해시와 ROM 위치가 맞는지 확인하세요.
 - 로그: SD 카드 `banana/logs/BananaZeldaNative.log` 또는 기기 `/data/zelda-companion-native/companion.log`.
 - 문제 제보에는 기종, 펌웨어 버전, 게임 화면 및 로그를 첨부하세요. ROM, 생성된 게임 데이터, 세이브는 공개하지 마세요.
