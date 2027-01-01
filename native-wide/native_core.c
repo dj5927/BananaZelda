@@ -203,7 +203,11 @@ bool retro_load_game(const struct retro_game_info *g) {
     ZeldaInitialize();
     g_zenv.ppu->extraLeftRight=extra;
     ZeldaSetWidescreenEdgeMode(extra ? 1 : 0);
-    ZeldaEnableMsu(0);
+    const char *msu=getenv("BANANA_ZELDA_MSU_PREFIX");
+    g_config.msu_path=msu;
+    g_config.msuvolume=100;
+    g_config.resume_msu=true;
+    ZeldaEnableMsu(msu && *msu ? kMsuEnabled_Msu : 0);
     // Base assets have English. Optional locally extracted Korean blocks add "ko".
     const char *lang=NULL;
     for(int i=0;i<64;i++){
@@ -290,6 +294,8 @@ void retro_run(void) {
 }
 void retro_unload_game(void) {
     if(!loaded)return;
+    extern void NativeCloseMsu(void);
+    NativeCloseMsu();
     ZeldaShutdownPpuWorker();
     // The experiment allows one game per process. Release owned engine allocations.
     if(g_zenv.player){dsp_free(g_zenv.player->dsp);free(g_zenv.player);}

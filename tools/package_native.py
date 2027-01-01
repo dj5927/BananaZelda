@@ -10,7 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 from package_zelda import FILES, ROOT
 
 EXTRA=["smz3/native_prepare.py","smz3/native_title.py","README.md","README_NATIVE_KR.md","native-wide/headless_extract.py","native-wide/README.md","native-wide/include/libretro.h","native-wide/build_native.py",
-       "native-wide/native_core.c","native-wide/native_title.inc","native-wide/jpkr_render.inc","native-wide/jpkr_hud.inc","native-wide/native_state.inc","native-wide/native_items.inc","native-wide/prepare_jpkr_assets.py"]
+       "native-wide/native_core.c","native-wide/native_title.inc","native-wide/jpkr_render.inc","native-wide/jpkr_hud.inc","native-wide/native_state.inc","native-wide/native_items.inc","native-wide/prepare_jpkr_assets.py","native-wide/patch_msu_audio.py"]
 EXTRACTOR_FILES=[
     "LICENSE.txt","PROVENANCE.md","compile_music.py","compile_resources.py",
     "decode_music.py","extract_music.py","extract_resources.py","sprite_sheet_info.py",
@@ -48,8 +48,11 @@ def main():
         directory=ZipInfo(prefix+"content/",(2026,12,31,0,0,0));directory.create_system=3
         directory.external_attr=(0o40755<<16)|16
         z.writestr(directory,b"")
+        msu=ZipInfo(prefix+"msu/",(2026,12,31,0,0,0));msu.create_system=3
+        msu.external_attr=(0o40755<<16)|16
+        z.writestr(msu,b"")
         assert z.testzip() is None
-        assert not any(n.endswith((".sfc",".smc",".dat",".srm",".state")) for n in z.namelist())
+        assert not any(n.endswith((".sfc",".smc",".dat",".srm",".state",".pcm",".msu",".opuz")) for n in z.namelist())
     print("ROM-free ZIP:",a.zip,a.zip.stat().st_size)
     if a.private_dir:
         if not a.jp_rom or not a.assets:raise SystemExit("private folder requires both user-owned files")

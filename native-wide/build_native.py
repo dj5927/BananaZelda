@@ -36,7 +36,13 @@ def main():
     rtl=rtl.replace(needle,needle+"\n  extern void NativeHudLoadJpkr(MemBlk, unsigned);\n  NativeHudLoadJpkr(g_zenv.dialogue_font_blk, g_zenv.dialogue_flags);")
     rtl_path=a.out/"zelda_rtl_native.c";rtl_path.write_text(rtl+"\n"+(ROOT/"native_state.inc").read_text(encoding="utf8"),encoding="utf8")
     files=[f for f in sorted(src.glob("*.c")) if f.name not in
-           {"main.c","opengl.c","glsl_shader.c","second_screen.c","zelda_rtl.c","dump_state.c","messaging.c","hud.c"}]
+           {"main.c","opengl.c","glsl_shader.c","second_screen.c","zelda_rtl.c","dump_state.c","messaging.c","hud.c","audio.c"}]
+    # Native MSU playback uses the engine's existing streamed PCM mixer.
+    # Strict mode never falls back to original BGM, including missing files.
+    from patch_msu_audio import patch_audio
+    audio_path=a.out/"audio_native.c"
+    audio_path.write_text(patch_audio((src/"audio.c").read_text(encoding="utf8")),encoding="utf8")
+    files.append(audio_path)
     messaging=(src/"messaging.c").read_text(encoding="utf8")
     needle="uint32 Text_DecodeCmd(uint8 a, const uint8 *src) {"
     if messaging.count(needle)!=1:raise SystemExit("unexpected message decoder")

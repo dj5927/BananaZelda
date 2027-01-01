@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import bananamenu, emu, hotkeys, icons, ui, zelda_rom, zelda_items
+from . import bananamenu, emu, hotkeys, icons, ui, zelda_rom, zelda_items, native_msu
 from .zelda_mapcache import MapCache, create_map
 
 DATA = "/data/zelda-companion"
@@ -503,7 +503,18 @@ def main():
     backend = device.Backend()
     app = None
     try:
+        msu_pref = None
+        if args.native_assets:
+            msu_pref = Path(args.data) / "msu-mode.txt"
+            msu_dir = Path(__file__).resolve().parents[1] / "msu"
+            enabled = native_msu.read_mode(msu_pref)
+            if enabled is None:
+                enabled = native_msu.choose(backend, msu_dir)
+                if enabled is None:return 0
+                native_msu.save_mode(msu_pref, enabled)
+            native_msu.configure(msu_dir, enabled)
         app = Companion(backend, emu.Emulator(), path, folder, args.native_assets, args.native_core, args.native_view, native_save_dir)
+        app.msu_pref = msu_pref
         def stop(*_):
             app.quit = True
             backend.wake()

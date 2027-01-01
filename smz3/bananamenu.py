@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import time
-from . import emu, hotkeys, ui
+from . import emu, hotkeys, ui, native_msu
 
 # BananaOS compactStandaloneHeader/COMPACT_LIST_Y/COMPACT_ROW_H palette.
 BG, FRAME, BAND = '#17161c','#0b0a0d','#2e2b33'
@@ -15,7 +15,7 @@ PANEL, BUBBLE, BUBBLE_BAND, LINE = '#17161c','#191820','#38333b','#8a8374'
 INK, MUTED, PICK, PICK_INK, ACCENT = '#f1ede2','#a39d8e','#ffd23f','#241c0c','#ffd23f'
 VIEWS = ('auto','4:3','5:3','16:9')
 VIEW_LABELS = {'auto':'자동','4:3':'4:3','5:3':'와이드 5:3','16:9':'와이드 16:9'}
-ADJUSTABLE = {'slot','fast','view','shader','fps','mute'}
+ADJUSTABLE = {'slot','fast','view','shader','fps','mute','msu'}
 DEFAULT = {'view':'auto','shader':'','fps':False,'muted':False}
 
 class BananaMenu:
@@ -100,6 +100,7 @@ class BananaMenu:
                 ('shader','화면 필터','없음' if shader=='None' else shader,'← → 로 사용 가능한 화면 필터를 변경합니다.'),
                 ('fps','FPS 표시','켜짐' if self.prefs['fps'] else '꺼짐','하단에 실제 게임 FPS를 표시합니다.'),
                 ('mute','음소거','켜짐' if self.prefs['muted'] else '꺼짐','게임 소리를 끄거나 켭니다.'),
+                *([('msu','배경음악 (다음 실행)','MSU-1' if native_msu.read_mode(a.msu_pref) else '원본','MSU-1 음원 미설치 시 배경음악이 나오지 않습니다.')] if getattr(a,'msu_pref',None) else []),
                 ('screenshot','스크린샷','','현재 게임 화면을 저장합니다.'),
                 ('keys','단축키 정보','›','F키 조합을 확인합니다.'),
                 ('back','뒤로','','빠른 메뉴로 돌아갑니다.')]
@@ -131,6 +132,11 @@ class BananaMenu:
         elif key=='shader':self.toggle_shader(delta)
         elif key=='fps':self.toggle_fps()
         elif key=='mute':a.emu.press('MUTE');self.prefs['muted']=not self.prefs['muted'];self.persist()
+        elif key=='msu':
+            try:
+                native_msu.save_mode(a.msu_pref,not native_msu.read_mode(a.msu_pref))
+                a.toast('다음 실행부터 적용됩니다.')
+            except OSError:a.toast('설정 저장 실패')
         elif key=='screenshot':a.action('screenshot')
         elif key=='keys':self.change_page('keys')
         elif key=='back':self.back()

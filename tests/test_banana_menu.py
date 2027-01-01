@@ -33,6 +33,19 @@ class NativeMenuTests(unittest.TestCase):
         self.c.draw();self.assertTrue(any(op[0]=='t' and 'F+R2' in op[3] for op in self.backend.bottom))
         self.tap(316);self.assertFalse(self.c.menu.opened);self.assertFalse(self.emulator.paused)
         self.assertEqual(self.backend.captures,[True,False]);self.assertNotIn('MENU_TOGGLE',self.emulator.commands)
+    def test_msu_setting_changes_next_launch_only(self):
+        from smz3 import native_msu
+        self.c.msu_pref=Path(self.temp.name)/"msu-mode.txt"
+        native_msu.save_mode(self.c.msu_pref,False)
+        self.tap(316);self.c.menu.change_page("settings")
+        self.c.menu.row=next(i for i,row in enumerate(self.c.menu.rows()) if row[0]=="msu")
+        self.tap(547)
+        self.assertIs(native_msu.read_mode(self.c.msu_pref),True)
+        self.assertTrue(self.emulator.paused)
+        self.tap(546)
+        self.assertIs(native_msu.read_mode(self.c.msu_pref),False)
+        self.tap(316)
+        self.assertFalse(self.emulator.paused)
     def test_f_r2_both_release_orders(self):
         for first,last in ((313,316),(316,313)):
             self.key(316,True);self.key(313,True);self.key(first,False);self.key(last,False)
