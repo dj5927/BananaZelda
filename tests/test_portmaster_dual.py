@@ -18,14 +18,37 @@ class WaylandTests(unittest.TestCase):
         self.assertEqual(order_panels([a,(1,"DSI-2",640,480,640,480)],"DSI-2","DSI-1")[0][1],"DSI-2")
         self.assertEqual(canvas_point(640,480,1280,960,1280,960),(320,240))
 
+
+    def test_rgds_plus_wayland_geometry(self):
+        top=(1,"DSI-2",0,0,1024,768)
+        bottom=(0,"DSI-1",0,768,1024,768)
+        self.assertEqual(order_panels([bottom,top]),(top,bottom))
+        self.assertEqual(order_panels([top,bottom],"DSI-2","DSI-1"),(top,bottom))
+        self.assertEqual(order_panels([(0,"DSI-1 (LCD)",0,768,1024,768),top])[0],top)
+        self.assertEqual(canvas_point(512,384,1024,768,1024,768),(320,240))
+        self.assertEqual(canvas_point(1024,768,1024,768,1024,768),(640,480))
+        for unrelated in ((0,"HDMI-1",0,768,1024,768),
+                          (0,"DSI-10",0,768,1024,768),
+                          (0,"DSI-1",0,768,640,480)):
+            with self.assertRaises(device.DisplayError):
+                order_panels([top,unrelated])
+        with self.assertRaises(device.DisplayError):
+            order_panels([top])
+
     def test_wayland_lifecycle(self):
+        self._wayland_lifecycle(640,480)
+
+    def test_plus_wayland_lifecycle(self):
+        self._wayland_lifecycle(1024,768)
+
+    def _wayland_lifecycle(self,width,height):
         s=Mock()
         s.SDL_InitSubSystem.return_value=0
         s.SDL_GetCurrentVideoDriver.return_value=b"wayland"
         s.SDL_GetNumVideoDisplays.return_value=2
         def bounds(i,r):
             p=C.cast(r,C.POINTER(Rect)).contents
-            p.x,p.y,p.w,p.h=0,480*i,640,480
+            p.x,p.y,p.w,p.h=0,height*i,width,height
             return 0
         s.SDL_GetDisplayBounds.side_effect=bounds
         s.SDL_GetDisplayName.side_effect=lambda i:[b"DSI-2",b"DSI-1"][i]
@@ -44,10 +67,10 @@ class WaylandTests(unittest.TestCase):
         s.SDL_RenderClear.return_value=0
         s.SDL_RenderCopy.return_value=0
         def size(win,w,h):
-            C.cast(w,C.POINTER(C.c_int)).contents.value=640
-            C.cast(h,C.POINTER(C.c_int)).contents.value=480
+            C.cast(w,C.POINTER(C.c_int)).contents.value=width
+            C.cast(h,C.POINTER(C.c_int)).contents.value=height
         s.SDL_GetWindowSize.side_effect=size
-        event=Event();event.button.type=0x401;event.button.windowID=11;event.button.button=1;event.button.x=320;event.button.y=240
+        event=Event();event.button.type=0x401;event.button.windowID=11;event.button.button=1;event.button.x=width//2;event.button.y=height//2
         queue=[bytes(event)]
         def poll(p):
             if not queue:return 0
@@ -61,9 +84,9 @@ class WaylandTests(unittest.TestCase):
             self.assertTrue(d.leased)
             s.SDL_HideWindow.assert_called_once_with(10)
             before=s.SDL_RenderPresent.call_count
-            d.show(0,C.addressof(d.panels[0].scratch),2560)
+            d.show(0,C.addressof(d.panels[0].scratch),width*4)
             self.assertEqual(s.SDL_RenderPresent.call_count,before)
-            d.show(1,C.addressof(d.panels[1].scratch),2560)
+            d.show(1,C.addressof(d.panels[1].scratch),width*4)
             self.assertEqual(s.SDL_RenderPresent.call_count,before+1)
             # A persistent output move after RetroArch starts must fail safely.
             positions[11]=0

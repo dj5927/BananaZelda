@@ -29,9 +29,16 @@ def order_panels(displays, main="", second=""):
         top,bottom=b,a
     else:
         raise DisplayError("Place the top screen above the bottom in firmware display settings")
-    if ((top[4:6],bottom[4:6]) not in
-        (((640,480),(640,480)),((1920,1080),(1280,960)))):
-        raise DisplayError("Unsupported dual-panel logical sizes: %sx%s / %sx%s" %
+    sizes=top[4:6],bottom[4:6]
+    # Stock ROCKNIX RG DS Plus exposes two 1024x768 logical panels.
+    # Accept the named internal pair only; two arbitrary HDMI displays
+    # with the same resolution are not a supported dual-screen handheld.
+    def connector(name,expected):
+        return name==expected or name.startswith((expected+" ",expected+"("))
+    plus=(sizes==((1024,768),(1024,768)) and
+          connector(top[1],"DSI-2") and connector(bottom[1],"DSI-1"))
+    if not plus and sizes not in (((640,480),(640,480)),((1920,1080),(1280,960))):
+        raise DisplayError("Unsupported dual-panel logical sizes or connector pair: %sx%s / %sx%s" %
                            (*top[4:6],*bottom[4:6]))
     return top,bottom
 
