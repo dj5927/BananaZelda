@@ -44,6 +44,41 @@ finish() {
     fi
     exit "$rc"
 }
+# A custom PortMaster module can export the complete controller database,
+# exceeding Linux's single exec environment entry limit. Never pass it twice.
+normalize_pm_controller(){
+    local LC_ALL=C
+    local __zelda_pm_mapping="${sdl_controllerconfig:-${SDL_GAMECONTROLLERCONFIG:-}}"
+    local db="${SDL_GAMECONTROLLERCONFIG_FILE:-}" tmp dest
+    # Keep the existing priority for a short PortMaster map, or an existing
+    # small SDL override when PortMaster supplies only the full database.
+    if [ "${#__zelda_pm_mapping}" -ge 100000 ] && [ -n "${SDL_GAMECONTROLLERCONFIG:-}" ] && [ "${#SDL_GAMECONTROLLERCONFIG}" -lt 100000 ]; then
+        __zelda_pm_mapping="$SDL_GAMECONTROLLERCONFIG"
+    fi
+    export -n sdl_controllerconfig SDL_GAMECONTROLLERCONFIG __zelda_pm_mapping
+    unset SDL_GAMECONTROLLERCONFIG
+    if [ -n "$__zelda_pm_mapping" ]; then
+        if [ "${#__zelda_pm_mapping}" -lt 100000 ]; then
+            export SDL_GAMECONTROLLERCONFIG="$__zelda_pm_mapping"
+        else
+            if [ -n "$db" ] && [ -f "$db" ] && [ -r "$db" ] && [[ "$__zelda_pm_mapping" == "$(< "$db")" ]]; then
+                export SDL_GAMECONTROLLERCONFIG_FILE="$db"
+            else
+                dest="$ZELDA_DATA/portmaster-controllerdb.txt"
+                [ ! -L "$dest" ] && [ ! -d "$dest" ] || { note "unsafe controller DB path"; finish 1; }
+                tmp=$(mktemp "$ZELDA_DATA/.portmaster-controllerdb.XXXXXX") || { note "controller DB state is not writable"; finish 1; }
+                if ! printf '%s\n' "$__zelda_pm_mapping" > "$tmp" || ! mv -f "$tmp" "$dest"; then
+                    rm -f "$tmp"
+                    note "controller DB state is not writable"
+                    finish 1
+                fi
+                export SDL_GAMECONTROLLERCONFIG_FILE="$dest"
+            fi
+            note "PortMaster large controller mapping passed through SDL database file"
+        fi
+    fi
+    export SDL_GAMECONTROLLERCONFIG_FILE
+}
 note 'JP-KR Native 0.2.7 launcher starting'
 [ "$have_log" = 1 ] || { note "data directory not writable: $ZELDA_DATA"; finish 1; }
 note "launcher directory=$BASE; firmware=${ID:-unknown}; backend=$ZELDA_DISPLAY_BACKEND; log=$LOG"
@@ -78,11 +113,7 @@ else
     fi
     pm_ready=1
     declare -F get_controls >/dev/null && get_controls >> "$LOG" 2>&1
-    if [ -n "${sdl_controllerconfig:-}" ] && [ "${#sdl_controllerconfig}" -lt 100000 ]; then
-        export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
-    elif [ "${#SDL_GAMECONTROLLERCONFIG}" -gt 100000 ] 2>/dev/null; then
-        unset SDL_GAMECONTROLLERCONFIG
-    fi
+    normalize_pm_controller
     unset BANANA_DRM_LEASE_FD
     export ZELDA_DISPLAY_BACKEND=wayland
     if [ "$display_needed" = 1 ]; then
